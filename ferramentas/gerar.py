@@ -717,6 +717,9 @@ def main():
     shutil.copytree(SITE / "equipe", SAIDA / "equipe")
     if (SITE / "fontes").is_dir():
         shutil.copytree(SITE / "fontes", SAIDA / "fontes")
+    # Sistema dos corretores (pasta sistema/ do repositório, copiada como está)
+    if (RAIZ / "sistema").is_dir():
+        shutil.copytree(RAIZ / "sistema", SAIDA / "sistema", ignore=shutil.ignore_patterns("*.sql", "*.md"))
     (SAIDA / ".nojekyll").write_text("")
     (SAIDA / "index.html").write_text(pag_inicio(imoveis, bairros), encoding="utf-8")
     urls = [""]

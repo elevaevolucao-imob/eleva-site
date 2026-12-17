@@ -7,3 +7,4 @@
 - `pc/` — scripts instalados no computador (`instalar.ps1` uma vez; tarefa agendada "Eleva - Publicar site").
 
 Testar localmente: `python3 ferramentas/gerar.py /tmp/site`.
+- `sistema/` — sistema dos corretores (login, funil, tarefas, agenda, análises, distribuição). É copiado como está para o site e fica em /eleva-site/sistema/. Os dados ficam no Supabase; `sistema/banco.sql` cria as tabelas e regras (não é publicado).

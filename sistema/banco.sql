@@ -109,6 +109,11 @@ select * from (values
 ) as v(nome, cor, ordem, prazo_dias, tipo)
 where not exists (select 1 from public.etapas);
 
+-- Permissões básicas (as regras de cada linha, mais abaixo, continuam valendo)
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+
 -- ---------- Funções de apoio ----------
 create or replace function public.eh_gestor() returns boolean
 language sql stable security definer set search_path = public as $$

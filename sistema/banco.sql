@@ -624,12 +624,13 @@ language sql stable security definer set search_path = public as $$
     where f.status = 'aguardando' and f.destino = 'banco' and public.eh_ativo()
       and (coalesce(p_busca, '') = '' or f.nome ilike '%' || p_busca || '%' or f.empreendimento ilike '%' || p_busca || '%' or regexp_replace(coalesce(f.telefone, ''), '\D', '', 'g') like '%' || regexp_replace(p_busca, '\D', '', 'g') || '%' and regexp_replace(p_busca, '\D', '', 'g') <> '')
   )
-  select b.id, b.nome, b.telefone, b.empreendimento, b.data_contato, b.criado_em,
+  select b.id, b.nome, b.telefone, b.empreendimento, null::date, b.criado_em,
     (select count(*)::int from public.leads_fila x where x.destino = 'banco' and x.corretor_id = auth.uid() and (x.entregue_em at time zone 'America/Maceio')::date = (now() at time zone 'America/Maceio')::date),
     (select max_puxar_dia from public.config_eleva where id = 1),
     (select count(*)::int from base)
   from base b
-  order by b.data_contato desc nulls last, b.id
+  -- misturado (recentes e antigos juntos), sem mostrar a data; a ordem muda a cada dia
+  order by md5(b.id::text || to_char(now() at time zone 'America/Maceio', 'YYYYMMDD'))
   limit 300;
 $$;
 create or replace function public.puxar_lead(p_id bigint)

@@ -436,8 +436,12 @@
     const abertas = funil.filter((x) => x.e.tipo !== 'encerrado');
     const enc = funil.find((x) => x.e.tipo === 'encerrado');
     const n = abertas.length; const total = abertas.filter((x) => x.e.tipo !== 'concluido').reduce((a, x) => a + x.n, 0);
-    const faixas = abertas.map((x, i) => { const w = 100 - i * (55 / Math.max(1, n - 1)); const cor = corTexto(x.e.cor);
-      return '<div style="width:' + w.toFixed(1) + '%;margin:0 auto;height:38px;background:' + x.e.cor + ';clip-path:polygon(0 0,100% 0,calc(100% - 14px) 100%,14px 100%);display:flex;align-items:center;justify-content:center;gap:8px;color:' + cor + ';font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;padding:0 18px"><span style="overflow:hidden;text-overflow:ellipsis">' + esc(x.e.nome) + '</span><b style="font-size:15px">' + x.n + '</b></div>'; }).join('');
+    // sequência lógica: do azul claro ao azul-petróleo, terminando no verde da venda concluída
+    const RAMPA = ['#A9C3EC', '#7FA5E0', '#5A88D0', '#3D6FBC', '#2E62A0', '#246F8C', '#1E7A78', '#2A8562'];
+    const abertasSemConc = abertas.filter((x) => x.e.tipo !== 'concluido').length;
+    const tom = (x, i) => (x.e.tipo === 'concluido' ? '#2E8B57' : RAMPA[Math.round(i * (RAMPA.length - 2) / Math.max(1, abertasSemConc - 1))]);
+    const faixas = abertas.map((x, i) => { const w = 100 - i * (55 / Math.max(1, n - 1)); const fundo = tom(x, i); const cor = corTexto(fundo);
+      return '<div style="width:' + w.toFixed(1) + '%;margin:0 auto;height:38px;background:' + fundo + ';clip-path:polygon(0 0,100% 0,calc(100% - 14px) 100%,14px 100%);display:flex;align-items:center;justify-content:center;gap:8px;color:' + cor + ';font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;padding:0 18px"><span style="overflow:hidden;text-overflow:ellipsis">' + esc(x.e.nome) + '</span><b style="font-size:15px">' + x.n + '</b></div>'; }).join('');
     return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:14px"><div class="linha" style="justify-content:space-between"><h2>' + esc(titulo || 'Funil de vendas') + '</h2><span class="small muted">' + total + ' cliente(s) em andamento agora</span></div>' +
       '<div role="img" aria-label="' + esc('Funil de vendas: ' + abertas.map((x) => x.e.nome + ' ' + x.n).join(', ')) + '" style="display:flex;flex-direction:column;gap:4px">' + faixas + '</div>' +
       (enc ? '<div class="small muted" style="text-align:center">Encerrados: ' + enc.n + '. Para mover os clientes, use o <a href="#/funil">Funil de clientes</a>.</div>' : '') + '</div>';
@@ -759,7 +763,13 @@
     }
     return cot;
   }
+  let _pd = { k: null, v: null };
   function planoDist() {
+    const sd0 = SD(); const k = [S.nova.lista ? S.nova.lista.length : 0, S.nova.lista ? S.nova.lista.slice(0, 200) + S.nova.lista.slice(-200) : '', JSON.stringify(sd0), S.clientes.length, vagasHoje()].join('|');
+    if (_pd.k === k && _pd.t === S.nova.lista) return _pd.v;
+    const v = planoDistCru(); _pd = { k, t: S.nova.lista, v }; return v;
+  }
+  function planoDistCru() {
     const sd = SD(); const todos = lerLista(S.nova.lista); const ja = sd.pular ? fonesSistema() : new Set();
     const vistos = new Set(); const pool = []; const repetidos = []; const noSistema = [];
     todos.forEach((c, i) => {
@@ -825,7 +835,7 @@
     return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Distribuir contatos</h1><div class="muted">Carregue a planilha (Excel ou CSV) ou cole a lista. Escolha quais contatos saem agora: empreendimento, período e a mistura entre recentes e antigos. A roleta entrega um para cada corretor, em ordem, respeitando o limite do dia e quem está "off".</div></div>' +
       '<div class="dupla"><form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="distribuir"><h2>Lista de contatos</h2>' + loteHtml() +
       '<div class="linha" style="gap:10px;align-items:center"><label class="btn pri" style="align-self:flex-start">Carregar planilha (Excel ou CSV)<input type="file" accept=".xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" data-ch="csv" class="sr"></label><span class="small muted">Colunas lidas: nome, telefone, empreendimento e data do contato.</span></div>' +
-      '<label class="campo">Ou cole um contato por linha: nome; telefone; empreendimento; data<textarea class="inp" id="d-lista" data-in="lista" rows="6" placeholder="Maria Souza; 82 99999-0000; Ilha de Safira; 10/12/2026&#10;João Lima; 82 98888-1111">' + esc(S.nova.lista || '') + '</textarea></label>' +
+      ((S.nova.lista || '').length > 60000 && !S.verLista ? '<div class="cartao pad" style="background:var(--soft2);display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="cresce small">Lista grande carregada. Para a tela não ficar lenta, o texto completo fica escondido.</span><button type="button" class="btn peq" data-a="verLista">Mostrar e editar a lista</button></div>' :       '<label class="campo">Ou cole um contato por linha: nome; telefone; empreendimento; data<textarea class="inp" id="d-lista" data-in="lista" rows="6" placeholder="Maria Souza; 82 99999-0000; Ilha de Safira; 10/12/2026&#10;João Lima; 82 98888-1111">' + esc(S.nova.lista || '') + '</textarea></label>') +
       '<div class="small muted" id="d-cont" aria-live="polite">' + esc(contInfo()) + '</div>' +
       '<div id="d-intel">' + intelHtml() + '</div>' +
       '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">Origem<select class="inp" id="d-origem">' + ORIGENS.map((o) => '<option' + (o === 'Lista' ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></label><label class="campo cresce">Empreendimento (se a lista não tiver)<input class="inp" id="d-emp"></label></div>' +
@@ -921,7 +931,12 @@
       return { nome: nome.slice(0, 120), telefone: tel.slice(0, 40), emp: emp.slice(0, 120), data };
     }).filter((x) => x.nome && (x.telefone || x.nome !== 'Contato sem nome'));
   }
+  let _ll = { t: null, r: [] };
   function lerLista(txt) {
+    if (txt === _ll.t) return _ll.r.map((c) => Object.assign({}, c));
+    const r = lerListaCru(txt); _ll = { t: txt, r: r.map((c) => Object.assign({}, c)) }; return r;
+  }
+  function lerListaCru(txt) {
     const linhas = String(txt || '').split(/\r?\n/).filter((l) => l.trim());
     if (!linhas.length) return [];
     const sep = linhas.slice(0, 5).some((l) => l.indexOf(';') >= 0) ? ';' : linhas.slice(0, 5).some((l) => l.indexOf('\t') >= 0) ? '\t' : ',';
@@ -1189,6 +1204,7 @@
         await recarregar(true); render(); toast(itens.length + ' contato(s) voltaram para a lista.');
       } catch (e) { toast(msgErro(e), true); }
     },
+    verLista: () => { S.verLista = true; render(); },
     poderes: (el) => { const p = perfil(el.dataset.id); if (p) { S.modal = janelaPoderes(p); render(); } },
     comunicarCliente: (el) => { S.ptCliente = +el.dataset.id; S.sel = null; location.hash = '#/pontos'; render(); },
     ptAprovar: async (el) => {
@@ -1413,7 +1429,7 @@
       try { const q = id ? sb.from('analises').update(reg).eq('id', +id) : sb.from('analises').insert(reg); const r = await q.select().single(); const a = ok(r); S.analises = S.analises.filter((x) => x.id !== a.id); S.analises.unshift(a); S.analises.sort((x, y) => (x.enviado_em < y.enviado_em ? 1 : -1)); S.modal = null; render(); toast('Análise salva.'); } catch (e) { toast(msgErro(e), true); }
     },
     distribuir: async () => {
-      S.nova.lista = val('d-lista');
+      if (document.getElementById('d-lista')) S.nova.lista = val('d-lista');
       const P = planoDist();
       if (!P.todos.length) { S.dist = { erro: true, msg: 'Carregue a planilha ou cole pelo menos um contato: nome; telefone.' }; render(); return; }
       if (!P.sel.length) { S.dist = { erro: true, msg: 'Nenhum contato atende aos filtros escolhidos. Mude o empreendimento, o período ou a quantidade.' }; render(); return; }

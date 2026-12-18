@@ -550,4 +550,118 @@ begin
   end if;
 end $$;
 
+-- Fila de leads: roleta ao longo do dia e banco de leads represados (o corretor puxa)
+alter table public.config_eleva add column if not exists max_puxar_dia int not null default 10 check (max_puxar_dia between 0 and 1000);
+create table if not exists public.leads_fila (
+  id bigserial primary key,
+  nome text not null,
+  telefone text,
+  empreendimento text,
+  data_contato date,
+  origem text,
+  destino text not null check (destino in ('roleta','banco')),
+  liberar_em timestamptz,
+  status text not null default 'aguardando' check (status in ('aguardando','entregue')),
+  corretor_id uuid references public.perfis(id) on delete set null,
+  cliente_id bigint references public.clientes(id) on delete set null,
+  entregue_em timestamptz,
+  criado_em timestamptz not null default now(),
+  criado_por uuid default auth.uid()
+);
+create index if not exists leads_fila_pend on public.leads_fila(status, destino, liberar_em);
+alter table public.leads_fila enable row level security;
+drop policy if exists leads_fila_gestor on public.leads_fila;
+create policy leads_fila_gestor on public.leads_fila for all to authenticated using (public.pode('distribuir')) with check (public.pode('distribuir'));
+grant select, insert, update, delete on public.leads_fila to authenticated;
+grant usage, select on sequence public.leads_fila_id_seq to authenticated;
+
+-- entrega um lead da fila a um corretor (cria o cliente e a anotação)
+create or replace function public._entregar_lead(p_lead public.leads_fila, p_cor uuid, p_texto text)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare v_etapa bigint; v_id bigint;
+begin
+  select id into v_etapa from public.etapas where tipo = 'novo' order by ordem limit 1;
+  insert into public.clientes(nome, telefone, origem, empreendimento, corretor_id, etapa_id, retorno_em, criado_por)
+    values (p_lead.nome, p_lead.telefone, coalesce(p_lead.origem, 'Lista'), p_lead.empreendimento, p_cor, v_etapa, (now() at time zone 'America/Maceio')::date, p_cor)
+    returning id into v_id;
+  insert into public.notas(cliente_id, autor_id, texto, auto)
+    values (v_id, p_cor, p_texto || case when p_lead.data_contato is not null then ' Data do contato na lista: ' || to_char(p_lead.data_contato, 'DD/MM/YYYY') || '.' else '' end, true);
+  update public.leads_fila set status = 'entregue', corretor_id = p_cor, cliente_id = v_id, entregue_em = now() where id = p_lead.id;
+  return v_id;
+end $$;
+revoke all on function public._entregar_lead(public.leads_fila, uuid, text) from public, anon, authenticated;
+
+-- solta os leads programados cuja hora já chegou, pela roleta (quem recebeu menos hoje primeiro)
+create or replace function public.liberar_fila()
+returns int language plpgsql security definer set search_path = public as $$
+declare r public.leads_fila; v_cor uuid; n int := 0; v_hoje date := (now() at time zone 'America/Maceio')::date;
+begin
+  -- só entrega em horário comercial (o que sobrar de um dia sai na manhã seguinte, não de madrugada)
+  if extract(hour from now() at time zone 'America/Maceio') not between 7 and 20 then return 0; end if;
+  for r in select * from public.leads_fila where status = 'aguardando' and destino = 'roleta' and liberar_em <= now() order by liberar_em, id limit 300 for update skip locked loop
+    select p.id into v_cor from public.perfis p
+      where p.ativo and p.recebe_contatos and p.papel in ('corretor','gestor')
+        and (select count(*) from public.clientes c where c.corretor_id = p.id and (c.criado_em at time zone 'America/Maceio')::date = v_hoje) < p.limite_dia
+      order by (select count(*) from public.clientes c where c.corretor_id = p.id and (c.criado_em at time zone 'America/Maceio')::date = v_hoje),
+               (select max(c.criado_em) from public.clientes c where c.corretor_id = p.id) nulls first, p.nome
+      limit 1;
+    exit when v_cor is null;
+    perform public._entregar_lead(r, v_cor, 'Contato recebido pela roleta programada.');
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+revoke all on function public.liberar_fila() from public, anon;
+grant execute on function public.liberar_fila() to authenticated;
+
+-- banco de leads: o corretor vê nome, empreendimento e data (sem telefone) e puxa
+create or replace function public.listar_banco()
+returns table(id bigint, nome text, empreendimento text, data_contato date, criado_em timestamptz, puxados_hoje int, limite int)
+language sql stable security definer set search_path = public as $$
+  select f.id, f.nome, f.empreendimento, f.data_contato, f.criado_em,
+    (select count(*)::int from public.leads_fila x where x.destino = 'banco' and x.corretor_id = auth.uid() and (x.entregue_em at time zone 'America/Maceio')::date = (now() at time zone 'America/Maceio')::date),
+    (select max_puxar_dia from public.config_eleva where id = 1)
+  from public.leads_fila f
+  where f.status = 'aguardando' and f.destino = 'banco' and public.eh_ativo()
+  order by f.data_contato desc nulls last, f.id
+  limit 1000;
+$$;
+create or replace function public.puxar_lead(p_id bigint)
+returns bigint language plpgsql security definer set search_path = public as $$
+declare r public.leads_fila; v_max int; v_ja int;
+begin
+  if not public.eh_ativo() then raise exception 'Acesso bloqueado.'; end if;
+  select max_puxar_dia into v_max from public.config_eleva where id = 1;
+  select count(*) into v_ja from public.leads_fila where destino = 'banco' and corretor_id = auth.uid() and (entregue_em at time zone 'America/Maceio')::date = (now() at time zone 'America/Maceio')::date;
+  if v_ja >= coalesce(v_max, 10) then raise exception 'Você já puxou % leads hoje, o máximo do dia.', v_ja; end if;
+  select * into r from public.leads_fila where id = p_id and status = 'aguardando' and destino = 'banco' for update skip locked;
+  if r.id is null then raise exception 'Esse lead já foi puxado por outra pessoa.'; end if;
+  return public._entregar_lead(r, auth.uid(), 'Lead puxado do banco de leads.');
+end $$;
+revoke all on function public.listar_banco(), public.puxar_lead(bigint) from public, anon;
+grant execute on function public.listar_banco(), public.puxar_lead(bigint) to authenticated;
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'leads_fila') then
+    alter publication supabase_realtime add table public.leads_fila;
+  end if;
+end $$;
+
+-- relógio do servidor: a cada 5 minutos solta os leads programados (se o Supabase permitir o agendador)
+do $$
+begin
+  begin
+    create extension if not exists pg_cron;
+  exception when others then null;
+  end;
+  if exists (select 1 from pg_namespace where nspname = 'cron') then
+    begin
+      perform cron.unschedule('eleva-fila') where exists (select 1 from cron.job where jobname = 'eleva-fila');
+      perform cron.schedule('eleva-fila', '*/5 * * * *', 'select public.liberar_fila()');
+    exception when others then null;
+    end;
+  end if;
+end $$;
+
 select 'Banco do sistema Eleva pronto' as resultado;

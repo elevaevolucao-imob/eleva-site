@@ -68,6 +68,7 @@
     olho: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 100-6 3 3 0 000 6z',
     atualizar: 'M20 11a8 8 0 10-2.3 5.7M20 4v7h-7',
     sino: 'M6 16.5V11a6 6 0 0112 0v5.5l1.5 2h-15zM10 20.5a2 2 0 004 0',
+    banco: 'M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 7v5c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5',
     pontos: 'M12 3l2.6 5.5 6 .8-4.4 4.2 1.1 6L12 16.6 6.7 19.5l1.1-6L3.4 9.3l6-.8z'
   };
   const ic = (k, s) => '<svg width="' + (s || 20) + '" height="' + (s || 20) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + IC[k] + '"/></svg>';
@@ -176,6 +177,10 @@
     S.tarefas = ok(ta) || []; S.registros = ok(re) || []; S.analises = ok(an) || [];
     try { const rm = await sb.from('notas').select('cliente_id,texto,criado_em').eq('auto', true).like('texto', 'Etapa:%').gte('criado_em', addDias(hoje(), -200)).order('criado_em', { ascending: false }).limit(8000); S.movs = rm.error ? [] : (rm.data || []); } catch (e) { S.movs = []; }
     try { const rc = await sb.from('config_eleva').select('*').eq('id', 1).maybeSingle(); S.cfg = (rc && rc.data) || { meta_docs_semana: 12, meta_visitas_semana: 4 }; } catch (e) { S.cfg = { meta_docs_semana: 12, meta_visitas_semana: 4 }; }
+    try { await sb.rpc('liberar_fila'); } catch (e) { /* sem fila ainda */ }
+    try { const rb = await sb.rpc('listar_banco'); S.banco = rb.error ? [] : (rb.data || []); } catch (e) { S.banco = []; }
+    S.fila = [];
+    if (pode('distribuir')) { try { const rf = await sb.from('leads_fila').select('*').eq('status', 'aguardando').order('liberar_em', { ascending: true }).limit(5000); S.fila = rf.error ? [] : (rf.data || []); } catch (e) { S.fila = []; } }
     try { const rp = await sb.from('pontos').select('*').gte('criado_em', desde).order('criado_em', { ascending: false }).limit(3000); S.pontos = rp.error ? [] : (rp.data || []); } catch (e) { S.pontos = []; }
     const eu = S.perfis.find((p) => p.id === S.sessao.user.id);
     if (eu) S.eu = eu;
@@ -230,7 +235,7 @@
     if (S.eu.trocar_senha) return telaTrocarSenha();
     if (!S.carregado) return '<div class="carregando">Carregando…</div>';
     const r = rota();
-    const PG = { inicio: pgInicio, funil: pgFunil, tarefas: pgTarefas, agenda: pgAgenda, analises: pgAnalises, pontos: pgPontos, config: pgConfig };
+    const PG = { banco: pgBanco, inicio: pgInicio, funil: pgFunil, tarefas: pgTarefas, agenda: pgAgenda, analises: pgAnalises, pontos: pgPontos, config: pgConfig };
     if (pode('painel')) PG.painel = pgPainel;
     if (pode('distribuir')) PG.distribuir = pgDistribuir;
     if (pode('acessos') || (ehGestor() && ehMestre())) PG.equipe = pgEquipe;
@@ -313,12 +318,12 @@
   function casca(atual, corpo) {
     const atrasados = S.clientes.filter((c) => aberto(c) && c.retorno_em && c.retorno_em < hoje() && (ehGestor() ? true : c.corretor_id === S.eu.id)).length;
     const nav = ehGestor()
-      ? [pode('painel') ? ['painel', 'Painel', 'painel'] : ['inicio', 'Início', 'inicio'], ['funil', 'Funil de clientes', 'funil']].concat(pode('distribuir') ? [['distribuir', 'Distribuir contatos', 'distribuir']] : [], [['analises', 'Análises de crédito', 'analise'], ['agenda', pode('agenda') ? 'Agenda da equipe' : 'Agenda', 'agenda'], ['tarefas', 'Minhas tarefas', 'tarefas'], ['pontos', 'Pontuação', 'pontos']], (pode('acessos') || ehMestre()) ? [['equipe', 'Acessos da equipe', 'equipe']] : [], [['config', 'Configurações', 'config']])
-      : [['inicio', 'Início', 'inicio'], ['tarefas', 'Tarefas do dia', 'tarefas'], ['funil', 'Funil de clientes', 'funil'], ['agenda', 'Agenda', 'agenda'], ['analises', 'Análises de crédito', 'analise'], ['pontos', 'Pontuação', 'pontos'], ['config', 'Configurações', 'config']];
-    const TIT = { pontos: 'Pontuação', painel: 'Painel', funil: 'Funil de clientes', distribuir: 'Distribuir contatos', analises: 'Análises de crédito', agenda: ehGestor() ? 'Agenda da equipe' : 'Agenda', tarefas: ehGestor() ? 'Minhas tarefas' : 'Tarefas do dia', equipe: 'Acessos da equipe', config: 'Configurações', inicio: 'Início' };
+      ? [pode('painel') ? ['painel', 'Painel', 'painel'] : ['inicio', 'Início', 'inicio'], ['funil', 'Funil de clientes', 'funil']].concat(pode('distribuir') ? [['distribuir', 'Distribuir contatos', 'distribuir']] : [], [['analises', 'Análises de crédito', 'analise'], ['agenda', pode('agenda') ? 'Agenda da equipe' : 'Agenda', 'agenda'], ['tarefas', 'Minhas tarefas', 'tarefas'], ['banco', 'Banco de leads', 'banco'], ['pontos', 'Pontuação', 'pontos']], (pode('acessos') || ehMestre()) ? [['equipe', 'Acessos da equipe', 'equipe']] : [], [['config', 'Configurações', 'config']])
+      : [['inicio', 'Início', 'inicio'], ['tarefas', 'Tarefas do dia', 'tarefas'], ['funil', 'Funil de clientes', 'funil'], ['agenda', 'Agenda', 'agenda'], ['analises', 'Análises de crédito', 'analise'], ['banco', 'Banco de leads', 'banco'], ['pontos', 'Pontuação', 'pontos'], ['config', 'Configurações', 'config']];
+    const TIT = { banco: 'Banco de leads', pontos: 'Pontuação', painel: 'Painel', funil: 'Funil de clientes', distribuir: 'Distribuir contatos', analises: 'Análises de crédito', agenda: ehGestor() ? 'Agenda da equipe' : 'Agenda', tarefas: ehGestor() ? 'Minhas tarefas' : 'Tarefas do dia', equipe: 'Acessos da equipe', config: 'Configurações', inicio: 'Início' };
     return '<div class="app' + (S.menu ? ' menu-aberto' : '') + (S.recolhido ? ' recolhido' : '') + '">' + '<div class="veu-menu" data-a="esconderMenu" aria-hidden="true"></div>' +
       '<aside class="lateral" id="menu-lateral"><div class="topo">' + logoH() + '<button type="button" class="icone-btn" data-a="esconderMenu" aria-label="Esconder o menu" title="Esconder o menu" style="margin-left:auto">' + ic('recolher') + '</button></div><nav aria-label="Menu principal">' +
-      nav.map((n) => '<a href="#/' + n[0] + '" class="' + (n[0] === atual ? 'ativo' : '') + '"' + (n[0] === atual ? ' aria-current="page"' : '') + ' data-a="fecharMenu">' + ic(n[2]) + n[1] + (n[0] === 'pontos' && pode('pontos') && pendPontos() ? '<span class="qtd">' + pendPontos() + '</span>' : '') + (n[0] === 'tarefas' && atrasados && !ehGestor() ? '<span class="qtd">' + atrasados + '</span>' : '') + '</a>').join('') +
+      nav.map((n) => '<a href="#/' + n[0] + '" class="' + (n[0] === atual ? 'ativo' : '') + '"' + (n[0] === atual ? ' aria-current="page"' : '') + ' data-a="fecharMenu">' + ic(n[2]) + n[1] + (n[0] === 'banco' && (S.banco || []).length ? '<span class="qtd" style="background:var(--accent)">' + (S.banco.length > 99 ? '99+' : S.banco.length) + '</span>' : '') + (n[0] === 'pontos' && pode('pontos') && pendPontos() ? '<span class="qtd">' + pendPontos() + '</span>' : '') + (n[0] === 'tarefas' && atrasados && !ehGestor() ? '<span class="qtd">' + atrasados + '</span>' : '') + '</a>').join('') +
       '</nav><div class="eu">' + avatar(S.eu, 38) + '<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:650;display:flex;align-items:center;min-width:0"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(S.eu.nome) + '</span>' + selo() + '</div><div class="small muted">' + (ehMestre() && ehGestor() ? 'Gestor · conta mestre' : ehGestor() ? 'Gestor' : 'Corretor') + '</div></div><button type="button" class="icone-btn" data-a="sair" aria-label="Sair" title="Sair">' + ic('sair') + '</button></div></aside>' +
       '<div class="principal">' + marcaDagua() + '<header class="barra"><button type="button" class="icone-btn menu" data-a="menu" aria-label="Mostrar o menu" aria-controls="menu-lateral" aria-expanded="' + (celular() ? S.menu : !S.recolhido) + '">' + ic('menu') + '</button><div style="font-size:16px;font-weight:650;color:var(--ink)">' + esc(TIT[atual] || '') + '</div><div class="cresce"></div>' +
       (podeModoCor() ? '<button type="button" class="btn peq" data-a="modo" title="Alternar entre gestor e corretor">' + (S.modoCor ? 'Voltar ao modo gestor' : 'Modo corretor') + '</button>' : '') +
@@ -774,7 +779,7 @@
     const vagas = vagasHoje();
     let cot;
     if (sd.cotas) { cot = {}; pers.forEach((p) => { cot[p.k] = Math.max(0, Math.min(p.n, sd.cotas[p.k] || 0)); }); }
-    else { const total = sd.qtd === '' ? Math.min(sd.destino ? 10 : vagas, pool.length) : Math.max(0, Math.min(pool.length, parseInt(sd.qtd, 10) || 0)); cot = repartir(pers, total, sd.preset); }
+    else { const total = sd.qtd === '' ? Math.min(sd.destino === '__banco' ? 50 : sd.destino === '__dia' ? Math.max(vagas, 20) : sd.destino ? 10 : vagas, pool.length) : Math.max(0, Math.min(pool.length, parseInt(sd.qtd, 10) || 0)); cot = repartir(pers, total, sd.preset); }
     // dentro de cada período, espalha a escolha por todo o período; depois intercala os períodos
     const marcados = [];
     pers.forEach((p) => { const q = cot[p.k] || 0; for (let k = 0; k < q; k++) marcados.push({ c: p.l[Math.floor(k * p.n / q)], pos: (k + 0.5) / q }); });
@@ -806,9 +811,10 @@
         '</tbody></table></div>' +
         '<div class="small muted">Escolha um jeito de dosar ou digite quantos quer de cada período. Dentro de cada período, os contatos são escolhidos espalhados pelas datas, e cada corretor recebe a mesma mistura.</div></div>'
         : '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo" style="flex:0 1 150px">Quantos agora<input class="inp" type="number" min="0" max="' + P.pool.length + '" value="' + P.qtd + '" data-ch="sdQtd"></label><span class="small muted">A lista não tem coluna de data: os contatos saem na ordem da planilha.</span></div>') +
-      '<label class="campo" style="max-width:360px">Enviar para<select class="inp" data-ch="sdDestino"><option value="">Roleta (um para cada corretor, respeitando o limite do dia)</option>' + S.perfis.filter((p) => p.ativo && atendeContatos(p)).map((p) => '<option value="' + p.id + '"' + (sd.destino === p.id ? ' selected' : '') + '>Só para ' + esc(p.nome) + ' (manual, sem limite)</option>').join('') + '</select></label>' +
+      '<label class="campo" style="max-width:360px">Enviar para<select class="inp" data-ch="sdDestino"><option value="">Roleta agora (um para cada corretor, respeitando o limite do dia)</option><option value="__dia"' + (sd.destino === '__dia' ? ' selected' : '') + '>Roleta ao longo do dia (vai soltando aos poucos)</option><option value="__banco"' + (sd.destino === '__banco' ? ' selected' : '') + '>Banco de leads (os corretores puxam quando quiserem)</option>' + S.perfis.filter((p) => p.ativo && atendeContatos(p)).map((p) => '<option value="' + p.id + '"' + (sd.destino === p.id ? ' selected' : '') + '>Só para ' + esc(p.nome) + ' (manual, sem limite)</option>').join('') + '</select></label>' +
+      (sd.destino === '__dia' ? '<div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="flex:0 1 140px">Começar às<input class="inp" type="time" value="' + esc(sd.hIni || '08:00') + '" data-ch="sdHIni"></label><label class="campo" style="flex:0 1 140px">Terminar às<input class="inp" type="time" value="' + esc(sd.hFim || '18:00') + '" data-ch="sdHFim"></label><span class="small muted" style="flex:1 1 200px">Se o horário de hoje já passou, a fila começa amanhã. Ninguém passa do limite do dia; o que sobrar sai no dia seguinte.</span></div>' : '') +
       '<label class="linha small" style="gap:8px"><input type="checkbox" data-ch="sdPular"' + (sd.pular ? ' checked' : '') + '> Pular telefones que já estão no sistema' + (P.noSistema.length ? ' (' + P.noSistema.length + ' encontrados)' : '') + '</label>' +
-      '<div class="aviso ok" role="status" aria-live="polite" style="margin:0"><b>Vão sair agora: ' + P.qtd + ' contato(s)</b>' + (temData && P.qtd ? ' — ' + P.pers.filter((p) => P.cot[p.k]).map((p) => P.cot[p.k] + ' de ' + nomePer(p.k)).join(', ') : '') + (sd.destino && perfil(sd.destino) ? '. Todos vão para ' + esc(perfil(sd.destino).nome) + ', sem passar pela roleta.' : '. Vagas na roleta hoje: ' + P.vagas + '.' +
+      '<div class="aviso ok" role="status" aria-live="polite" style="margin:0"><b>' + (sd.destino === '__dia' ? 'Vão para a fila' : sd.destino === '__banco' ? 'Vão para o banco' : 'Vão sair agora') + ': ' + P.qtd + ' contato(s)</b>' + (temData && P.qtd ? ' — ' + P.pers.filter((p) => P.cot[p.k]).map((p) => P.cot[p.k] + ' de ' + nomePer(p.k)).join(', ') : '') + (sd.destino === '__dia' ? '. Eles entram na fila e saem pela roleta entre ' + (sd.hIni || '08:00') + ' e ' + (sd.hFim || '18:00') + ', espaçados.' : sd.destino === '__banco' ? '. Eles vão para o Banco de leads; cada corretor puxa quando quiser.' : sd.destino && perfil(sd.destino) ? '. Todos vão para ' + esc(perfil(sd.destino).nome) + ', sem passar pela roleta.' : '. Vagas na roleta hoje: ' + P.vagas + '.' +
         (P.qtd > P.vagas ? ' Só ' + P.vagas + ' cabem hoje; o resto volta para a lista.' : '')) + (P.repetidos.length ? ' ' + P.repetidos.length + ' telefone(s) repetido(s) na lista serão ignorados.' : '') + '</div></div>';
   }
   function pgDistribuir() {
@@ -823,9 +829,9 @@
       '<div class="small muted" id="d-cont" aria-live="polite">' + esc(contInfo()) + '</div>' +
       '<div id="d-intel">' + intelHtml() + '</div>' +
       '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">Origem<select class="inp" id="d-origem">' + ORIGENS.map((o) => '<option' + (o === 'Lista' ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></label><label class="campo cresce">Empreendimento (se a lista não tiver)<input class="inp" id="d-emp"></label></div>' +
-      '<button type="submit" class="btn pri">Distribuir agora</button>' +
+      '<button type="submit" class="btn pri">' + (SD().destino === '__dia' ? 'Programar na fila' : SD().destino === '__banco' ? 'Colocar no banco de leads' : 'Distribuir agora') + '</button>' +
       (r ? '<div class="aviso ' + (r.erro ? 'erro' : 'ok') + '" role="status">' + esc(r.msg) + '</div>' + (r.lista ? '<div class="dados">' + r.lista.map((x) => '<div><span>' + esc(x[0]) + '</span><b>' + esc(x[1]) + '</b></div>').join('') + '</div>' : '') : '') + '</form>' +
-      '<div class="cartao"><div class="pad" style="padding:16px 18px;border-bottom:1px solid var(--line)"><h2>Corretores na roleta</h2></div><div class="lista">' + (cors.length ? cors.map((p) => '<div class="item" style="flex-wrap:wrap"><div class="cresce" style="min-width:140px"><b>' + esc(p.nome) + selo() + '</b><div class="small muted">' + hojeDe(p.id) + ' recebido(s) hoje</div></div><label class="linha small muted" style="gap:6px">Limite/dia<input class="inp" type="number" min="0" max="500" value="' + p.limite_dia + '" data-ch="limite" data-id="' + p.id + '" style="width:80px;height:40px"></label><button type="button" class="switch" role="switch" aria-checked="' + p.recebe_contatos + '" data-a="roleta" data-id="' + p.id + '" aria-label="Receber contatos: ' + esc(p.nome) + '"><span class="trilho"></span><span class="small">' + (p.recebe_contatos ? 'Recebendo' : 'Off') + '</span></button></div>').join('') : '<div class="vazio">Nenhum corretor ativo. Crie os acessos em <a href="#/equipe">Acessos da equipe</a>.</div>') + '</div></div></div>';
+      '<div style="display:flex;flex-direction:column;gap:16px">' + cartaoFila() + '<div class="cartao"><div class="pad" style="padding:16px 18px;border-bottom:1px solid var(--line)"><h2>Corretores na roleta</h2></div><div class="lista">' + (cors.length ? cors.map((p) => '<div class="item" style="flex-wrap:wrap"><div class="cresce" style="min-width:140px"><b>' + esc(p.nome) + selo() + '</b><div class="small muted">' + hojeDe(p.id) + ' recebido(s) hoje</div></div><label class="linha small muted" style="gap:6px">Limite/dia<input class="inp" type="number" min="0" max="500" value="' + p.limite_dia + '" data-ch="limite" data-id="' + p.id + '" style="width:80px;height:40px"></label><button type="button" class="switch" role="switch" aria-checked="' + p.recebe_contatos + '" data-a="roleta" data-id="' + p.id + '" aria-label="Receber contatos: ' + esc(p.nome) + '"><span class="trilho"></span><span class="small">' + (p.recebe_contatos ? 'Recebendo' : 'Off') + '</span></button></div>').join('') : '<div class="vazio">Nenhum corretor ativo. Crie os acessos em <a href="#/equipe">Acessos da equipe</a>.</div>') + '</div></div></div></div>';
   }
   // ---------- leitura da lista / planilha ----------
   // Leitor próprio de .xlsx (reserva, caso a biblioteca não consiga): abre o zip e lê a primeira aba
@@ -935,6 +941,54 @@
       '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;border-style:dashed" data-sub="criarAcesso"><h2>Criar novo acesso</h2><div class="linha" style="gap:12px;align-items:flex-end"><label class="campo" style="flex:1 1 220px">Nome completo<input class="inp" id="e-nome" data-in="eNome" value="' + esc(nv.eNome || '') + '" placeholder="Ex.: Leonardo Santos" required></label><label class="campo" style="flex:1 1 180px">Usuário<input class="inp mono" id="e-usuario" data-in="eUsuario" value="' + esc(nv.eUsuario || '') + '" placeholder="' + esc(sugUsuario(nv.eNome || '') || 'Ex.: leonardo.santos') + '" autocapitalize="none" spellcheck="false"></label><label class="campo">Perfil<select class="inp" id="e-papel"><option value="corretor">Corretor</option>' + (ehMestre() ? '<option value="gestor">Gestor</option>' : '') + '</select></label><button type="submit" class="btn pri">Criar acesso</button></div><div class="small muted">Se deixar o usuário em branco, o sistema usa nome.sobrenome. A senha provisória é gerada sozinha.</div></form>';
   }
   const msgAcesso = (nome, usuario, senha) => 'Olá, ' + nome.split(' ')[0] + '! Este é o seu acesso ao sistema da Eleva: ' + location.origin + location.pathname + ' . Usuário: ' + usuario + '. Senha provisória: ' + senha + '. No primeiro acesso, o sistema pede para você criar uma senha nova. Não compartilhe com ninguém.';
+
+  // ---------- fila: roleta ao longo do dia e banco de leads ----------
+  function horariosFila(n, hIni, hFim) {
+    const agora = new Date(); const [ai, mi] = (hIni || '08:00').split(':').map(Number); const [af, mf] = (hFim || '18:00').split(':').map(Number);
+    const em = (base, h, m) => { const d = new Date(base); d.setHours(h, m, 0, 0); return d; };
+    let ini = em(agora, ai, mi), fim = em(agora, af, mf);
+    if (fim <= ini) fim = new Date(ini.getTime() + 3600e3);
+    if (agora >= fim) { ini = new Date(ini.getTime() + 864e5); fim = new Date(fim.getTime() + 864e5); } else if (agora > ini) ini = agora;
+    const passo = n > 1 ? (fim - ini) / n : 0;
+    const out = []; for (let k = 0; k < n; k++) out.push(new Date(ini.getTime() + passo * k + (k === 0 && ini === agora ? 0 : 0)).toISOString());
+    return out;
+  }
+  async function enfileirar(P) {
+    const sd = SD(); const banco = sd.destino === '__banco'; const origem = val('d-origem'); const empForm = val('d-emp').trim();
+    const horas = banco ? [] : horariosFila(P.sel.length, sd.hIni, sd.hFim);
+    const regs = P.sel.map((c, k) => ({ nome: c.nome, telefone: c.telefone || null, empreendimento: c.emp || empForm || null, data_contato: c.data || null, origem, destino: banco ? 'banco' : 'roleta', liberar_em: banco ? null : horas[k] }));
+    try {
+      for (let i = 0; i < regs.length; i += 500) ok(await sb.from('leads_fila').insert(regs.slice(i, i + 500)));
+      const tirar = new Set(P.sel.map((c) => c.i)); P.repetidos.forEach((c) => tirar.add(c.i)); if (sd.pular) P.noSistema.forEach((c) => tirar.add(c.i));
+      const resto = P.todos.filter((c) => !tirar.has(c.i));
+      S.nova.lista = contatosParaTexto(resto); sd.qtd = ''; sd.cotas = null;
+      const ant = S.lote && S.lote.texto ? S.lote : null; const env = (ant ? ant.enviados : 0) + regs.length;
+      loteGravar({ total: env + resto.length, enviados: env, texto: S.nova.lista });
+      S.dist = { msg: banco ? regs.length + ' lead(s) colocados no Banco de leads. Os corretores já podem puxar.' : regs.length + ' contato(s) programados. O primeiro sai ' + relHora(horas[0]) + ' e o último ' + relHora(horas[horas.length - 1]) + '.' };
+      await recarregar(true); render();
+    } catch (e) { S.dist = { erro: true, msg: /leads_fila|exist|relation/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para a fila de leads.' : msgErro(e) }; render(); }
+  }
+  const relHora = (iso) => { const d = new Date(iso); const dia = isoDe(d); return (dia === hoje() ? 'hoje' : dia === addDias(hoje(), 1) ? 'amanhã' : dataBR(dia)) + ' às ' + fmtH(d); };
+  function cartaoFila() {
+    const prog = (S.fila || []).filter((f) => f.destino === 'roleta'); const bco = (S.fila || []).filter((f) => f.destino === 'banco');
+    if (!prog.length && !bco.length) return '';
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:10px"><h2>Fila de leads</h2>' +
+      '<div class="dados"><div><span>Programados na roleta</span><b>' + prog.length + '</b></div>' + (prog.length ? '<div><span>Próximo sai</span><b>' + relHora(prog[0].liberar_em) + '</b></div><div><span>Último sai</span><b>' + relHora(prog[prog.length - 1].liberar_em) + '</b></div>' : '') + '<div><span>No Banco de leads</span><b>' + bco.length + '</b></div></div>' +
+      '<div class="linha" style="gap:8px;flex-wrap:wrap">' + (prog.length ? '<button type="button" class="btn peq" data-a="filaAgora">Soltar os programados agora</button><button type="button" class="btn peq" data-a="filaDevolver" data-k="roleta">Devolver programados para a lista</button>' : '') + (bco.length ? '<button type="button" class="btn peq" data-a="filaDevolver" data-k="banco">Tirar do banco e devolver para a lista</button>' : '') + '</div></div>';
+  }
+  function pgBanco() {
+    const lista = S.banco || []; const ja = lista.length ? lista[0].puxados_hoje : 0; const lim = lista.length ? lista[0].limite : ((S.cfg && S.cfg.max_puxar_dia) || 10);
+    const q = (S.bancoBusca || '').toLowerCase();
+    const vis = lista.filter((x) => !q || (x.nome + ' ' + (x.empreendimento || '')).toLowerCase().indexOf(q) >= 0);
+    return '<div class="linha"><div class="cresce" style="display:flex;flex-direction:column;gap:4px"><h1>Banco de leads</h1><div class="muted small">Leads represados para você puxar quando tiver tempo. O telefone aparece depois que você puxa, e o cliente vai direto para o seu funil.</div></div>' +
+      (lista.length ? '<div class="cartao pad" style="padding:10px 16px"><div class="small muted">Você puxou hoje</div><b style="font-size:20px;color:var(--ink)">' + ja + ' de ' + lim + '</b></div>' : '') + '</div>' +
+      (pode('distribuir') ? '<div class="cartao pad linha" style="gap:12px;flex-wrap:wrap;align-items:flex-end"><label class="campo" style="flex:0 1 260px">Quantos cada corretor pode puxar por dia<input class="inp" type="number" min="0" max="1000" id="bc-max" value="' + ((S.cfg && S.cfg.max_puxar_dia) != null ? S.cfg.max_puxar_dia : 10) + '"></label><button type="button" class="btn" data-a="salvarMaxPuxar">Salvar</button><span class="small muted cresce">Para colocar leads aqui, use Distribuir contatos → "Enviar para: Banco de leads".</span></div>' : '') +
+      '<div class="cartao"><div class="linha" style="padding:12px 16px;border-bottom:1px solid var(--line);gap:10px"><h2 class="cresce">' + lista.length + ' disponíveis</h2><input class="inp" placeholder="Buscar por nome ou empreendimento" data-in="bancoBusca" value="' + esc(S.bancoBusca || '') + '" style="max-width:300px;height:40px"></div>' +
+      (vis.length ? '<div class="tab-wrap"><table class="t"><thead><tr><th scope="col">Nome</th><th scope="col">Empreendimento</th><th scope="col">Data do contato</th><th scope="col"></th></tr></thead><tbody>' +
+        vis.slice(0, 300).map((x) => '<tr><td><b>' + esc(x.nome) + '</b></td><td>' + esc(x.empreendimento || '—') + '</td><td>' + (x.data_contato ? dataBR(x.data_contato) : '—') + '</td><td style="text-align:right"><button type="button" class="btn peq pri" data-a="puxarLead" data-id="' + x.id + '"' + (ja >= lim ? ' disabled title="Você chegou ao limite de hoje"' : '') + '>Puxar</button></td></tr>').join('') +
+        '</tbody></table></div>' + (vis.length > 300 ? '<div class="small muted" style="padding:10px 16px">Mostrando 300 de ' + vis.length + '. Use a busca para achar outros.</div>' : '')
+        : '<div class="vazio">' + (lista.length ? 'Nenhum lead com essa busca.' : 'O banco está vazio no momento.') + '</div>') + '</div>';
+  }
 
   // ---------- PONTUAÇÃO ----------
   const stPt = (x) => x.status === 'aprovado' ? '<span class="chip" style="background:var(--okBg);color:var(--ok)">Aprovado</span>' : x.status === 'recusado' ? '<span class="chip" style="background:var(--redBg);color:var(--red)">Recusado</span>' : '<span class="chip" style="background:var(--warnBg);color:var(--warn)">Aguardando o gestor</span>';
@@ -1112,6 +1166,29 @@
         render();
       } catch (e) { toast(msgErro(e), true); }
     },
+    puxarLead: async (el) => {
+      el.disabled = true;
+      try { const r = await sb.rpc('puxar_lead', { p_id: +el.dataset.id }); ok(r); await recarregar(true); render(); toast('Lead puxado! Ele já está no seu funil, na etapa inicial.'); }
+      catch (e) { toast(msgErro(e), true); await recarregar(true); render(); }
+    },
+    salvarMaxPuxar: async () => {
+      const v = Math.max(0, parseInt(val('bc-max'), 10) || 0);
+      try { S.cfg = ok(await sb.from('config_eleva').update({ max_puxar_dia: v }).eq('id', 1).select().single()); render(); toast('Limite de puxadas salvo: ' + v + ' por dia.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    filaAgora: async () => {
+      if (!confirm('Soltar agora todos os contatos programados pela roleta?')) return;
+      try { ok(await sb.from('leads_fila').update({ liberar_em: new Date().toISOString() }).eq('status', 'aguardando').eq('destino', 'roleta')); const r = await sb.rpc('liberar_fila'); ok(r); await recarregar(true); render(); toast(r.data + ' contato(s) entregues agora.' + ((S.fila || []).some((f) => f.destino === 'roleta') ? ' O restante espera vaga no limite dos corretores.' : '')); } catch (e) { toast(msgErro(e), true); }
+    },
+    filaDevolver: async (el) => {
+      const dest = el.dataset.k; const itens = (S.fila || []).filter((f) => f.destino === dest); if (!itens.length) return;
+      if (!confirm('Devolver ' + itens.length + ' contato(s) para a lista de distribuição?')) return;
+      try {
+        ok(await sb.from('leads_fila').delete().eq('status', 'aguardando').eq('destino', dest));
+        const extra = contatosParaTexto(itens.map((f) => ({ nome: f.nome, telefone: f.telefone || '', emp: f.empreendimento || '', data: f.data_contato || '' })));
+        S.nova.lista = (S.nova.lista ? S.nova.lista.replace(/\s+$/, '') + '\n' : '') + extra; loteRascunho();
+        await recarregar(true); render(); toast(itens.length + ' contato(s) voltaram para a lista.');
+      } catch (e) { toast(msgErro(e), true); }
+    },
     poderes: (el) => { const p = perfil(el.dataset.id); if (p) { S.modal = janelaPoderes(p); render(); } },
     comunicarCliente: (el) => { S.ptCliente = +el.dataset.id; S.sel = null; location.hash = '#/pontos'; render(); },
     ptAprovar: async (el) => {
@@ -1213,6 +1290,8 @@
     sdQtd: (el) => { const sd = SD(); sd.qtd = el.value === '' ? '' : String(Math.max(0, parseInt(el.value, 10) || 0)); sd.cotas = null; redesenharIntel(); },
     sdGran: (el) => { const sd = SD(); const P = planoDist(); sd.qtd = String(P.qtd); sd.gran = el.value; sd.cotas = null; redesenharIntel(); },
     sdCota: (el) => { const sd = SD(); const P = planoDist(); if (!sd.cotas) sd.cotas = Object.assign({}, P.cot); sd.cotas[el.dataset.k] = Math.max(0, parseInt(el.value, 10) || 0); redesenharIntel(); },
+    sdHIni: (el) => { SD().hIni = el.value || '08:00'; redesenharIntel(); },
+    sdHFim: (el) => { SD().hFim = el.value || '18:00'; redesenharIntel(); },
     sdDestino: (el) => { SD().destino = el.value; SD().qtd = ''; SD().cotas = null; redesenharIntel(); },
     sdPular: (el) => { SD().pular = el.checked; SD().cotas = null; redesenharIntel(); },
     foto: (el) => {
@@ -1229,6 +1308,7 @@
     prazoEtapa: async (el) => { const v = el.value === '' ? null : Math.max(0, Math.min(60, parseInt(el.value, 10) || 0)); try { ok(await sb.from('etapas').update({ prazo_dias: v }).eq('id', +el.dataset.id)); etapa(+el.dataset.id).prazo_dias = v; } catch (e) { toast(msgErro(e), true); } }
   };
   const IN = {
+    bancoBusca: (el) => { S.bancoBusca = el.value; clearTimeout(intelTimer); intelTimer = setTimeout(() => { render(); const i = document.querySelector('[data-in=bancoBusca]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 300); },
     lista: (el) => { S.nova.lista = el.value; const c = document.getElementById('d-cont'); if (c) c.textContent = contInfo(); loteRascunho(); clearTimeout(intelTimer); intelTimer = setTimeout(redesenharIntel, 400); },
     rcZoom: (el) => { if (S.recorte) { S.recorte.z = +el.value; desenharRecorte(); } },
     busca: (el) => { S.f.busca = el.value; render(); },
@@ -1338,6 +1418,7 @@
       if (!P.todos.length) { S.dist = { erro: true, msg: 'Carregue a planilha ou cole pelo menos um contato: nome; telefone.' }; render(); return; }
       if (!P.sel.length) { S.dist = { erro: true, msg: 'Nenhum contato atende aos filtros escolhidos. Mude o empreendimento, o período ou a quantidade.' }; render(); return; }
       const h = hoje(); const novo = etapaTipo('novo'); const empForm = val('d-emp').trim(); const origem = val('d-origem');
+      if (SD().destino === '__dia' || SD().destino === '__banco') { await enfileirar(P); return; }
       const dest = SD().destino ? perfil(SD().destino) : null;
       const cors = dest ? [{ p: Object.assign({}, dest, { limite_dia: Infinity }), ja: 0 }] : S.perfis.filter((p) => atendeContatos(p) && p.ativo && p.recebe_contatos).map((p) => ({ p, ja: S.clientes.filter((c) => c.corretor_id === p.id && isoDe(new Date(c.criado_em)) === h).length }));
       if (!cors.length) { S.dist = { erro: true, msg: 'Nenhum corretor está recebendo contatos agora. Ligue a roleta de alguém ao lado.' }; render(); return; }
@@ -1434,7 +1515,7 @@
       if (tempoReal) { sb.removeChannel(tempoReal); tempoReal = null; }
       if (!S.sessao) return;
       tempoReal = sb.channel('eleva-mudancas');
-      ['clientes', 'pontos', 'compromissos'].forEach((t) => tempoReal.on('postgres_changes', { event: '*', schema: 'public', table: t }, agendarRecarga));
+      ['clientes', 'pontos', 'compromissos', 'leads_fila'].forEach((t) => tempoReal.on('postgres_changes', { event: '*', schema: 'public', table: t }, agendarRecarga));
       tempoReal.subscribe();
     } catch (e) { /* sem tempo real: a atualização a cada 30 segundos continua */ }
   }

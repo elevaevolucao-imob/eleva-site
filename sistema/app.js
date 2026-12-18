@@ -67,7 +67,8 @@
     cadeado: 'M5 10.5h14v10H5zM8 10.5V8a4 4 0 018 0v2.5',
     olho: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 100-6 3 3 0 000 6z',
     atualizar: 'M20 11a8 8 0 10-2.3 5.7M20 4v7h-7',
-    sino: 'M6 16.5V11a6 6 0 0112 0v5.5l1.5 2h-15zM10 20.5a2 2 0 004 0'
+    sino: 'M6 16.5V11a6 6 0 0112 0v5.5l1.5 2h-15zM10 20.5a2 2 0 004 0',
+    pontos: 'M12 3l2.6 5.5 6 .8-4.4 4.2 1.1 6L12 16.6 6.7 19.5l1.1-6L3.4 9.3l6-.8z'
   };
   const ic = (k, s) => '<svg width="' + (s || 20) + '" height="' + (s || 20) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + IC[k] + '"/></svg>';
   const L = window.ELEVA_LOGO;
@@ -133,6 +134,10 @@
   if (S.lote && S.lote.texto && pareceBinario(S.lote.texto)) { S.lote = null; S.nova.lista = ''; try { localStorage.removeItem('eleva-lote'); } catch (e) { /* sem armazenamento */ } }
   const ehGestorReal = () => !!(S.eu && S.eu.papel === 'gestor');
   const ehGestor = () => ehGestorReal() && !S.modoCor;
+  const ehMestre = () => !!(S.eu && S.eu.mestre);
+  const pode = (k) => ehGestor() && !!(S.eu.mestre || (S.eu.permissoes || []).indexOf(k) >= 0);
+  const PODERES = [['painel', 'Painel da equipe', 'Vê os números e a tabela da equipe na tela principal'], ['clientes', 'Clientes de todos', 'Vê e mexe nos clientes de todos os corretores, passa para outro, exclui'], ['distribuir', 'Distribuir contatos', 'Carrega listas e distribui pela roleta ou manualmente'], ['analises', 'Análises de todos', 'Vê as análises de crédito da equipe inteira'], ['agenda', 'Agenda da equipe', 'Vê a agenda de todos e cria compromissos gerais'], ['etapas', 'Etapas do funil', 'Cria, muda e apaga etapas'], ['pontos', 'Pontuação', 'Aprova comunicações e dá ou retira pontos do ranking'], ['acessos', 'Acessos dos corretores', 'Cria acessos, gera senha, bloqueia e exclui corretores'], ['integracao', 'Integração BotConversa', 'Vê a chave e os dados da integração']];
+  const TPT = { visita_agendada: ['Agendou visita', 3], visita_realizada: ['Realizou visita', 5], analise: ['Enviou análise de crédito', 2], documentos: ['Completou a documentação', 3], venda: ['Fechou venda', 10], outro: ['Outra ação', 1], ajuste: ['Ajuste do gestor', 0] };
   const atendeContatos = (p) => p.papel === 'corretor' || p.papel === 'gestor';
   const etapasOrd = () => S.etapas.slice().sort((a, b) => a.ordem - b.ordem || a.id - b.id);
   const etapa = (id) => S.etapas.find((e) => e.id === id) || null;
@@ -166,6 +171,7 @@
     ]);
     S.perfis = ok(pf) || []; S.etapas = ok(et) || []; S.clientes = ok(cl) || []; S.compromissos = ok(co) || [];
     S.tarefas = ok(ta) || []; S.registros = ok(re) || []; S.analises = ok(an) || [];
+    try { const rp = await sb.from('pontos').select('*').gte('criado_em', desde).order('criado_em', { ascending: false }).limit(3000); S.pontos = rp.error ? [] : (rp.data || []); } catch (e) { S.pontos = []; }
     const eu = S.perfis.find((p) => p.id === S.sessao.user.id);
     if (eu) S.eu = eu;
     await carregarRanking();
@@ -217,11 +223,13 @@
     if (S.eu.trocar_senha) return telaTrocarSenha();
     if (!S.carregado) return '<div class="carregando">Carregando…</div>';
     const r = rota();
-    const PG = ehGestor()
-      ? { painel: pgPainel, funil: pgFunil, tarefas: pgTarefas, agenda: pgAgenda, analises: pgAnalises, distribuir: pgDistribuir, equipe: pgEquipe, config: pgConfig, inicio: pgInicio }
-      : { inicio: pgInicio, funil: pgFunil, tarefas: pgTarefas, agenda: pgAgenda, analises: pgAnalises, config: pgConfig };
-    const fn = PG[r] || (ehGestor() ? pgPainel : pgInicio);
-    return casca(r in PG ? r : (ehGestor() ? 'painel' : 'inicio'), fn());
+    const PG = { inicio: pgInicio, funil: pgFunil, tarefas: pgTarefas, agenda: pgAgenda, analises: pgAnalises, pontos: pgPontos, config: pgConfig };
+    if (pode('painel')) PG.painel = pgPainel;
+    if (pode('distribuir')) PG.distribuir = pgDistribuir;
+    if (pode('acessos') || (ehGestor() && ehMestre())) PG.equipe = pgEquipe;
+    const casa = PG.painel ? 'painel' : 'inicio';
+    const rr = r in PG ? r : casa;
+    return casca(rr, PG[rr]());
   }
 
   // ---------- login ----------
@@ -282,8 +290,10 @@
     if (comp) L.push(['#2FA39A', pl(comp, 'compromisso hoje na agenda', 'compromissos hoje na agenda'), '#/agenda']);
     if (parados) L.push(['#E27A3B', pl(parados, 'cliente parado há 3 dias ou mais', 'clientes parados há 3 dias ou mais'), '#/funil']);
     pend.forEach((a) => L.push(['#D9A32B', a.cliente_nome + ': ' + SIT[a.situacao][0].toLowerCase(), '#/analises']));
+    if (pode('pontos') && pendPontos()) L.unshift(['#C9A227', pl(pendPontos(), 'comunicação aguardando sua aprovação', 'comunicações aguardando sua aprovação'), '#/pontos']);
     return L;
   }
+  function pendPontos() { return (S.pontos || []).filter((x) => x.status === 'pendente' && x.corretor_id !== S.eu.id).length; }
   function sinoHtml() {
     const L = avisosSino();
     return '<div class="sino-wrap"><button type="button" class="icone-btn" data-a="sino" aria-label="Notificações' + (L.length ? ' (' + L.length + ')' : '') + '" aria-expanded="' + (S.sino ? 'true' : 'false') + '" title="Notificações">' + ic('sino') + (L.length ? '<span class="sino-qtd">' + (L.length > 9 ? '9+' : L.length) + '</span>' : '') + '</button>' +
@@ -295,13 +305,13 @@
   function casca(atual, corpo) {
     const atrasados = S.clientes.filter((c) => aberto(c) && c.retorno_em && c.retorno_em < hoje() && (ehGestor() ? true : c.corretor_id === S.eu.id)).length;
     const nav = ehGestor()
-      ? [['painel', 'Painel', 'painel'], ['funil', 'Funil de clientes', 'funil'], ['distribuir', 'Distribuir contatos', 'distribuir'], ['analises', 'Análises de crédito', 'analise'], ['agenda', 'Agenda da equipe', 'agenda'], ['tarefas', 'Minhas tarefas', 'tarefas'], ['equipe', 'Acessos da equipe', 'equipe'], ['config', 'Configurações', 'config']]
-      : [['inicio', 'Início', 'inicio'], ['tarefas', 'Tarefas do dia', 'tarefas'], ['funil', 'Funil de clientes', 'funil'], ['agenda', 'Agenda', 'agenda'], ['analises', 'Análises de crédito', 'analise'], ['config', 'Configurações', 'config']];
-    const TIT = { painel: 'Painel', funil: 'Funil de clientes', distribuir: 'Distribuir contatos', analises: 'Análises de crédito', agenda: ehGestor() ? 'Agenda da equipe' : 'Agenda', tarefas: ehGestor() ? 'Minhas tarefas' : 'Tarefas do dia', equipe: 'Acessos da equipe', config: 'Configurações', inicio: 'Início' };
+      ? [pode('painel') ? ['painel', 'Painel', 'painel'] : ['inicio', 'Início', 'inicio'], ['funil', 'Funil de clientes', 'funil']].concat(pode('distribuir') ? [['distribuir', 'Distribuir contatos', 'distribuir']] : [], [['analises', 'Análises de crédito', 'analise'], ['agenda', pode('agenda') ? 'Agenda da equipe' : 'Agenda', 'agenda'], ['tarefas', 'Minhas tarefas', 'tarefas'], ['pontos', 'Pontuação', 'pontos']], (pode('acessos') || ehMestre()) ? [['equipe', 'Acessos da equipe', 'equipe']] : [], [['config', 'Configurações', 'config']])
+      : [['inicio', 'Início', 'inicio'], ['tarefas', 'Tarefas do dia', 'tarefas'], ['funil', 'Funil de clientes', 'funil'], ['agenda', 'Agenda', 'agenda'], ['analises', 'Análises de crédito', 'analise'], ['pontos', 'Pontuação', 'pontos'], ['config', 'Configurações', 'config']];
+    const TIT = { pontos: 'Pontuação', painel: 'Painel', funil: 'Funil de clientes', distribuir: 'Distribuir contatos', analises: 'Análises de crédito', agenda: ehGestor() ? 'Agenda da equipe' : 'Agenda', tarefas: ehGestor() ? 'Minhas tarefas' : 'Tarefas do dia', equipe: 'Acessos da equipe', config: 'Configurações', inicio: 'Início' };
     return '<div class="app' + (S.menu ? ' menu-aberto' : '') + (S.recolhido ? ' recolhido' : '') + '">' + '<div class="veu-menu" data-a="esconderMenu" aria-hidden="true"></div>' +
       '<aside class="lateral" id="menu-lateral"><div class="topo">' + logoH() + '<button type="button" class="icone-btn" data-a="esconderMenu" aria-label="Esconder o menu" title="Esconder o menu" style="margin-left:auto">' + ic('recolher') + '</button></div><nav aria-label="Menu principal">' +
-      nav.map((n) => '<a href="#/' + n[0] + '" class="' + (n[0] === atual ? 'ativo' : '') + '"' + (n[0] === atual ? ' aria-current="page"' : '') + ' data-a="fecharMenu">' + ic(n[2]) + n[1] + (n[0] === 'tarefas' && atrasados && !ehGestor() ? '<span class="qtd">' + atrasados + '</span>' : '') + '</a>').join('') +
-      '</nav><div class="eu">' + avatar(S.eu, 38) + '<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(S.eu.nome) + selo() + '</div><div class="small muted">' + (ehGestor() ? 'Gestor' : 'Corretor') + '</div></div><button type="button" class="icone-btn" data-a="sair" aria-label="Sair" title="Sair">' + ic('sair') + '</button></div></aside>' +
+      nav.map((n) => '<a href="#/' + n[0] + '" class="' + (n[0] === atual ? 'ativo' : '') + '"' + (n[0] === atual ? ' aria-current="page"' : '') + ' data-a="fecharMenu">' + ic(n[2]) + n[1] + (n[0] === 'pontos' && pode('pontos') && pendPontos() ? '<span class="qtd">' + pendPontos() + '</span>' : '') + (n[0] === 'tarefas' && atrasados && !ehGestor() ? '<span class="qtd">' + atrasados + '</span>' : '') + '</a>').join('') +
+      '</nav><div class="eu">' + avatar(S.eu, 38) + '<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:650;display:flex;align-items:center;min-width:0"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(S.eu.nome) + '</span>' + selo() + '</div><div class="small muted">' + (ehMestre() && ehGestor() ? 'Gestor · conta mestre' : ehGestor() ? 'Gestor' : 'Corretor') + '</div></div><button type="button" class="icone-btn" data-a="sair" aria-label="Sair" title="Sair">' + ic('sair') + '</button></div></aside>' +
       '<div class="principal"><header class="barra"><button type="button" class="icone-btn menu" data-a="menu" aria-label="Mostrar o menu" aria-controls="menu-lateral" aria-expanded="' + (celular() ? S.menu : !S.recolhido) + '">' + ic('menu') + '</button><div style="font-size:16px;font-weight:650;color:var(--ink)">' + esc(TIT[atual] || '') + '</div><div class="cresce"></div>' +
       (ehGestorReal() ? '<button type="button" class="btn peq" data-a="modo" title="Alternar entre gestor e corretor">' + (S.modoCor ? 'Voltar ao modo gestor' : 'Modo corretor') + '</button>' : '') +
       '<button type="button" class="icone-btn" data-a="atualizar" aria-label="Atualizar dados" title="Atualizar">' + ic('atualizar') + '</button>' + sinoHtml() + botaoTema() + '</header>' +
@@ -392,16 +402,19 @@
 
   const TROFEU = '<svg width="46" height="46" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v5a5 5 0 01-10 0z" fill="#D9A92B" stroke="#8A6A12" stroke-width="1.2" stroke-linejoin="round"/><path d="M7 5H4v1.5A3.5 3.5 0 007.3 10M17 5h3v1.5A3.5 3.5 0 0116.7 10" fill="none" stroke="#8A6A12" stroke-width="1.4" stroke-linecap="round"/><path d="M12 13v4" stroke="#8A6A12" stroke-width="1.6"/><path d="M8 21h8l-1-4H9z" fill="#D9A92B" stroke="#8A6A12" stroke-width="1.2" stroke-linejoin="round"/></svg>';
   const medalha = (cor, borda) => '<svg width="38" height="38" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2l3 7M16 2l-3 7" stroke="#1F3A8A" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="15" r="6.5" fill="' + cor + '" stroke="' + borda + '" stroke-width="1.4"/><circle cx="12" cy="15" r="3.8" fill="none" stroke="' + borda + '" stroke-width="1"/></svg>';
-  function podio(rank, top, titulo, meuId) {
-    if (!rank.length) return '<div class="cartao pad"><h2>Ranking</h2><div class="muted" style="margin-top:8px">Sem corretores ainda.</div></div>';
+  function podio(rankTodos, top, titulo, meuId) {
+    if (!rankTodos.length) return '<div class="cartao pad"><h2>Ranking</h2><div class="muted" style="margin-top:8px">Sem corretores ainda.</div></div>';
+    const rank = rankTodos.filter((r) => r.pts > 0).concat(rankTodos.filter((r) => r.pts <= 0));
+    if (!rankTodos.some((r) => r.pts > 0)) return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:10px"><div class="linha" style="justify-content:space-between"><h2>' + esc(titulo || 'Ranking da equipe') + '</h2><a class="small" href="#/pontos">Ver pontuação</a></div><div class="vazio" style="padding:18px 0">Ainda ninguém pontuou neste período. Os pontos entram quando o gestor aprova as ações comunicadas pelos corretores.</div></div>';
     const lugar = (r, pos) => {
       const cfg = { 1: ['1º', TROFEU, 120, 'linear-gradient(180deg,#F3E3B5,#E2C877)', '#6B4E00', 'Troféu'], 2: ['2º', medalha('#D9DDE4', '#7C8596'), 88, 'linear-gradient(180deg,#EEF0F4,#C9CED8)', '#3A4252', 'Medalha de prata'], 3: ['3º', medalha('#E3B48A', '#8A5226'), 64, 'linear-gradient(180deg,#F4DCC6,#D9A77E)', '#5E3315', 'Medalha de bronze'] }[pos];
       if (!r) return '<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;opacity:.55"><span role="img" aria-label="' + cfg[5] + '">' + cfg[1] + '</span><span class="small muted">Vago</span><div style="width:100%;height:' + cfg[2] + 'px;border-radius:8px 8px 0 0;background:' + cfg[3] + ';color:' + cfg[4] + ';display:flex;align-items:flex-start;justify-content:center;padding-top:10px;font-weight:800;font-size:22px">' + cfg[0] + '</div></div>';
       return '<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center"><span role="img" aria-label="' + cfg[5] + '">' + cfg[1] + '</span>' + avatar(r.p, pos === 1 ? 60 : 50) + '<b style="font-size:14px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%">' + esc(r.nome.split(' ')[0]) + selo() + '</b><span class="small muted">' + r.pts + ' pts · ' + cfg[5] + '</span><div style="width:100%;height:' + cfg[2] + 'px;border-radius:8px 8px 0 0;background:' + cfg[3] + ';color:' + cfg[4] + ';display:flex;align-items:flex-start;justify-content:center;padding-top:10px;font-weight:800;font-size:22px;border:1px solid rgba(0,0,0,.06)">' + cfg[0] + '</div></div>';
     };
-    const resto = rank.slice(3);
-    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:14px"><div class="linha" style="justify-content:space-between"><h2>' + esc(titulo || 'Ranking da equipe') + '</h2><span class="small muted">Venda 10 pontos, análise 2, visita agendada 3</span></div>' +
-      '<div style="display:flex;align-items:flex-end;gap:10px;padding:6px 4px 0;border-bottom:3px solid var(--line)">' + lugar(rank[1], 2) + lugar(rank[0], 1) + lugar(rank[2], 3) + '</div>' +
+    const resto = rank.slice(0).filter((r, k) => k >= 3 || r.pts <= 0);
+    const vago = (r) => (r && r.pts > 0 ? r : null);
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:14px"><div class="linha" style="justify-content:space-between"><h2>' + esc(titulo || 'Ranking da equipe') + '</h2><span class="small muted">Pontos aprovados pelo gestor</span></div>' +
+      '<div style="display:flex;align-items:flex-end;gap:10px;padding:6px 4px 0;border-bottom:3px solid var(--line)">' + lugar(vago(rank[1]), 2) + lugar(vago(rank[0]), 1) + lugar(vago(rank[2]), 3) + '</div>' +
       (resto.length ? '<div class="lista">' + resto.map((r, i) => '<div class="linha" style="gap:10px;padding:8px 0"><b style="width:28px;text-align:center;color:var(--muted)">' + (i + 4) + 'º</b>' + avatar(r.p, 30) + '<span class="cresce">' + esc(r.nome) + selo() + '</span><b>' + r.pts + ' pts</b></div>').join('') + '</div>' : '') + '</div>';
   }
 
@@ -427,7 +440,7 @@
     const cs = clientesVisiveis(); const h = hoje();
     const todasEtq = Object.keys(TAGC).concat(...S.clientes.map((c) => (c.etiquetas || []).filter((t) => !TAGC[t]))).filter((v, i, a) => a.indexOf(v) === i);
     const filtro = !!(S.f.busca || S.f.origem || S.f.etiqueta || S.f.corretor);
-    return '<div class="linha"><div class="cresce" style="display:flex;flex-direction:column;gap:4px"><h1>Funil de clientes</h1><div class="muted small">Clique no cliente para ver os detalhes. Arraste o cartão para mudar de etapa.</div></div><button type="button" class="btn pri" data-a="novoCliente">+ Novo cliente</button>' + (ehGestor() ? '<button type="button" class="btn" data-a="etapas">Personalizar etapas</button>' : '') + '</div>' +
+    return '<div class="linha"><div class="cresce" style="display:flex;flex-direction:column;gap:4px"><h1>Funil de clientes</h1><div class="muted small">Clique no cliente para ver os detalhes. Arraste o cartão para mudar de etapa.</div></div><button type="button" class="btn pri" data-a="novoCliente">+ Novo cliente</button>' + (pode('etapas') ? '<button type="button" class="btn" data-a="etapas">Personalizar etapas</button>' : '') + '</div>' +
       '<div class="cartao linha" style="padding:10px 14px"><div style="flex:1 1 240px"><label class="sr" for="f-busca">Buscar cliente</label><input class="inp" id="f-busca" data-in="busca" value="' + esc(S.f.busca) + '" placeholder="Buscar por nome, telefone ou empreendimento"></div>' +
       '<label class="linha small muted" style="gap:8px">Origem<select class="inp" id="f-origem" data-ch="origem" style="width:auto;height:40px"><option value="">Todas</option>' + ORIGENS.map((o) => '<option' + (o === S.f.origem ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></label>' +
       '<label class="linha small muted" style="gap:8px">Etiqueta<select class="inp" id="f-etq" data-ch="etiqueta" style="width:auto;height:40px"><option value="">Todas</option>' + todasEtq.map((o) => '<option' + (o === S.f.etiqueta ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select></label>' +
@@ -472,7 +485,7 @@
       (aberto(c) ? '<span class="chip" style="background:var(--soft);color:var(--muted)">' + (diasDesde(c.etapa_desde) === 0 ? 'Entrou hoje na etapa' : 'Há ' + diasDesde(c.etapa_desde) + ' dia(s) na etapa') + '</span>' : '') +
       (late ? '<span class="chip" style="background:var(--redBg);color:var(--red)">Retorno atrasado</span>' : '') + '</div></div><button type="button" class="icone-btn" data-a="fecharCliente" aria-label="Fechar detalhes" style="font-size:22px">×</button></div>' +
       '<div class="dados"><div><span class="muted">Telefone</span><b>' + esc(c.telefone || '—') + '</b></div><div><span class="muted">Empreendimento</span><b style="text-align:right">' + esc(c.empreendimento || '—') + '</b></div><div><span class="muted">Origem</span><b>' + esc(c.origem || '—') + '</b></div><div><span class="muted">Corretor</span><b>' + (perfil(c.corretor_id) ? esc(perfil(c.corretor_id).nome) + selo() : '—') + '</b></div><div><span class="muted">Entrou em</span><b>' + fmtD(new Date(c.criado_em)) + '</b></div></div>' +
-      (ehGestor() ? '<label class="campo">Passar para outro corretor<select class="inp" id="p-cor" data-ch="trocarCorretor">' + S.perfis.filter((p) => p.ativo).map((p) => '<option value="' + p.id + '"' + (p.id === c.corretor_id ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label>' : '') +
+      (pode('clientes') ? '<label class="campo">Passar para outro corretor<select class="inp" id="p-cor" data-ch="trocarCorretor">' + S.perfis.filter((p) => p.ativo).map((p) => '<option value="' + p.id + '"' + (p.id === c.corretor_id ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label>' : '') +
       '<div style="display:flex;flex-direction:column;gap:8px"><div class="rotulo">Tentativas de contato</div><div class="linha" style="gap:8px">' +
       (fone ? '<a class="btn cresce" href="https://wa.me/' + fone + '" target="_blank" rel="noopener" data-a="tentar" data-k="whatsapp" style="' + (c.tentou_whatsapp ? 'background:var(--okBg);color:var(--ok);border-color:var(--okBg)' : '') + '">' + (c.tentou_whatsapp ? '✓ WhatsApp' : 'WhatsApp') + '</a><a class="btn cresce" href="tel:+' + fone + '" data-a="tentar" data-k="ligacao" style="' + (c.tentou_ligacao ? 'background:var(--okBg);color:var(--ok);border-color:var(--okBg)' : '') + '">' + (c.tentou_ligacao ? '✓ Ligação' : 'Ligar') + '</a>' : '<span class="muted small">Sem telefone cadastrado.</span>') + '</div>' +
       (fone ? '<div class="rotulo" style="margin-top:6px">Mensagens prontas no WhatsApp</div>' + MSGS(c).map((m) => '<a class="msg" href="https://wa.me/' + fone + '?text=' + encodeURIComponent(m[1]) + '" target="_blank" rel="noopener" data-a="tentar" data-k="whatsapp"><b style="font-size:14px">' + m[0] + '</b><span class="small muted">' + esc(m[1].slice(0, 90)) + '…</span></a>').join('') : '') + '</div>' +
@@ -487,7 +500,7 @@
       '<form class="linha" style="gap:6px" data-sub="novaEtiqueta"><label class="sr" for="n-etq">Nova etiqueta</label><input class="inp" id="n-etq" maxlength="24" placeholder="Criar etiqueta" style="flex:1 1 140px"><button class="btn peq" type="submit">Criar</button></form><div class="small muted">Toque em quantas etiquetas quiser. Todas aparecem no cartão.</div></div>' +
       '<div style="display:flex;flex-direction:column;gap:10px"><div class="rotulo">Anotações e histórico</div><form class="linha" style="gap:6px" data-sub="novaNota"><label class="sr" for="n-nota">Nova anotação</label><input class="inp" id="n-nota" placeholder="Escreva uma anotação" style="flex:1 1 160px"><button class="btn pri peq" type="submit">Salvar</button></form>' +
       (notas == null ? '<div class="small muted">Carregando…</div>' : notas.length ? notas.map((n) => '<div class="nota"><div class="small muted">' + fmtDH(n.criado_em) + ' · ' + esc(nomeDe(n.autor_id)) + '</div><div style="color:' + (n.auto ? 'var(--muted)' : 'var(--txt)') + '">' + esc(n.texto) + '</div></div>').join('') : '<div class="small muted">Nenhuma anotação ainda.</div>') + '</div>' +
-      (ehGestor() ? '<button type="button" class="btn perigo" data-a="excluirCliente">Excluir cliente</button>' : '') + '</aside>';
+      '<button type="button" class="btn" data-a="comunicarCliente" data-id="' + c.id + '">Comunicar ação ao gestor (pontuação)</button>' + (pode('clientes') ? '<button type="button" class="btn perigo" data-a="excluirCliente">Excluir cliente</button>' : '') + '</aside>';
   }
   async function carregarNotas(id) {
     try { const r = await sb.from('notas').select('*').eq('cliente_id', id).order('criado_em', { ascending: false }).limit(200); S.notas[id] = ok(r) || []; } catch (e) { S.notas[id] = []; toast(msgErro(e), true); }
@@ -604,7 +617,7 @@
     return () => '<form class="janela" role="dialog" aria-label="Compromisso" data-sub="salvarComp" data-id="' + (c.id || '') + '"><h2>' + (n ? 'Novo compromisso' : pode ? 'Editar compromisso' : 'Compromisso geral') + '</h2>' +
       '<label class="campo">O que é<input class="inp" id="cp-tit" value="' + esc(c.titulo) + '" required maxlength="200"' + dis + '></label>' +
       '<div class="linha" style="gap:12px"><label class="campo cresce">Dia<input class="inp" type="date" id="cp-dia" value="' + isoDe(d) + '" required' + dis + '></label><label class="campo cresce">Hora<input class="inp" type="time" id="cp-hora" value="' + fmtH(d) + '" required' + dis + '></label></div>' +
-      (ehGestor() ? '<label class="campo">Para quem<select class="inp" id="cp-para"><option value="__geral"' + (c.geral ? ' selected' : '') + '>Todos (agenda geral, a equipe inteira vê)</option>' + S.perfis.filter((p) => p.ativo).map((p) => '<option value="' + p.id + '"' + (!c.geral && c.corretor_id === p.id ? ' selected' : '') + '>' + esc(p.nome) + (p.id === S.eu.id ? ' (eu)' : '') + '</option>').join('') + '</select></label>' : '') +
+      (ehGestor() ? '<label class="campo">Para quem<select class="inp" id="cp-para">' + (pode('agenda') ? '<option value="__geral"' + (c.geral ? ' selected' : '') + '>Todos (agenda geral, a equipe inteira vê)</option>' : '') + S.perfis.filter((p) => p.ativo && (pode('agenda') || p.id === S.eu.id)).map((p) => '<option value="' + p.id + '"' + (!c.geral && c.corretor_id === p.id ? ' selected' : '') + '>' + esc(p.nome) + (p.id === S.eu.id ? ' (eu)' : '') + '</option>').join('') + '</select></label>' : '') +
       '<label class="campo">Detalhes (opcional)<textarea class="inp" id="cp-desc" rows="3" maxlength="1000"' + dis + '>' + esc(c.descricao || '') + '</textarea></label>' +
       (!n && pode ? '<label class="linha small" style="gap:8px"><input type="checkbox" id="cp-feito"' + (c.feito ? ' checked' : '') + '> Já foi feito</label>' : '') +
       (!pode ? '<div class="small muted">Compromisso geral criado pelo gestor. Só o gestor pode mudar.</div>' : '') +
@@ -869,11 +882,59 @@
     return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Acessos da equipe</h1><div class="muted">Você cria o usuário e a senha de cada corretor e envia para ele. Ninguém se cadastra sozinho.</div></div>' +
       (em ? '<div class="cartao pad" role="status" style="border-color:#9FD3CD;display:flex;flex-direction:column;gap:10px"><b style="color:var(--ok)">' + esc(em.titulo) + '</b><div class="linha" style="gap:8px 24px"><span>Usuário: <b class="mono">' + esc(em.usuario) + '</b></span><span>Senha provisória: <b class="mono">' + esc(em.senha) + '</b></span></div><div class="small" style="background:var(--soft2);border:1px solid var(--line);border-radius:8px;padding:10px 12px">' + esc(em.msg) + '</div><div class="linha" style="gap:8px"><a class="btn pri" href="https://wa.me/?text=' + encodeURIComponent(em.msg) + '" target="_blank" rel="noopener">Enviar no WhatsApp</a><button type="button" class="btn" data-a="copiarMsg">Copiar mensagem</button><button type="button" class="btn lnk" data-a="fecharEmitido">Fechar</button></div><div class="small muted">A senha provisória só aparece agora. No primeiro acesso, o corretor cria uma senha própria.</div></div>' : '') +
       '<div class="cartao"><div class="tab-wrap"><table class="t" style="min-width:720px"><thead><tr><th scope="col">Nome</th><th scope="col">Usuário</th><th scope="col">Perfil</th><th scope="col">Último acesso</th><th scope="col">Situação</th><th scope="col">Ações</th></tr></thead><tbody>' +
-      S.perfis.map((p) => '<tr><th scope="row"><span class="linha" style="gap:10px;flex-wrap:nowrap">' + avatar(p, 32) + '<span>' + esc(p.nome) + selo() + (p.id === S.eu.id ? ' <span class="small muted">(você)</span>' : '') + '</span></span></th><td class="mono">' + esc(p.usuario) + '</td><td>' + (p.papel === 'gestor' ? 'Gestor' : 'Corretor') + '</td><td class="muted">' + (p.ultimo_acesso ? fmtDH(p.ultimo_acesso) : (p.trocar_senha ? 'Ainda não entrou' : '—')) + '</td><td><span class="chip" style="background:' + (p.ativo ? 'var(--okBg);color:var(--ok)' : 'var(--redBg);color:var(--red)') + '">' + (p.ativo ? 'Ativo' : 'Bloqueado') + '</span></td><td><div class="linha" style="gap:6px"><label class="btn peq">Foto<input type="file" accept="image/*" class="sr" data-ch="foto" data-id="' + p.id + '"></label>' + (p.id !== S.eu.id ? '<button type="button" class="btn peq" data-a="novaSenha" data-id="' + p.id + '">Nova senha</button><button type="button" class="btn peq ' + (p.ativo ? 'perigo' : '') + '" data-a="ativo" data-id="' + p.id + '">' + (p.ativo ? 'Bloquear' : 'Liberar') + '</button><button type="button" class="btn peq perigo" data-a="excluirAcesso" data-id="' + p.id + '">Excluir</button>' : '<a class="btn peq" href="#/config">Trocar minha senha</a>') + '</div></td></tr>').join('') +
+      S.perfis.map((p) => '<tr><th scope="row"><span class="linha" style="gap:10px;flex-wrap:nowrap">' + avatar(p, 32) + '<span>' + esc(p.nome) + selo() + (p.id === S.eu.id ? ' <span class="small muted">(você)</span>' : '') + '</span></span></th><td class="mono">' + esc(p.usuario) + '</td><td>' + (p.mestre ? 'Gestor · conta mestre' : p.papel === 'gestor' ? 'Gestor' + (ehMestre() ? '<div class="small muted">' + ((p.permissoes || []).length ? (p.permissoes || []).length + ' de ' + PODERES.length + ' poderes' : 'Sem poderes') + '</div>' : '') : 'Corretor') + '</td><td class="muted">' + (p.ultimo_acesso ? fmtDH(p.ultimo_acesso) : (p.trocar_senha ? 'Ainda não entrou' : '—')) + '</td><td><span class="chip" style="background:' + (p.ativo ? 'var(--okBg);color:var(--ok)' : 'var(--redBg);color:var(--red)') + '">' + (p.ativo ? 'Ativo' : 'Bloqueado') + '</span></td><td><div class="linha" style="gap:6px"><label class="btn peq">Foto<input type="file" accept="image/*" class="sr" data-ch="foto" data-id="' + p.id + '"></label>' + (ehMestre() && !p.mestre ? '<button type="button" class="btn peq" data-a="poderes" data-id="' + p.id + '">Perfil e poderes</button>' : '') + (p.id !== S.eu.id && !p.mestre && (p.papel !== 'gestor' || ehMestre()) ? '<button type="button" class="btn peq" data-a="novaSenha" data-id="' + p.id + '">Nova senha</button><button type="button" class="btn peq ' + (p.ativo ? 'perigo' : '') + '" data-a="ativo" data-id="' + p.id + '">' + (p.ativo ? 'Bloquear' : 'Liberar') + '</button><button type="button" class="btn peq perigo" data-a="excluirAcesso" data-id="' + p.id + '">Excluir</button>' : '<a class="btn peq" href="#/config">Trocar minha senha</a>') + '</div></td></tr>').join('') +
       '</tbody></table></div></div>' +
-      '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;border-style:dashed" data-sub="criarAcesso"><h2>Criar novo acesso</h2><div class="linha" style="gap:12px;align-items:flex-end"><label class="campo" style="flex:1 1 220px">Nome completo<input class="inp" id="e-nome" data-in="eNome" value="' + esc(nv.eNome || '') + '" placeholder="Ex.: Leonardo Santos" required></label><label class="campo" style="flex:1 1 180px">Usuário<input class="inp mono" id="e-usuario" data-in="eUsuario" value="' + esc(nv.eUsuario || '') + '" placeholder="' + esc(sugUsuario(nv.eNome || '') || 'Ex.: leonardo.santos') + '" autocapitalize="none" spellcheck="false"></label><label class="campo">Perfil<select class="inp" id="e-papel"><option value="corretor">Corretor</option><option value="gestor">Gestor</option></select></label><button type="submit" class="btn pri">Criar acesso</button></div><div class="small muted">Se deixar o usuário em branco, o sistema usa nome.sobrenome. A senha provisória é gerada sozinha.</div></form>';
+      '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;border-style:dashed" data-sub="criarAcesso"><h2>Criar novo acesso</h2><div class="linha" style="gap:12px;align-items:flex-end"><label class="campo" style="flex:1 1 220px">Nome completo<input class="inp" id="e-nome" data-in="eNome" value="' + esc(nv.eNome || '') + '" placeholder="Ex.: Leonardo Santos" required></label><label class="campo" style="flex:1 1 180px">Usuário<input class="inp mono" id="e-usuario" data-in="eUsuario" value="' + esc(nv.eUsuario || '') + '" placeholder="' + esc(sugUsuario(nv.eNome || '') || 'Ex.: leonardo.santos') + '" autocapitalize="none" spellcheck="false"></label><label class="campo">Perfil<select class="inp" id="e-papel"><option value="corretor">Corretor</option>' + (ehMestre() ? '<option value="gestor">Gestor</option>' : '') + '</select></label><button type="submit" class="btn pri">Criar acesso</button></div><div class="small muted">Se deixar o usuário em branco, o sistema usa nome.sobrenome. A senha provisória é gerada sozinha.</div></form>';
   }
   const msgAcesso = (nome, usuario, senha) => 'Olá, ' + nome.split(' ')[0] + '! Este é o seu acesso ao sistema da Eleva: ' + location.origin + location.pathname + ' . Usuário: ' + usuario + '. Senha provisória: ' + senha + '. No primeiro acesso, o sistema pede para você criar uma senha nova. Não compartilhe com ninguém.';
+
+  // ---------- PONTUAÇÃO ----------
+  const stPt = (x) => x.status === 'aprovado' ? '<span class="chip" style="background:var(--okBg);color:var(--ok)">Aprovado</span>' : x.status === 'recusado' ? '<span class="chip" style="background:var(--redBg);color:var(--red)">Recusado</span>' : '<span class="chip" style="background:var(--warnBg);color:var(--warn)">Aguardando o gestor</span>';
+  const nomeTipo = (t) => (TPT[t] ? TPT[t][0] : t);
+  const nomeCli = (id) => { const c = id && S.clientes.find((x) => x.id === id); return c ? c.nome : ''; };
+  function pgPontos() {
+    const lista = S.pontos || []; const iv = intervalo('mes');
+    const doMes = (x) => noIntervalo(x.criado_em, iv);
+    const somaDe = (id) => lista.filter((x) => x.corretor_id === id && x.status === 'aprovado' && doMes(x)).reduce((t, x) => t + x.pontos, 0);
+    const optTipos = Object.keys(TPT).filter((k) => k !== 'ajuste').map((k) => '<option value="' + k + '">' + TPT[k][0] + ' (' + TPT[k][1] + ' pt' + (TPT[k][1] === 1 ? '' : 's') + ')</option>').join('');
+    const meusCli = S.clientes.filter((c) => c.corretor_id === S.eu.id).slice(0, 400);
+    const formComunicar = '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="comunicar"><h2>Comunicar ação ao gestor</h2><div class="small muted">Conte o que você fez. Quando o gestor aprovar, os pontos entram no ranking.</div>' +
+      '<div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="flex:1 1 220px">O que você fez<select class="inp" id="pt-tipo">' + optTipos + '</select></label>' +
+      '<label class="campo" style="flex:1 1 220px">Cliente (opcional)<select class="inp" id="pt-cli"><option value="">Nenhum</option>' + meusCli.map((c) => '<option value="' + c.id + '"' + (S.ptCliente === c.id ? ' selected' : '') + '>' + esc(c.nome) + '</option>').join('') + '</select></label></div>' +
+      '<label class="campo">Detalhes<input class="inp" id="pt-desc" maxlength="300" placeholder="Ex.: visita marcada para sábado às 10h no Ilha de Safira"></label><button type="submit" class="btn pri" style="align-self:flex-start">Enviar para aprovação</button></form>';
+    const linhaHist = (x, gest) => '<tr><td style="white-space:nowrap">' + fmtDH(x.criado_em) + '</td>' + (gest ? '<td>' + esc(nomeDe(x.corretor_id)) + '</td>' : '') + '<td>' + esc(nomeTipo(x.tipo)) + (x.descricao ? '<div class="small muted">' + esc(x.descricao) + '</div>' : '') + (nomeCli(x.cliente_id) ? '<div class="small muted">Cliente: ' + esc(nomeCli(x.cliente_id)) + '</div>' : '') + '</td><td class="num" style="font-weight:700;color:' + (x.pontos < 0 ? 'var(--red)' : 'var(--ink)') + '">' + (x.pontos > 0 ? '+' : '') + x.pontos + '</td><td>' + stPt(x) + (x.motivo ? '<div class="small muted">' + esc(x.motivo) + '</div>' : '') + '</td>' +
+      (gest ? '<td>' + (x.status === 'aprovado' && (x.corretor_id !== S.eu.id || ehMestre()) ? '<button type="button" class="btn peq perigo" data-a="ptRetirar" data-id="' + x.id + '">Retirar pontos</button>' : x.status === 'recusado' && (x.corretor_id !== S.eu.id || ehMestre()) ? '<button type="button" class="btn peq" data-a="ptAprovar" data-id="' + x.id + '">Aprovar</button>' : '') + '</td>' : '') + '</tr>';
+    if (!pode('pontos')) {
+      const meus = lista.filter((x) => x.corretor_id === S.eu.id);
+      return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Pontuação</h1><div class="muted small">Seus pontos do mês: <b style="color:var(--ink);font-size:16px">' + somaDe(S.eu.id) + '</b>. Só contam as ações aprovadas pelo gestor.</div></div>' + formComunicar +
+        '<div class="cartao"><div class="pad" style="padding:14px 18px;border-bottom:1px solid var(--line)"><h2>Minhas comunicações</h2></div><div class="tab-wrap"><table class="t"><thead><tr><th scope="col">Quando</th><th scope="col">Ação</th><th scope="col" class="num">Pontos</th><th scope="col">Situação</th></tr></thead><tbody>' +
+        (meus.length ? meus.map((x) => linhaHist(x, false)).join('') : '<tr><td colspan="4" class="muted">Você ainda não comunicou nenhuma ação.</td></tr>') + '</tbody></table></div></div>' +
+        '<div class="cartao pad"><h2>Quanto vale cada ação</h2><div class="dados" style="margin-top:8px">' + Object.keys(TPT).filter((k) => k !== 'ajuste').map((k) => '<div><span>' + TPT[k][0] + '</span><b>' + TPT[k][1] + ' pt' + (TPT[k][1] === 1 ? '' : 's') + '</b></div>').join('') + '</div><div class="small muted" style="margin-top:8px">O gestor pode ajustar o valor na aprovação.</div></div>';
+    }
+    const pend = lista.filter((x) => x.status === 'pendente');
+    const cors = S.perfis.filter((p) => p.ativo && (p.id !== S.eu.id || ehMestre()));
+    const f = S.ptFiltro || '';
+    const hist = lista.filter((x) => x.status !== 'pendente' && (!f || x.corretor_id === f)).slice(0, 300);
+    return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Pontuação</h1><div class="muted small">Os corretores comunicam o que fizeram; você aprova e os pontos entram no ranking na hora. Você também pode dar ou retirar pontos.</div></div>' +
+      '<div class="cartao"><div class="pad" style="padding:14px 18px;border-bottom:1px solid var(--line)"><h2>Aguardando aprovação' + (pend.length ? ' (' + pend.length + ')' : '') + '</h2></div><div class="lista">' +
+      (pend.length ? pend.map((x) => { const meu = x.corretor_id === S.eu.id && !ehMestre(); return '<div class="item" style="flex-wrap:wrap;gap:10px;align-items:center"><div class="cresce" style="min-width:220px"><b>' + esc(nomeDe(x.corretor_id)) + '</b> · ' + esc(nomeTipo(x.tipo)) + '<div class="small muted">' + fmtDH(x.criado_em) + (nomeCli(x.cliente_id) ? ' · Cliente: ' + esc(nomeCli(x.cliente_id)) : '') + (x.descricao ? ' · ' + esc(x.descricao) : '') + '</div></div>' +
+        (meu ? '<span class="small muted">Outro gestor aprova as suas.</span>' : '<label class="linha small muted" style="gap:6px">Pontos<input class="inp" type="number" min="-1000" max="1000" value="' + x.pontos + '" id="pt-val-' + x.id + '" style="width:80px;height:38px"></label><input class="inp" id="pt-mot-' + x.id + '" placeholder="Motivo (se recusar)" style="width:200px;height:38px"><button type="button" class="btn peq pri" data-a="ptAprovar" data-id="' + x.id + '">Aprovar</button><button type="button" class="btn peq perigo" data-a="ptRecusar" data-id="' + x.id + '">Recusar</button>') + '</div>'; }).join('')
+        : '<div class="vazio">Nenhuma comunicação aguardando. Tudo em dia.</div>') + '</div></div>' +
+      '<div class="dupla"><form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="ajustarPontos"><h2>Dar ou retirar pontos</h2><div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="flex:1 1 200px">Corretor<select class="inp" id="aj-cor">' + cors.map((p) => '<option value="' + p.id + '">' + esc(p.nome) + '</option>').join('') + '</select></label><label class="campo" style="flex:0 1 130px">Pontos<input class="inp" type="number" id="aj-pts" min="-1000" max="1000" placeholder="Ex.: 5 ou -3" required></label></div><label class="campo">Motivo<input class="inp" id="aj-mot" maxlength="300" placeholder="Ex.: bônus pela venda em equipe" required></label><div class="small muted">Use número negativo para retirar pontos.</div><button type="submit" class="btn pri" style="align-self:flex-start">Lançar</button></form>' +
+      '<div class="cartao"><div class="pad" style="padding:14px 18px;border-bottom:1px solid var(--line)"><h2>Pontos do mês</h2></div><div class="lista">' + S.perfis.filter((p) => p.ativo).map((p) => ({ p, t: somaDe(p.id) })).sort((a, b) => b.t - a.t).map((o) => '<div class="item">' + avatar(o.p, 30) + '<span class="cresce">' + esc(o.p.nome) + selo() + '</span><b>' + o.t + ' pts</b></div>').join('') + '</div></div></div>' +
+      '<div class="cartao"><div class="linha" style="padding:12px 16px;border-bottom:1px solid var(--line);gap:10px"><h2 class="cresce">Histórico</h2><label class="linha small muted" style="gap:8px">Corretor<select class="inp" data-ch="ptFiltro" style="width:auto;height:38px"><option value="">Todos</option>' + S.perfis.map((p) => '<option value="' + p.id + '"' + (f === p.id ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label></div><div class="tab-wrap"><table class="t" style="min-width:720px"><thead><tr><th scope="col">Quando</th><th scope="col">Corretor</th><th scope="col">Ação</th><th scope="col" class="num">Pontos</th><th scope="col">Situação</th><th scope="col"></th></tr></thead><tbody>' +
+      (hist.length ? hist.map((x) => linhaHist(x, true)).join('') : '<tr><td colspan="6" class="muted">Nada ainda.</td></tr>') + '</tbody></table></div></div>' +
+      (ehGestorReal() ? formComunicar.replace('Comunicar ação ao gestor', 'Comunicar uma ação sua').replace('Quando o gestor aprovar', 'Outro gestor aprova') : '');
+  }
+  function janelaPoderes(p) {
+    const tem = (k) => (p.permissoes || []).indexOf(k) >= 0;
+    return () => '<form class="janela" role="dialog" aria-label="Perfil e poderes" data-sub="salvarPoderes" data-id="' + p.id + '"><h2>' + esc(p.nome) + '</h2>' +
+      '<fieldset style="border:0;padding:0;margin:0;display:flex;gap:16px"><legend class="small muted" style="margin-bottom:6px">Perfil</legend><label class="linha" style="gap:6px"><input type="radio" name="pd-papel" value="corretor"' + (p.papel !== 'gestor' ? ' checked' : '') + ' data-ch="pdPapel"> Corretor</label><label class="linha" style="gap:6px"><input type="radio" name="pd-papel" value="gestor"' + (p.papel === 'gestor' ? ' checked' : '') + ' data-ch="pdPapel"> Gestor</label></fieldset>' +
+      '<div id="pd-lista" style="display:' + (p.papel === 'gestor' ? 'flex' : 'none') + ';flex-direction:column;gap:8px"><div class="small muted">O que esse gestor pode fazer:</div>' +
+      PODERES.map((k) => '<label class="linha" style="gap:10px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:8px"><input type="checkbox" class="pd-perm" value="' + k[0] + '"' + (tem(k[0]) ? ' checked' : '') + ' style="margin-top:3px"><span><b>' + k[1] + '</b><div class="small muted">' + k[2] + '</div></span></label>').join('') + '</div>' +
+      '<div class="small muted">Só a conta mestre muda perfis e poderes. Um gestor nunca aprova os próprios pontos.</div>' +
+      '<div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn pri">Salvar</button></div></form>';
+  }
 
   // ---------- CONFIG ----------
   function pgConfig() {
@@ -881,7 +942,7 @@
     const op = (v, t, d) => '<button type="button" role="radio" aria-checked="' + (p === v) + '" data-a="setTema" data-k="' + v + '" class="cartao" style="flex:1 1 180px;text-align:left;padding:16px;border:' + (p === v ? '2px solid var(--accent)' : '1px solid var(--line2)') + ';display:flex;flex-direction:column;gap:4px;color:var(--txt)"><b>' + t + '</b><span class="small muted">' + d + '</span></button>';
     return '<h1>Configurações</h1><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Foto de perfil</h2><div class="linha" style="gap:16px">' + avatar(S.eu, 84) + '<div style="display:flex;flex-direction:column;gap:8px"><label class="btn pri" style="align-self:flex-start">Escolher foto<input type="file" accept="image/*" class="sr" data-ch="foto" data-id="' + S.eu.id + '"></label>' + (S.eu.foto ? '<button type="button" class="btn lnk perigo" data-a="tirarFoto" data-id="' + S.eu.id + '" style="align-self:flex-start;padding:0">Tirar foto</button>' : '') + '<span class="small muted">A foto aparece no menu, no painel e no ranking.</span></div></div></div><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2 id="t-ap">Aparência</h2><div class="small muted">A escolha fica salva neste aparelho.</div><div role="radiogroup" aria-labelledby="t-ap" class="linha">' + op('light', 'Claro', 'Fundo branco-gelo e letras azuis.') + op('dark', 'Escuro', 'Fundo azul-marinho, bom para a noite.') + op('auto', 'Automático', 'Segue o modo do aparelho.') + '</div></div>' +
       '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;max-width:560px" data-sub="minhaSenha"><h2>Trocar minha senha</h2><label class="campo">Nova senha (mínimo 8 caracteres)<input class="inp" type="password" id="c-senha" autocomplete="new-password" minlength="8" required></label><label class="campo">Repita a nova senha<input class="inp" type="password" id="c-senha2" autocomplete="new-password" minlength="8" required></label><button type="submit" class="btn pri" style="align-self:flex-start">Salvar nova senha</button></form>' +
-      (ehGestor() ? cartaoBot() : '') +
+      (pode('integracao') ? cartaoBot() : '') +
       '<div class="cartao pad"><h2>Conta</h2><div class="muted" style="margin-top:6px">' + esc(S.eu.nome) + ' · usuário <span class="mono">' + esc(S.eu.usuario) + '</span> · ' + (ehGestor() ? 'Gestor' : 'Corretor') + '</div><button type="button" class="btn" data-a="sair" style="margin-top:12px">Sair do sistema</button></div>';
   }
 
@@ -1003,6 +1064,21 @@
         render();
       } catch (e) { toast(msgErro(e), true); }
     },
+    poderes: (el) => { const p = perfil(el.dataset.id); if (p) { S.modal = janelaPoderes(p); render(); } },
+    comunicarCliente: (el) => { S.ptCliente = +el.dataset.id; S.sel = null; location.hash = '#/pontos'; render(); },
+    ptAprovar: async (el) => {
+      const id = +el.dataset.id; const x = S.pontos.find((y) => y.id === id); if (!x) return;
+      const inp = document.getElementById('pt-val-' + id); const v = inp ? parseInt(inp.value, 10) : x.pontos;
+      try { const r = ok(await sb.from('pontos').update({ status: 'aprovado', pontos: isNaN(v) ? x.pontos : v, motivo: null }).eq('id', id).select().single()); Object.assign(x, r); await carregarRanking(); render(); toast('Aprovado: ' + (r.pontos > 0 ? '+' : '') + r.pontos + ' para ' + nomeDe(r.corretor_id).split(' ')[0] + '.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    ptRecusar: async (el) => {
+      const id = +el.dataset.id; const x = S.pontos.find((y) => y.id === id); if (!x) return; const m = (document.getElementById('pt-mot-' + id) || {}).value || '';
+      try { const r = ok(await sb.from('pontos').update({ status: 'recusado', motivo: m.trim() || null }).eq('id', id).select().single()); Object.assign(x, r); render(); toast('Comunicação recusada.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    ptRetirar: async (el) => {
+      const id = +el.dataset.id; const x = S.pontos.find((y) => y.id === id); if (!x) return; if (!confirm('Retirar os ' + x.pontos + ' pontos de ' + nomeDe(x.corretor_id) + '?')) return;
+      try { const r = ok(await sb.from('pontos').update({ status: 'recusado', motivo: 'Pontos retirados pelo gestor' }).eq('id', id).select().single()); Object.assign(x, r); await carregarRanking(); render(); toast('Pontos retirados.'); } catch (e) { toast(msgErro(e), true); }
+    },
     calMes: (el) => { const cal = CAL(); const [y, m] = cal.mes.split('-').map(Number); const d = new Date(y, m - 1 + (+el.dataset.k), 1); cal.mes = isoDe(d).slice(0, 7); cal.dia = cal.mes === hoje().slice(0, 7) ? hoje() : isoDe(d); render(); },
     calHoje: () => { const cal = CAL(); cal.mes = hoje().slice(0, 7); cal.dia = hoje(); render(); },
     calDia: (el, ev) => { if (ev && ev.target.closest('.cal-ev')) return; CAL().dia = el.dataset.k; render(); },
@@ -1080,6 +1156,8 @@
         aplicar(lerLista(txt.replace(/^\uFEFF/, '')));
       } catch (e) { toast('Não consegui abrir essa planilha. Tente salvar como .xlsx ou CSV e carregar de novo.', true); }
     },
+    ptFiltro: (el) => { S.ptFiltro = el.value; render(); },
+    pdPapel: (el) => { const l = document.getElementById('pd-lista'); if (l) l.style.display = el.value === 'gestor' ? 'flex' : 'none'; },
     sdEmp: (el) => { SD().emp = el.value; SD().cotas = null; redesenharIntel(); },
     sdDe: (el) => { SD().de = el.value; SD().cotas = null; redesenharIntel(); },
     sdAte: (el) => { SD().ate = el.value; SD().cotas = null; redesenharIntel(); },
@@ -1160,6 +1238,26 @@
       if (!txt) { toast('Escreva o compromisso.', true); return; }
       const titulo = txt.charAt(0).toUpperCase() + txt.slice(1);
       try { const r = await sb.from('compromissos').insert({ titulo, quando: quando.toISOString(), corretor_id: ehGestor() && val('n-comp-cor') ? val('n-comp-cor') : S.eu.id }).select().single(); S.compromissos.push(ok(r)); S.compromissos.sort((a, b) => (a.quando < b.quando ? -1 : 1)); { const cal = CAL(); cal.dia = isoDe(quando); cal.mes = cal.dia.slice(0, 7); } render(); document.getElementById('n-comp').value = ''; toast('Anotado: ' + SEM[quando.getDay()] + ', ' + quando.getDate() + ' de ' + MES[quando.getMonth()] + ', às ' + fmtH(quando) + '.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    comunicar: async () => {
+      const tipo = val('pt-tipo'); const cli = val('pt-cli'); const desc = val('pt-desc').trim();
+      if (tipo === 'outro' && !desc) { toast('Explique nos detalhes o que você fez.', true); return; }
+      try { const r = ok(await sb.from('pontos').insert({ corretor_id: S.eu.id, tipo, pontos: TPT[tipo][1], descricao: desc || null, cliente_id: cli ? +cli : null, status: 'pendente' }).select().single()); S.pontos.unshift(r); S.ptCliente = null; render(); toast('Enviado para o gestor aprovar.'); } catch (e) { toast(/pontos/i.test(String(e && e.message)) && /exist|relation/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para a pontuação.' : msgErro(e), true); }
+    },
+    ajustarPontos: async () => {
+      const cor = val('aj-cor'); const v = parseInt(val('aj-pts'), 10); const mot = val('aj-mot').trim();
+      if (!cor || isNaN(v) || !v) { toast('Escreva quantos pontos (pode ser negativo).', true); return; } if (!mot) { toast('Escreva o motivo.', true); return; }
+      try { const r = ok(await sb.from('pontos').insert({ corretor_id: cor, tipo: 'ajuste', pontos: v, descricao: mot, status: 'aprovado' }).select().single()); S.pontos.unshift(r); await carregarRanking(); render(); toast((v > 0 ? '+' : '') + v + ' pontos para ' + nomeDe(cor).split(' ')[0] + '.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    salvarPoderes: async (form) => {
+      const p = perfil(form.dataset.id); if (!p) return;
+      const papel = (form.querySelector('input[name=pd-papel]:checked') || {}).value || p.papel;
+      const perms = Array.from(form.querySelectorAll('.pd-perm:checked')).map((x) => x.value);
+      try {
+        if (papel !== p.papel) ok(await sb.rpc('definir_papel', { p_id: p.id, p_papel: papel }));
+        if (papel === 'gestor') ok(await sb.rpc('definir_permissoes', { p_id: p.id, p_perms: perms }));
+        await carregarTudo(); S.modal = null; render(); toast('Perfil de ' + p.nome.split(' ')[0] + ' atualizado.');
+      } catch (e) { toast(msgErro(e), true); }
     },
     salvarComp: async (form) => {
       const id = form.dataset.id; const titulo = val('cp-tit').trim(); const dia = val('cp-dia'), hora = val('cp-hora');
@@ -1276,7 +1374,7 @@
 
   window.addEventListener('hashchange', () => { S.menu = false; if (rota() !== 'funil') S.sel = null; render(); window.scrollTo(0, 0); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel) recarregar(true); });
-  setInterval(() => { if (document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel && !document.activeElement.matches('input,textarea,select')) recarregar(true); }, 120000);
+  setInterval(() => { if (document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel && !S.recorte && rota() !== 'distribuir' && !document.activeElement.matches('input,textarea,select')) recarregar(true); }, 30000);
 
   sb.auth.onAuthStateChange((evento, sessao) => {
     if (evento === 'SIGNED_IN' && S.sessao && sessao && S.sessao.user.id === sessao.user.id) { S.sessao = sessao; return; }

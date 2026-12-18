@@ -171,6 +171,8 @@
     ]);
     S.perfis = ok(pf) || []; S.etapas = ok(et) || []; S.clientes = ok(cl) || []; S.compromissos = ok(co) || [];
     S.tarefas = ok(ta) || []; S.registros = ok(re) || []; S.analises = ok(an) || [];
+    try { const rm = await sb.from('notas').select('cliente_id,texto,criado_em').eq('auto', true).like('texto', 'Etapa:%').gte('criado_em', addDias(hoje(), -200)).order('criado_em', { ascending: false }).limit(8000); S.movs = rm.error ? [] : (rm.data || []); } catch (e) { S.movs = []; }
+    try { const rc = await sb.from('config_eleva').select('*').eq('id', 1).maybeSingle(); S.cfg = (rc && rc.data) || { meta_docs_semana: 12, meta_visitas_semana: 4 }; } catch (e) { S.cfg = { meta_docs_semana: 12, meta_visitas_semana: 4 }; }
     try { const rp = await sb.from('pontos').select('*').gte('criado_em', desde).order('criado_em', { ascending: false }).limit(3000); S.pontos = rp.error ? [] : (rp.data || []); } catch (e) { S.pontos = []; }
     const eu = S.perfis.find((p) => p.id === S.sessao.user.id);
     if (eu) S.eu = eu;
@@ -192,14 +194,14 @@
   }
   async function iniciarSessao(sessao) {
     S.sessao = sessao;
-    if (!sessao) { S.eu = null; S.carregado = false; try { const r = await sb.rpc('tem_gestor'); S.temGestor = r.error ? true : !!r.data; } catch (e) { S.temGestor = true; } render(); return; }
+    if (!sessao) { try { ligarTempoReal(); } catch (e) { /* nada */ } S.eu = null; S.carregado = false; try { const r = await sb.rpc('tem_gestor'); S.temGestor = r.error ? true : !!r.data; } catch (e) { S.temGestor = true; } render(); return; }
     try {
       const r = await sb.from('perfis').select('*').eq('id', sessao.user.id).maybeSingle();
       const eu = ok(r);
       if (!eu || !eu.ativo) { await sb.auth.signOut(); S.login.erro = 'Este acesso está bloqueado ou não existe. Fale com o gestor.'; S.sessao = null; render(); return; }
       S.eu = eu;
       sb.rpc('registrar_acesso').then(() => {}, () => {});
-      if (!eu.trocar_senha) await carregarTudo();
+      if (!eu.trocar_senha) { await carregarTudo(); ligarTempoReal(); }
       if (!location.hash || location.hash === '#/') location.hash = ehGestor() ? '#/painel' : '#/inicio';
       render();
     } catch (e) { app.innerHTML = '<div class="carregando">' + esc(msgErro(e)) + '</div>'; }
@@ -391,7 +393,7 @@
     ultimas.sort((a, b) => (a[0] < b[0] ? 1 : -1));
     const d = new Date();
     return '<div class="linha"><div style="display:flex;flex-direction:column;gap:4px" class="cresce"><h1>Olá, ' + esc(S.eu.nome.split(' ')[0]) + '!</h1><div class="muted">' + d.getDate() + ' de ' + MES[d.getMonth()] + ' de ' + d.getFullYear() + '. Resumo da equipe no período escolhido.</div></div>' + selectPeriodo('f-per', S.f.per, PERIODOS, 'per') + '</div>' +
-      '<div class="kpis">' + kpi('Contatos recebidos', recebidos.length, '#/funil') + kpi('Análises enviadas', ans.length, '#/analises') + kpi('Vendas concluídas', vendas.length, '#/funil') + kpi('Retornos atrasados', atras.length, '#/funil', atras.length > 0, 'agora') + kpi('Parados há 3 dias ou mais', parados.length, '#/funil', parados.length > 0, 'agora') + '</div>' +
+      '<div class="kpis">' + kpi('Contatos recebidos', recebidos.length, '#/funil') + kpi('Análises enviadas', ans.length, '#/analises') + kpi('Vendas concluídas', vendas.length, '#/funil') + kpi('Retornos atrasados', atras.length, '#/funil', atras.length > 0, 'agora') + kpi('Parados há 3 dias ou mais', parados.length, '#/funil', parados.length > 0, 'agora') + '</div>' + kpisMetas(iv) +
       '<div class="cartao"><div class="pad" style="padding:16px 20px;border-bottom:1px solid var(--line)"><h2>Equipe</h2></div><div class="tab-wrap"><table class="t"><thead><tr><th scope="col">Corretor</th><th scope="col" class="num">Recebidos</th><th scope="col" class="num">Em andamento</th><th scope="col" class="num">Atrasados</th><th scope="col" class="num">Parados</th><th scope="col" class="num">Análises</th><th scope="col" class="num">Vendas</th><th scope="col">Registro de hoje</th><th scope="col">Roleta</th></tr></thead><tbody>' +
       (linhas.length ? linhas.map((l) => '<tr><th scope="row">' + esc(l.p.nome) + selo() + (l.p.ativo ? '' : ' <span class="chip" style="background:var(--redBg);color:var(--red)">Bloqueado</span>') + '</th><td class="num">' + l.rec + '</td><td class="num">' + l.ab + '</td><td class="num"' + (l.at ? ' style="color:var(--red);font-weight:700"' : '') + '>' + l.at + '</td><td class="num"' + (l.pa ? ' style="color:var(--red);font-weight:700"' : '') + '>' + l.pa + '</td><td class="num">' + l.an + '</td><td class="num">' + l.ve + '</td><td>' + (l.rg ? l.rg.ligacoes + ' lig. · ' + l.rg.whatsapp + ' WhatsApp · ' + l.rg.instagram + ' Insta' : '<span class="chip" style="background:var(--redBg);color:var(--red)">Sem registro</span>') + '</td><td>' + (l.p.recebe_contatos ? '<span class="chip" style="background:var(--okBg);color:var(--ok)">Recebendo</span>' : '<span class="chip" style="background:var(--soft);color:var(--muted)">Off</span>') + '</td></tr>').join('') : '<tr><td colspan="9" class="muted">Nenhum corretor cadastrado. Crie os acessos em <a href="#/equipe">Acessos da equipe</a>.</td></tr>') +
       '</tbody></table></div></div>' +
@@ -430,10 +432,50 @@
       (enc ? '<div class="small muted" style="text-align:center">Encerrados: ' + enc.n + '. Para mover os clientes, use o <a href="#/funil">Funil de clientes</a>.</div>' : '') + '</div>';
   }
 
+  // ---------- cartões de metas (documentações, visitas, contatos, registro) ----------
+  function kpisMetas(iv) {
+    const dias = Math.round((dataDe(iv[1]) - dataDe(iv[0])) / 864e5) + 1;
+    const ant = [addDias(iv[0], -dias), addDias(iv[0], -1)];
+    const eDoc = S.etapas.find((e) => /document/i.test(e.nome)); const eVis = S.etapas.find((e) => /visita/i.test(e.nome) && /agend/i.test(e.nome)) || S.etapas.find((e) => /visita/i.test(e.nome));
+    const alvo = (t) => { const k = t.lastIndexOf(' para '); return k >= 0 ? t.slice(k + 6).replace(/\.$/, '').trim() : ''; };
+    const movsPara = (e) => (e ? (S.movs || []).filter((m) => alvo(m.texto) === e.nome) : []);
+    const dDe = (iso) => isoDe(new Date(iso));
+    const contarMov = (lista, a, b) => new Set(lista.filter((m) => { const d = dDe(m.criado_em); return d >= a && d <= b; }).map((m) => m.cliente_id)).size;
+    const somaReg = (a, b) => S.registros.filter((r) => r.dia >= a && r.dia <= b).reduce((t, r) => t + (r.ligacoes || 0) + (r.whatsapp || 0) + (r.instagram || 0), 0);
+    const mDoc = movsPara(eDoc), mVis = movsPara(eVis);
+    const passos = dias <= 31 ? 1 : 7; const pts = [];
+    for (let d = iv[0]; d <= iv[1]; d = addDias(d, passos)) pts.push([d, addDias(d, passos - 1) > iv[1] ? iv[1] : addDias(d, passos - 1)]);
+    const serie = (f) => pts.map((x) => f(x[0], x[1]));
+    const cors = S.perfis.filter((p) => p.ativo && atendeContatos(p));
+    const semRegEm = (d) => cors.filter((p) => !S.registros.some((r) => r.corretor_id === p.id && r.dia === d && (r.ligacoes || r.whatsapp || r.instagram))).length;
+    const meta = (sem) => Math.max(dias > 0 && sem > 0 ? 1 : 0, Math.round((sem || 0) * dias / 7));
+    const cfg = S.cfg || {};
+    const delta = (cur, prev) => { if (!prev && !cur) return ['—', 'neutro']; if (!prev) return ['novo', 'sobe']; const v = Math.round((cur - prev) * 100 / prev); return [(v >= 0 ? '↑ ' : '↓ ') + Math.abs(v) + '%', v >= 0 ? 'sobe' : 'desce']; };
+    const spark = (vals, cor) => { const n = vals.length; if (n < 2) return ''; const mx = Math.max(1, ...vals); const w = 110, h = 30;
+      return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '" aria-hidden="true"><polyline fill="none" stroke="' + cor + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="' + vals.map((v, i) => (2 + i * (w - 4) / (n - 1)).toFixed(1) + ',' + (h - 3 - v * (h - 6) / mx).toFixed(1)).join(' ') + '"/></svg>'; };
+    const chip = (d) => '<span class="kchip ' + d[1] + '">' + d[0] + '</span>';
+    const ICK = { doc: 'M7 3h7l4 4v14H7zM10 11h6M10 15h6', cal: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', pes: 'M12 12a4 4 0 100-8 4 4 0 000 8zM5 21a7 7 0 0114 0', ale: 'M12 3a9 9 0 110 18 9 9 0 010-18zM12 8v5M12 16.5v.5' };
+    const card = (ic, bg, fg, rot, num, de, d, sp, href) => '<a class="kcard" href="' + href + '"><div class="linha" style="gap:12px;flex-wrap:nowrap"><span class="kic" style="background:' + bg + ';color:' + fg + '"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + ICK[ic] + '"/></svg></span><span class="kl">' + rot + '</span></div><div class="kv">' + num + (de != null ? ' <small>' + de + '</small>' : '') + '</div><div class="linha" style="justify-content:space-between;flex-wrap:nowrap">' + d + sp + '</div></a>';
+    const docs = contarMov(mDoc, iv[0], iv[1]), vis = contarMov(mVis, iv[0], iv[1]), cont = somaReg(iv[0], iv[1]); const sem = semRegEm(hoje());
+    return '<div class="kmetas">' +
+      card('doc', '#E3F0DF', '#3F7D3A', 'Documentações no período', docs, 'de ' + meta(cfg.meta_docs_semana), chip(delta(docs, contarMov(mDoc, ant[0], ant[1]))), spark(serie((a, b) => contarMov(mDoc, a, b)), '#3F8A45'), '#/funil') +
+      card('cal', '#DFE9F6', '#2F5F9E', 'Visitas agendadas', vis, 'de ' + meta(cfg.meta_visitas_semana), chip(delta(vis, contarMov(mVis, ant[0], ant[1]))), spark(serie((a, b) => contarMov(mVis, a, b)), '#4A7FC1'), '#/funil') +
+      card('pes', '#F7E1D3', '#A5532A', 'Contatos feitos', cont, null, chip(delta(cont, somaReg(ant[0], ant[1]))), spark(serie(somaReg), '#D9773E'), '#/painel') +
+      card('ale', '#F6DEDB', '#9B2C22', 'Sem registro hoje', sem, sem === 1 ? 'corretor' : 'corretores', '<span class="kchip ' + (sem ? 'alerta' : 'sobe') + '">' + (sem ? 'Atenção' : 'Tudo certo') + '</span>', spark(pts.length > 1 ? pts.map((x) => semRegEm(x[1] > hoje() ? hoje() : x[1])) : [], '#C0392B'), '#/painel') +
+      '</div>' + (pode('painel') ? '<div class="small muted" style="margin-top:-6px">Metas por semana: ' + (cfg.meta_docs_semana || 0) + ' documentações e ' + (cfg.meta_visitas_semana || 0) + ' visitas. <button type="button" class="link-btn" data-a="editarMetas">Mudar metas</button></div>' : '');
+  }
+  function janelaMetas() {
+    const c = S.cfg || {};
+    return () => '<form class="janela" role="dialog" aria-label="Metas da equipe" data-sub="salvarMetas"><h2>Metas da equipe por semana</h2><div class="small muted">O painel ajusta a meta ao período escolhido (por exemplo, 30 dias = meta semanal × 4,3).</div>' +
+      '<label class="campo">Documentações enviadas por semana<input class="inp" type="number" min="0" max="10000" id="mt-doc" value="' + (c.meta_docs_semana || 0) + '"></label>' +
+      '<label class="campo">Visitas agendadas por semana<input class="inp" type="number" min="0" max="10000" id="mt-vis" value="' + (c.meta_visitas_semana || 0) + '"></label>' +
+      '<div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn pri">Salvar</button></div></form>';
+  }
+
   // ---------- FUNIL ----------
   function clientesVisiveis() {
     const q = semAcento(S.f.busca).toLowerCase().trim();
-    return S.clientes.filter((c) => (!S.f.origem || c.origem === S.f.origem) && (!S.f.etiqueta || (c.etiquetas || []).indexOf(S.f.etiqueta) >= 0) && (!S.f.corretor || c.corretor_id === S.f.corretor) &&
+    return S.clientes.filter((c) => (!S.modoCor || c.corretor_id === S.eu.id) && (!S.f.origem || c.origem === S.f.origem) && (!S.f.etiqueta || (c.etiquetas || []).indexOf(S.f.etiqueta) >= 0) && (!S.f.corretor || c.corretor_id === S.f.corretor) &&
       (!q || semAcento([c.nome, c.telefone, c.empreendimento].join(' ')).toLowerCase().indexOf(q) >= 0));
   }
   function pgFunil() {
@@ -613,15 +655,15 @@
   function janelaComp(c) {
     const n = !c; const cal = CAL();
     c = c || { titulo: '', quando: new Date(cal.dia + 'T09:00').toISOString(), descricao: '', geral: false, corretor_id: S.eu.id, feito: false };
-    const d = new Date(c.quando); const pode = n || podeEditarComp(c); const dis = pode ? '' : ' disabled';
-    return () => '<form class="janela" role="dialog" aria-label="Compromisso" data-sub="salvarComp" data-id="' + (c.id || '') + '"><h2>' + (n ? 'Novo compromisso' : pode ? 'Editar compromisso' : 'Compromisso geral') + '</h2>' +
+    const d = new Date(c.quando); const podeEd = n || podeEditarComp(c); const dis = podeEd ? '' : ' disabled';
+    return () => '<form class="janela" role="dialog" aria-label="Compromisso" data-sub="salvarComp" data-id="' + (c.id || '') + '"><h2>' + (n ? 'Novo compromisso' : podeEd ? 'Editar compromisso' : 'Compromisso geral') + '</h2>' +
       '<label class="campo">O que é<input class="inp" id="cp-tit" value="' + esc(c.titulo) + '" required maxlength="200"' + dis + '></label>' +
       '<div class="linha" style="gap:12px"><label class="campo cresce">Dia<input class="inp" type="date" id="cp-dia" value="' + isoDe(d) + '" required' + dis + '></label><label class="campo cresce">Hora<input class="inp" type="time" id="cp-hora" value="' + fmtH(d) + '" required' + dis + '></label></div>' +
       (ehGestor() ? '<label class="campo">Para quem<select class="inp" id="cp-para">' + (pode('agenda') ? '<option value="__geral"' + (c.geral ? ' selected' : '') + '>Todos (agenda geral, a equipe inteira vê)</option>' : '') + S.perfis.filter((p) => p.ativo && (pode('agenda') || p.id === S.eu.id)).map((p) => '<option value="' + p.id + '"' + (!c.geral && c.corretor_id === p.id ? ' selected' : '') + '>' + esc(p.nome) + (p.id === S.eu.id ? ' (eu)' : '') + '</option>').join('') + '</select></label>' : '') +
       '<label class="campo">Detalhes (opcional)<textarea class="inp" id="cp-desc" rows="3" maxlength="1000"' + dis + '>' + esc(c.descricao || '') + '</textarea></label>' +
-      (!n && pode ? '<label class="linha small" style="gap:8px"><input type="checkbox" id="cp-feito"' + (c.feito ? ' checked' : '') + '> Já foi feito</label>' : '') +
-      (!pode ? '<div class="small muted">Compromisso geral criado pelo gestor. Só o gestor pode mudar.</div>' : '') +
-      '<div class="linha" style="justify-content:flex-end;gap:8px">' + (!n && pode ? '<button type="button" class="btn perigo" data-a="apagarComp" data-id="' + c.id + '">Apagar</button><div class="cresce"></div>' : '') + '<button type="button" class="btn" data-a="fecharModal">' + (pode ? 'Cancelar' : 'Fechar') + '</button>' + (pode ? '<button type="submit" class="btn pri">Salvar</button>' : '') + '</div></form>';
+      (!n && podeEd ? '<label class="linha small" style="gap:8px"><input type="checkbox" id="cp-feito"' + (c.feito ? ' checked' : '') + '> Já foi feito</label>' : '') +
+      (!podeEd ? '<div class="small muted">Compromisso geral criado pelo gestor. Só o gestor pode mudar.</div>' : '') +
+      '<div class="linha" style="justify-content:flex-end;gap:8px">' + (!n && podeEd ? '<button type="button" class="btn perigo" data-a="apagarComp" data-id="' + c.id + '">Apagar</button><div class="cresce"></div>' : '') + '<button type="button" class="btn" data-a="fecharModal">' + (podeEd ? 'Cancelar' : 'Fechar') + '</button>' + (podeEd ? '<button type="submit" class="btn pri">Salvar</button>' : '') + '</div></form>';
   }
 
   // ---------- ANÁLISES ----------
@@ -1079,6 +1121,7 @@
       const id = +el.dataset.id; const x = S.pontos.find((y) => y.id === id); if (!x) return; if (!confirm('Retirar os ' + x.pontos + ' pontos de ' + nomeDe(x.corretor_id) + '?')) return;
       try { const r = ok(await sb.from('pontos').update({ status: 'recusado', motivo: 'Pontos retirados pelo gestor' }).eq('id', id).select().single()); Object.assign(x, r); await carregarRanking(); render(); toast('Pontos retirados.'); } catch (e) { toast(msgErro(e), true); }
     },
+    editarMetas: () => { S.modal = janelaMetas(); render(); },
     calMes: (el) => { const cal = CAL(); const [y, m] = cal.mes.split('-').map(Number); const d = new Date(y, m - 1 + (+el.dataset.k), 1); cal.mes = isoDe(d).slice(0, 7); cal.dia = cal.mes === hoje().slice(0, 7) ? hoje() : isoDe(d); render(); },
     calHoje: () => { const cal = CAL(); cal.mes = hoje().slice(0, 7); cal.dia = hoje(); render(); },
     calDia: (el, ev) => { if (ev && ev.target.closest('.cal-ev')) return; CAL().dia = el.dataset.k; render(); },
@@ -1259,6 +1302,10 @@
         await carregarTudo(); S.modal = null; render(); toast('Perfil de ' + p.nome.split(' ')[0] + ' atualizado.');
       } catch (e) { toast(msgErro(e), true); }
     },
+    salvarMetas: async () => {
+      const reg = { meta_docs_semana: Math.max(0, parseInt(val('mt-doc'), 10) || 0), meta_visitas_semana: Math.max(0, parseInt(val('mt-vis'), 10) || 0) };
+      try { const r = ok(await sb.from('config_eleva').update(reg).eq('id', 1).select().single()); S.cfg = r; S.modal = null; render(); toast('Metas salvas.'); } catch (e) { toast(msgErro(e), true); }
+    },
     salvarComp: async (form) => {
       const id = form.dataset.id; const titulo = val('cp-tit').trim(); const dia = val('cp-dia'), hora = val('cp-hora');
       if (!titulo || !dia || !hora) { toast('Preencha o que é, o dia e a hora.', true); return; }
@@ -1372,6 +1419,20 @@
     window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
   });
 
+  // tempo real: quando alguém mexe em cliente, pontos ou agenda, a tela de todos atualiza
+  let tempoReal = null, recargaTimer = null, recargaPendente = false;
+  const podeRecarregar = () => document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel && !S.recorte && rota() !== 'distribuir' && !document.activeElement.matches('input,textarea,select') && !document.querySelector('.fantasma');
+  function agendarRecarga() { clearTimeout(recargaTimer); recargaTimer = setTimeout(() => { if (podeRecarregar()) { recargaPendente = false; recarregar(true).then(() => carregarRanking && carregarRanking().then(render).catch(() => {})); } else recargaPendente = true; }, 1200); }
+  function ligarTempoReal() {
+    try {
+      if (tempoReal) { sb.removeChannel(tempoReal); tempoReal = null; }
+      if (!S.sessao) return;
+      tempoReal = sb.channel('eleva-mudancas');
+      ['clientes', 'pontos', 'compromissos'].forEach((t) => tempoReal.on('postgres_changes', { event: '*', schema: 'public', table: t }, agendarRecarga));
+      tempoReal.subscribe();
+    } catch (e) { /* sem tempo real: a atualização a cada 30 segundos continua */ }
+  }
+  setInterval(() => { if (recargaPendente && podeRecarregar()) { recargaPendente = false; recarregar(true); } }, 3000);
   window.addEventListener('hashchange', () => { S.menu = false; if (rota() !== 'funil') S.sel = null; render(); window.scrollTo(0, 0); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel) recarregar(true); });
   setInterval(() => { if (document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel && !S.recorte && rota() !== 'distribuir' && !document.activeElement.matches('input,textarea,select')) recarregar(true); }, 30000);

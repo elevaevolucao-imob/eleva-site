@@ -523,4 +523,31 @@ create policy compromissos_mudar on public.compromissos for all to authenticated
   using (public.eh_ativo() and ((corretor_id = auth.uid() and not geral) or public.pode('agenda')))
   with check (public.eh_ativo() and ((corretor_id = auth.uid() and not geral) or public.pode('agenda')));
 
+-- Metas da equipe (usadas nos cartões do painel)
+create table if not exists public.config_eleva (
+  id int primary key default 1 check (id = 1),
+  meta_docs_semana int not null default 12 check (meta_docs_semana between 0 and 10000),
+  meta_visitas_semana int not null default 4 check (meta_visitas_semana between 0 and 10000)
+);
+insert into public.config_eleva(id) values (1) on conflict (id) do nothing;
+alter table public.config_eleva enable row level security;
+drop policy if exists config_ler on public.config_eleva;
+create policy config_ler on public.config_eleva for select to authenticated using (public.eh_ativo());
+drop policy if exists config_mudar on public.config_eleva;
+create policy config_mudar on public.config_eleva for update to authenticated using (public.pode('painel')) with check (public.pode('painel'));
+grant select, update on public.config_eleva to authenticated;
+
+-- Atualização em tempo real (funil, pontos e agenda mudam na tela de todos na hora)
+do $$
+declare t text;
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    foreach t in array array['clientes','pontos','compromissos'] loop
+      if not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+        execute format('alter publication supabase_realtime add table public.%I', t);
+      end if;
+    end loop;
+  end if;
+end $$;
+
 select 'Banco do sistema Eleva pronto' as resultado;

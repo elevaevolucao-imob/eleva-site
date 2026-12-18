@@ -190,3 +190,20 @@ table.t tr.clica:hover td,table.t tr.clica:hover th{background:var(--soft2)}
 .cal-leg{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
 @media (max-width:1100px){.cal-wrap{grid-template-columns:1fr}}
 @media (max-width:700px){.cal-dia{min-height:56px;padding:4px;align-items:center}.cal-evs{display:none}.cal-pontos{display:flex}.cal-sem span{padding:6px 2px}}
+.link-btn{border:0;background:none;color:var(--accent);font:inherit;text-decoration:underline;cursor:pointer;padding:0}
+/* cartões de metas do painel */
+.kmetas{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.kcard{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px;display:flex;flex-direction:column;gap:10px;text-decoration:none;color:inherit;min-width:0}
+.kcard:hover{border-color:var(--line2)}
+.kic{width:38px;height:38px;border-radius:19px;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.kl{font-size:14px;color:var(--txt);line-height:18px}
+.kv{font-size:30px;font-weight:700;line-height:36px;color:var(--ink)}
+.kv small{font-size:17px;font-weight:500;color:var(--txt)}
+.kchip{font-size:12px;font-weight:650;padding:3px 8px;border-radius:6px;white-space:nowrap}
+.kchip.sobe{background:#E3F0DF;color:#2F6B2B}
+.kchip.desce{background:#F6DEDB;color:#9B2C22}
+.kchip.alerta{background:#F6DEDB;color:#8A2A1F}
+.kchip.neutro{background:var(--soft2);color:var(--muted)}
+:root[data-theme=dark] .kchip.sobe{background:#1F3A24;color:#9FD49A}
+:root[data-theme=dark] .kchip.desce,:root[data-theme=dark] .kchip.alerta{background:#4A2320;color:#F0A39A}
+:root[data-theme=dark] .kic{filter:brightness(.55) saturate(1.3)}

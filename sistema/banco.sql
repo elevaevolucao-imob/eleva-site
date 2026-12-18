@@ -615,16 +615,22 @@ revoke all on function public.liberar_fila() from public, anon;
 grant execute on function public.liberar_fila() to authenticated;
 
 -- banco de leads: o corretor vê nome, empreendimento e data (sem telefone) e puxa
-create or replace function public.listar_banco()
-returns table(id bigint, nome text, empreendimento text, data_contato date, criado_em timestamptz, puxados_hoje int, limite int)
+drop function if exists public.listar_banco();
+create or replace function public.listar_banco(p_busca text default null)
+returns table(id bigint, nome text, telefone text, empreendimento text, data_contato date, criado_em timestamptz, puxados_hoje int, limite int, total int)
 language sql stable security definer set search_path = public as $$
-  select f.id, f.nome, f.empreendimento, f.data_contato, f.criado_em,
+  with base as (
+    select f.* from public.leads_fila f
+    where f.status = 'aguardando' and f.destino = 'banco' and public.eh_ativo()
+      and (coalesce(p_busca, '') = '' or f.nome ilike '%' || p_busca || '%' or f.empreendimento ilike '%' || p_busca || '%' or regexp_replace(coalesce(f.telefone, ''), '\D', '', 'g') like '%' || regexp_replace(p_busca, '\D', '', 'g') || '%' and regexp_replace(p_busca, '\D', '', 'g') <> '')
+  )
+  select b.id, b.nome, b.telefone, b.empreendimento, b.data_contato, b.criado_em,
     (select count(*)::int from public.leads_fila x where x.destino = 'banco' and x.corretor_id = auth.uid() and (x.entregue_em at time zone 'America/Maceio')::date = (now() at time zone 'America/Maceio')::date),
-    (select max_puxar_dia from public.config_eleva where id = 1)
-  from public.leads_fila f
-  where f.status = 'aguardando' and f.destino = 'banco' and public.eh_ativo()
-  order by f.data_contato desc nulls last, f.id
-  limit 1000;
+    (select max_puxar_dia from public.config_eleva where id = 1),
+    (select count(*)::int from base)
+  from base b
+  order by b.data_contato desc nulls last, b.id
+  limit 300;
 $$;
 create or replace function public.puxar_lead(p_id bigint)
 returns bigint language plpgsql security definer set search_path = public as $$
@@ -638,8 +644,8 @@ begin
   if r.id is null then raise exception 'Esse lead já foi puxado por outra pessoa.'; end if;
   return public._entregar_lead(r, auth.uid(), 'Lead puxado do banco de leads.');
 end $$;
-revoke all on function public.listar_banco(), public.puxar_lead(bigint) from public, anon;
-grant execute on function public.listar_banco(), public.puxar_lead(bigint) to authenticated;
+revoke all on function public.listar_banco(text), public.puxar_lead(bigint) from public, anon;
+grant execute on function public.listar_banco(text), public.puxar_lead(bigint) to authenticated;
 do $$
 begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
@@ -647,6 +653,34 @@ begin
     alter publication supabase_realtime add table public.leads_fila;
   end if;
 end $$;
+
+-- o gestor entrega leads do banco (roleta agora ou manual) e programa a roleta do dia
+create or replace function public.distribuir_leads(p_itens jsonb, p_texto text)
+returns int language plpgsql security definer set search_path = public as $$
+declare it jsonb; r public.leads_fila; n int := 0;
+begin
+  if not public.pode('distribuir') then raise exception 'Você não tem permissão para distribuir.'; end if;
+  for it in select * from jsonb_array_elements(p_itens) loop
+    select * into r from public.leads_fila where id = (it->>'id')::bigint and status = 'aguardando' for update skip locked;
+    continue when r.id is null;
+    perform public._entregar_lead(r, (it->>'cor')::uuid, coalesce(p_texto, 'Contato recebido pela roleta.'));
+    n := n + 1;
+  end loop;
+  return n;
+end $$;
+create or replace function public.programar_leads(p_ids bigint[], p_horas timestamptz[])
+returns int language plpgsql security definer set search_path = public as $$
+declare k int; n int := 0;
+begin
+  if not public.pode('distribuir') then raise exception 'Você não tem permissão para distribuir.'; end if;
+  for k in 1 .. coalesce(array_length(p_ids, 1), 0) loop
+    update public.leads_fila set destino = 'roleta', liberar_em = p_horas[k] where id = p_ids[k] and status = 'aguardando';
+    if found then n := n + 1; end if;
+  end loop;
+  return n;
+end $$;
+revoke all on function public.distribuir_leads(jsonb, text), public.programar_leads(bigint[], timestamptz[]) from public, anon;
+grant execute on function public.distribuir_leads(jsonb, text), public.programar_leads(bigint[], timestamptz[]) to authenticated;
 
 -- relógio do servidor: a cada 5 minutos solta os leads programados (se o Supabase permitir o agendador)
 do $$

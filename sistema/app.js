@@ -178,9 +178,8 @@
     try { const rm = await sb.from('notas').select('cliente_id,texto,criado_em').eq('auto', true).like('texto', 'Etapa:%').gte('criado_em', addDias(hoje(), -200)).order('criado_em', { ascending: false }).limit(8000); S.movs = rm.error ? [] : (rm.data || []); } catch (e) { S.movs = []; }
     try { const rc = await sb.from('config_eleva').select('*').eq('id', 1).maybeSingle(); S.cfg = (rc && rc.data) || { meta_docs_semana: 12, meta_visitas_semana: 4 }; } catch (e) { S.cfg = { meta_docs_semana: 12, meta_visitas_semana: 4 }; }
     try { await sb.rpc('liberar_fila'); } catch (e) { /* sem fila ainda */ }
-    try { const rb = await sb.rpc('listar_banco'); S.banco = rb.error ? [] : (rb.data || []); } catch (e) { S.banco = []; }
-    S.fila = [];
-    if (pode('distribuir')) { try { const rf = await sb.from('leads_fila').select('*').eq('status', 'aguardando').order('liberar_em', { ascending: true }).limit(5000); S.fila = rf.error ? [] : (rf.data || []); } catch (e) { S.fila = []; } }
+    await carregarBanco();
+    if (pode('distribuir') && rota() === 'distribuir') await carregarFila();
     try { const rp = await sb.from('pontos').select('*').gte('criado_em', desde).order('criado_em', { ascending: false }).limit(3000); S.pontos = rp.error ? [] : (rp.data || []); } catch (e) { S.pontos = []; }
     const eu = S.perfis.find((p) => p.id === S.sessao.user.id);
     if (eu) S.eu = eu;
@@ -323,7 +322,7 @@
     const TIT = { banco: 'Banco de leads', pontos: 'Pontuação', painel: 'Painel', funil: 'Funil de clientes', distribuir: 'Distribuir contatos', analises: 'Análises de crédito', agenda: ehGestor() ? 'Agenda da equipe' : 'Agenda', tarefas: ehGestor() ? 'Minhas tarefas' : 'Tarefas do dia', equipe: 'Acessos da equipe', config: 'Configurações', inicio: 'Início' };
     return '<div class="app' + (S.menu ? ' menu-aberto' : '') + (S.recolhido ? ' recolhido' : '') + '">' + '<div class="veu-menu" data-a="esconderMenu" aria-hidden="true"></div>' +
       '<aside class="lateral" id="menu-lateral"><div class="topo">' + logoH() + '<button type="button" class="icone-btn" data-a="esconderMenu" aria-label="Esconder o menu" title="Esconder o menu" style="margin-left:auto">' + ic('recolher') + '</button></div><nav aria-label="Menu principal">' +
-      nav.map((n) => '<a href="#/' + n[0] + '" class="' + (n[0] === atual ? 'ativo' : '') + '"' + (n[0] === atual ? ' aria-current="page"' : '') + ' data-a="fecharMenu">' + ic(n[2]) + n[1] + (n[0] === 'banco' && (S.banco || []).length ? '<span class="qtd" style="background:var(--accent)">' + (S.banco.length > 99 ? '99+' : S.banco.length) + '</span>' : '') + (n[0] === 'pontos' && pode('pontos') && pendPontos() ? '<span class="qtd">' + pendPontos() + '</span>' : '') + (n[0] === 'tarefas' && atrasados && !ehGestor() ? '<span class="qtd">' + atrasados + '</span>' : '') + '</a>').join('') +
+      nav.map((n) => '<a href="#/' + n[0] + '" class="' + (n[0] === atual ? 'ativo' : '') + '"' + (n[0] === atual ? ' aria-current="page"' : '') + ' data-a="fecharMenu">' + ic(n[2]) + n[1] + (n[0] === 'banco' && (S.banco || []).length ? '<span class="qtd" style="background:var(--accent)">' + ((S.banco[0].total || S.banco.length) > 99 ? '99+' : (S.banco[0].total || S.banco.length)) + '</span>' : '') + (n[0] === 'pontos' && pode('pontos') && pendPontos() ? '<span class="qtd">' + pendPontos() + '</span>' : '') + (n[0] === 'tarefas' && atrasados && !ehGestor() ? '<span class="qtd">' + atrasados + '</span>' : '') + '</a>').join('') +
       '</nav><div class="eu">' + avatar(S.eu, 38) + '<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:650;display:flex;align-items:center;min-width:0"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(S.eu.nome) + '</span>' + selo() + '</div><div class="small muted">' + (ehMestre() && ehGestor() ? 'Gestor · conta mestre' : ehGestor() ? 'Gestor' : 'Corretor') + '</div></div><button type="button" class="icone-btn" data-a="sair" aria-label="Sair" title="Sair">' + ic('sair') + '</button></div></aside>' +
       '<div class="principal">' + marcaDagua() + '<header class="barra"><button type="button" class="icone-btn menu" data-a="menu" aria-label="Mostrar o menu" aria-controls="menu-lateral" aria-expanded="' + (celular() ? S.menu : !S.recolhido) + '">' + ic('menu') + '</button><div style="font-size:16px;font-weight:650;color:var(--ink)">' + esc(TIT[atual] || '') + '</div><div class="cresce"></div>' +
       (podeModoCor() ? '<button type="button" class="btn peq" data-a="modo" title="Alternar entre gestor e corretor">' + (S.modoCor ? 'Voltar ao modo gestor' : 'Modo corretor') + '</button>' : '') +
@@ -765,12 +764,12 @@
   }
   let _pd = { k: null, v: null };
   function planoDist() {
-    const sd0 = SD(); const k = [S.nova.lista ? S.nova.lista.length : 0, S.nova.lista ? S.nova.lista.slice(0, 200) + S.nova.lista.slice(-200) : '', JSON.stringify(sd0), S.clientes.length, vagasHoje()].join('|');
-    if (_pd.k === k && _pd.t === S.nova.lista) return _pd.v;
-    const v = planoDistCru(); _pd = { k, t: S.nova.lista, v }; return v;
+    const sd0 = SD(); const k = [S.filaVer || 0, JSON.stringify(sd0), S.clientes.length, vagasHoje()].join('|');
+    if (_pd.k === k) return _pd.v;
+    const v = planoDistCru(); _pd = { k, v }; return v;
   }
   function planoDistCru() {
-    const sd = SD(); const todos = lerLista(S.nova.lista); const ja = sd.pular ? fonesSistema() : new Set();
+    const sd = SD(); const todos = contatosBanco(); const ja = sd.pular ? fonesSistema() : new Set();
     const vistos = new Set(); const pool = []; const repetidos = []; const noSistema = [];
     todos.forEach((c, i) => {
       c.i = i; const d = soDigitos(c.telefone).slice(-8);
@@ -801,7 +800,8 @@
   }
   function intelHtml() {
     const sd = SD(); const P = planoDist();
-    if (!P.todos.length) return '<div class="small muted">Carregue a planilha ou cole a lista para ver as opções de seleção.</div>';
+    if (S.filaCarregando && !S.filaOk) return '<div class="small muted">Carregando o banco de leads…</div>';
+    if (!P.todos.length) return '<div class="small muted">O banco de leads está vazio. Carregue uma planilha ou cole contatos para começar.</div>';
     const temData = P.pers.some((p) => p.k !== 'sem');
     const preset = (v, t) => '<button type="button" class="btn peq' + (!sd.cotas && sd.preset === v ? ' pri' : '') + '" data-a="sdPreset" data-k="' + v + '">' + t + '</button>';
     const gran = (v, t) => '<option value="' + v + '"' + (sd.gran === v ? ' selected' : '') + '>' + t + '</option>';
@@ -821,7 +821,7 @@
         '</tbody></table></div>' +
         '<div class="small muted">Escolha um jeito de dosar ou digite quantos quer de cada período. Dentro de cada período, os contatos são escolhidos espalhados pelas datas, e cada corretor recebe a mesma mistura.</div></div>'
         : '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo" style="flex:0 1 150px">Quantos agora<input class="inp" type="number" min="0" max="' + P.pool.length + '" value="' + P.qtd + '" data-ch="sdQtd"></label><span class="small muted">A lista não tem coluna de data: os contatos saem na ordem da planilha.</span></div>') +
-      '<label class="campo" style="max-width:360px">Enviar para<select class="inp" data-ch="sdDestino"><option value="">Roleta agora (um para cada corretor, respeitando o limite do dia)</option><option value="__dia"' + (sd.destino === '__dia' ? ' selected' : '') + '>Roleta ao longo do dia (vai soltando aos poucos)</option><option value="__banco"' + (sd.destino === '__banco' ? ' selected' : '') + '>Banco de leads (os corretores puxam quando quiserem)</option>' + S.perfis.filter((p) => p.ativo && atendeContatos(p)).map((p) => '<option value="' + p.id + '"' + (sd.destino === p.id ? ' selected' : '') + '>Só para ' + esc(p.nome) + ' (manual, sem limite)</option>').join('') + '</select></label>' +
+      '<label class="campo" style="max-width:360px">Enviar para<select class="inp" data-ch="sdDestino"><option value="">Roleta agora (um para cada corretor, respeitando o limite do dia)</option><option value="__dia"' + (sd.destino === '__dia' ? ' selected' : '') + '>Roleta ao longo do dia (vai soltando aos poucos)</option>' + S.perfis.filter((p) => p.ativo && atendeContatos(p)).map((p) => '<option value="' + p.id + '"' + (sd.destino === p.id ? ' selected' : '') + '>Só para ' + esc(p.nome) + ' (manual, sem limite)</option>').join('') + '</select></label>' +
       (sd.destino === '__dia' ? '<div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="flex:0 1 140px">Começar às<input class="inp" type="time" value="' + esc(sd.hIni || '08:00') + '" data-ch="sdHIni"></label><label class="campo" style="flex:0 1 140px">Terminar às<input class="inp" type="time" value="' + esc(sd.hFim || '18:00') + '" data-ch="sdHFim"></label><span class="small muted" style="flex:1 1 200px">Se o horário de hoje já passou, a fila começa amanhã. Ninguém passa do limite do dia; o que sobrar sai no dia seguinte.</span></div>' : '') +
       '<label class="linha small" style="gap:8px"><input type="checkbox" data-ch="sdPular"' + (sd.pular ? ' checked' : '') + '> Pular telefones que já estão no sistema' + (P.noSistema.length ? ' (' + P.noSistema.length + ' encontrados)' : '') + '</label>' +
       '<div class="aviso ok" role="status" aria-live="polite" style="margin:0"><b>' + (sd.destino === '__dia' ? 'Vão para a fila' : sd.destino === '__banco' ? 'Vão para o banco' : 'Vão sair agora') + ': ' + P.qtd + ' contato(s)</b>' + (temData && P.qtd ? ' — ' + P.pers.filter((p) => P.cot[p.k]).map((p) => P.cot[p.k] + ' de ' + nomePer(p.k)).join(', ') : '') + (sd.destino === '__dia' ? '. Eles entram na fila e saem pela roleta entre ' + (sd.hIni || '08:00') + ' e ' + (sd.hFim || '18:00') + ', espaçados.' : sd.destino === '__banco' ? '. Eles vão para o Banco de leads; cada corretor puxa quando quiser.' : sd.destino && perfil(sd.destino) ? '. Todos vão para ' + esc(perfil(sd.destino).nome) + ', sem passar pela roleta.' : '. Vagas na roleta hoje: ' + P.vagas + '.' +
@@ -832,14 +832,20 @@
     const cors = S.perfis.filter((p) => atendeContatos(p) && p.ativo);
     const hojeDe = (id) => S.clientes.filter((c) => c.corretor_id === id && isoDe(new Date(c.criado_em)) === h).length;
     const r = S.dist;
-    return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Distribuir contatos</h1><div class="muted">Carregue a planilha (Excel ou CSV) ou cole a lista. Escolha quais contatos saem agora: empreendimento, período e a mistura entre recentes e antigos. A roleta entrega um para cada corretor, em ordem, respeitando o limite do dia e quem está "off".</div></div>' +
-      '<div class="dupla"><form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="distribuir"><h2>Lista de contatos</h2>' + loteHtml() +
-      '<div class="linha" style="gap:10px;align-items:center"><label class="btn pri" style="align-self:flex-start">Carregar planilha (Excel ou CSV)<input type="file" accept=".xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" data-ch="csv" class="sr"></label><span class="small muted">Colunas lidas: nome, telefone, empreendimento e data do contato.</span></div>' +
-      ((S.nova.lista || '').length > 60000 && !S.verLista ? '<div class="cartao pad" style="background:var(--soft2);display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="cresce small">Lista grande carregada. Para a tela não ficar lenta, o texto completo fica escondido.</span><button type="button" class="btn peq" data-a="verLista">Mostrar e editar a lista</button></div>' :       '<label class="campo">Ou cole um contato por linha: nome; telefone; empreendimento; data<textarea class="inp" id="d-lista" data-in="lista" rows="6" placeholder="Maria Souza; 82 99999-0000; Ilha de Safira; 10/12/2026&#10;João Lima; 82 98888-1111">' + esc(S.nova.lista || '') + '</textarea></label>') +
-      '<div class="small muted" id="d-cont" aria-live="polite">' + esc(contInfo()) + '</div>' +
+    if (!S.filaOk && !S.filaCarregando) { carregarFila().then(render); }
+    if (S.filaOk && S.lote && S.lote.texto && !S.migrando) {
+      S.migrando = true; const antiga = lerListaCru(S.lote.texto);
+      adicionarAoBanco(antiga, 'Lista').then((r) => { loteGravar(null); S.nova.lista = ''; toast('A lista que estava salva foi movida para o banco de leads (' + r.novos + ' contatos).'); render(); }).catch(() => { S.migrando = false; });
+    }
+    const nB = (S.fila || []).filter((f) => f.destino === 'banco').length;
+    return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Distribuir contatos</h1><div class="muted">Tudo o que você carrega fica no <b>Banco de leads</b>, represado. Daqui você escolhe quais saem pela roleta (agora ou ao longo do dia) ou para um corretor. Os corretores também podem puxar do banco quando quiserem, na aba Banco de leads.</div></div>' +
+      '<div class="dupla"><form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="distribuir"><h2>Banco de leads</h2>' +
+      '<div class="lote" role="status"><div class="linha" style="gap:16px;flex-wrap:wrap"><span>Represados no banco: <b>' + (S.filaOk ? nB : '…') + '</b></span><span>Programados na roleta: <b>' + (S.filaOk ? (S.fila || []).length - nB : '…') + '</b></span></div></div>' +
+      '<div class="linha" style="gap:10px;align-items:center;flex-wrap:wrap"><label class="btn pri" style="align-self:flex-start">Carregar planilha (Excel ou CSV)<input type="file" accept=".xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" data-ch="csv" class="sr"></label><span class="small muted">Colunas lidas: nome, telefone, empreendimento e data do contato. Repetidos e quem já é cliente ficam de fora.</span></div>' +
+      '<details><summary class="small" style="cursor:pointer;color:var(--accent)">Ou colar contatos (um por linha)</summary><div style="display:flex;flex-direction:column;gap:8px;margin-top:8px"><textarea class="inp" id="d-lista" rows="5" placeholder="Maria Souza; 82 99999-0000; Ilha de Safira; 10/12/2026&#10;João Lima; 82 98888-1111"></textarea><button type="button" class="btn peq" data-a="addColados" style="align-self:flex-start">Adicionar ao banco</button></div></details>' +
       '<div id="d-intel">' + intelHtml() + '</div>' +
-      '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">Origem<select class="inp" id="d-origem">' + ORIGENS.map((o) => '<option' + (o === 'Lista' ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></label><label class="campo cresce">Empreendimento (se a lista não tiver)<input class="inp" id="d-emp"></label></div>' +
-      '<button type="submit" class="btn pri">' + (SD().destino === '__dia' ? 'Programar na fila' : SD().destino === '__banco' ? 'Colocar no banco de leads' : 'Distribuir agora') + '</button>' +
+      '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">Origem<select class="inp" id="d-origem">' + ORIGENS.map((o) => '<option' + (o === 'Lista' ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></label><label class="campo cresce">Empreendimento (se o lead não tiver)<input class="inp" id="d-emp"></label></div>' +
+      '<button type="submit" class="btn pri">' + (SD().destino === '__dia' ? 'Programar na roleta do dia' : 'Distribuir agora') + '</button>' +
       (r ? '<div class="aviso ' + (r.erro ? 'erro' : 'ok') + '" role="status">' + esc(r.msg) + '</div>' + (r.lista ? '<div class="dados">' + r.lista.map((x) => '<div><span>' + esc(x[0]) + '</span><b>' + esc(x[1]) + '</b></div>').join('') + '</div>' : '') : '') + '</form>' +
       '<div style="display:flex;flex-direction:column;gap:16px">' + cartaoFila() + '<div class="cartao"><div class="pad" style="padding:16px 18px;border-bottom:1px solid var(--line)"><h2>Corretores na roleta</h2></div><div class="lista">' + (cors.length ? cors.map((p) => '<div class="item" style="flex-wrap:wrap"><div class="cresce" style="min-width:140px"><b>' + esc(p.nome) + selo() + '</b><div class="small muted">' + hojeDe(p.id) + ' recebido(s) hoje</div></div><label class="linha small muted" style="gap:6px">Limite/dia<input class="inp" type="number" min="0" max="500" value="' + p.limite_dia + '" data-ch="limite" data-id="' + p.id + '" style="width:80px;height:40px"></label><button type="button" class="switch" role="switch" aria-checked="' + p.recebe_contatos + '" data-a="roleta" data-id="' + p.id + '" aria-label="Receber contatos: ' + esc(p.nome) + '"><span class="trilho"></span><span class="small">' + (p.recebe_contatos ? 'Recebendo' : 'Off') + '</span></button></div>').join('') : '<div class="vazio">Nenhum corretor ativo. Crie os acessos em <a href="#/equipe">Acessos da equipe</a>.</div>') + '</div></div></div></div>';
   }
@@ -957,6 +963,31 @@
   }
   const msgAcesso = (nome, usuario, senha) => 'Olá, ' + nome.split(' ')[0] + '! Este é o seu acesso ao sistema da Eleva: ' + location.origin + location.pathname + ' . Usuário: ' + usuario + '. Senha provisória: ' + senha + '. No primeiro acesso, o sistema pede para você criar uma senha nova. Não compartilhe com ninguém.';
 
+  // ---------- banco de leads (fonte única: o que está represado no servidor) ----------
+  async function carregarBanco() {
+    try { const rb = await sb.rpc('listar_banco', { p_busca: S.bancoBusca || null }); S.banco = rb.error ? [] : (rb.data || []); } catch (e) { S.banco = []; }
+  }
+  async function carregarFila() {
+    const todos = []; S.filaCarregando = true;
+    try {
+      let ultimo = 0;
+      for (let volta = 0; volta < 80; volta++) {
+        const r = await sb.from('leads_fila').select('id,nome,telefone,empreendimento,data_contato,origem,destino,liberar_em').eq('status', 'aguardando').gt('id', ultimo).order('id', { ascending: true }).limit(1000);
+        if (r.error || !r.data.length) break; todos.push(...r.data); ultimo = r.data[r.data.length - 1].id; if (r.data.length < 1000) break;
+      }
+    } catch (e) { /* mantém o que veio */ }
+    S.fila = todos; S.filaVer = (S.filaVer || 0) + 1; S.filaCarregando = false; S.filaOk = true;
+  }
+  const contatosBanco = () => (S.fila || []).filter((f) => f.destino === 'banco').map((f) => ({ id: f.id, nome: f.nome, telefone: f.telefone || '', emp: f.empreendimento || '', data: f.data_contato || '', origem: f.origem }));
+  async function adicionarAoBanco(lista, origem) {
+    const ja = new Set((S.fila || []).map((f) => soDigitos(f.telefone).slice(-8)).filter((d) => d.length === 8));
+    const sis = fonesSistema(); let repetidos = 0, noSistema = 0; const regs = [];
+    lista.forEach((c) => { const d = soDigitos(c.telefone).slice(-8); if (d.length === 8 && ja.has(d)) { repetidos++; return; } if (d.length === 8 && sis.has(d)) { noSistema++; return; } if (d.length === 8) ja.add(d); regs.push({ nome: c.nome, telefone: c.telefone || null, empreendimento: c.emp || null, data_contato: c.data || null, origem: origem || 'Lista', destino: 'banco', status: 'aguardando' }); });
+    for (let i = 0; i < regs.length; i += 500) ok(await sb.from('leads_fila').insert(regs.slice(i, i + 500)));
+    await carregarFila(); await carregarBanco();
+    return { novos: regs.length, repetidos, noSistema };
+  }
+
   // ---------- fila: roleta ao longo do dia e banco de leads ----------
   function horariosFila(n, hIni, hFim) {
     const agora = new Date(); const [ai, mi] = (hIni || '08:00').split(':').map(Number); const [af, mf] = (hFim || '18:00').split(':').map(Number);
@@ -969,19 +1000,13 @@
     return out;
   }
   async function enfileirar(P) {
-    const sd = SD(); const banco = sd.destino === '__banco'; const origem = val('d-origem'); const empForm = val('d-emp').trim();
-    const horas = banco ? [] : horariosFila(P.sel.length, sd.hIni, sd.hFim);
-    const regs = P.sel.map((c, k) => ({ nome: c.nome, telefone: c.telefone || null, empreendimento: c.emp || empForm || null, data_contato: c.data || null, origem, destino: banco ? 'banco' : 'roleta', liberar_em: banco ? null : horas[k] }));
+    const sd = SD(); const horas = horariosFila(P.sel.length, sd.hIni, sd.hFim);
     try {
-      for (let i = 0; i < regs.length; i += 500) ok(await sb.from('leads_fila').insert(regs.slice(i, i + 500)));
-      const tirar = new Set(P.sel.map((c) => c.i)); P.repetidos.forEach((c) => tirar.add(c.i)); if (sd.pular) P.noSistema.forEach((c) => tirar.add(c.i));
-      const resto = P.todos.filter((c) => !tirar.has(c.i));
-      S.nova.lista = contatosParaTexto(resto); sd.qtd = ''; sd.cotas = null;
-      const ant = S.lote && S.lote.texto ? S.lote : null; const env = (ant ? ant.enviados : 0) + regs.length;
-      loteGravar({ total: env + resto.length, enviados: env, texto: S.nova.lista });
-      S.dist = { msg: banco ? regs.length + ' lead(s) colocados no Banco de leads. Os corretores já podem puxar.' : regs.length + ' contato(s) programados. O primeiro sai ' + relHora(horas[0]) + ' e o último ' + relHora(horas[horas.length - 1]) + '.' };
-      await recarregar(true); render();
-    } catch (e) { S.dist = { erro: true, msg: /leads_fila|exist|relation/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para a fila de leads.' : msgErro(e) }; render(); }
+      for (let i = 0; i < P.sel.length; i += 500) ok(await sb.rpc('programar_leads', { p_ids: P.sel.slice(i, i + 500).map((c) => c.id), p_horas: horas.slice(i, i + 500) }));
+      sd.qtd = ''; sd.cotas = null; await carregarFila(); await carregarBanco();
+      S.dist = { msg: P.sel.length + ' contato(s) programados na roleta. O primeiro sai ' + relHora(horas[0]) + ' e o último ' + relHora(horas[horas.length - 1]) + '.' };
+      render();
+    } catch (e) { S.dist = { erro: true, msg: /programar_leads|function/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para a roleta do dia.' : msgErro(e) }; render(); }
   }
   const relHora = (iso) => { const d = new Date(iso); const dia = isoDe(d); return (dia === hoje() ? 'hoje' : dia === addDias(hoje(), 1) ? 'amanhã' : dataBR(dia)) + ' às ' + fmtH(d); };
   function cartaoFila() {
@@ -989,21 +1014,20 @@
     if (!prog.length && !bco.length) return '';
     return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:10px"><h2>Fila de leads</h2>' +
       '<div class="dados"><div><span>Programados na roleta</span><b>' + prog.length + '</b></div>' + (prog.length ? '<div><span>Próximo sai</span><b>' + relHora(prog[0].liberar_em) + '</b></div><div><span>Último sai</span><b>' + relHora(prog[prog.length - 1].liberar_em) + '</b></div>' : '') + '<div><span>No Banco de leads</span><b>' + bco.length + '</b></div></div>' +
-      '<div class="linha" style="gap:8px;flex-wrap:wrap">' + (prog.length ? '<button type="button" class="btn peq" data-a="filaAgora">Soltar os programados agora</button><button type="button" class="btn peq" data-a="filaDevolver" data-k="roleta">Devolver programados para a lista</button>' : '') + (bco.length ? '<button type="button" class="btn peq" data-a="filaDevolver" data-k="banco">Tirar do banco e devolver para a lista</button>' : '') + '</div></div>';
+      '<div class="linha" style="gap:8px;flex-wrap:wrap">' + (prog.length ? '<button type="button" class="btn peq" data-a="filaAgora">Soltar os programados agora</button><button type="button" class="btn peq" data-a="filaDevolver" data-k="roleta">Devolver programados para o banco</button>' : '') + (bco.length ? '<button type="button" class="btn peq perigo" data-a="esvaziarBanco">Esvaziar o banco</button>' : '') + '</div></div>';
   }
   function pgBanco() {
-    const lista = S.banco || []; const ja = lista.length ? lista[0].puxados_hoje : 0; const lim = lista.length ? lista[0].limite : ((S.cfg && S.cfg.max_puxar_dia) || 10);
-    const q = (S.bancoBusca || '').toLowerCase();
-    const vis = lista.filter((x) => !q || (x.nome + ' ' + (x.empreendimento || '')).toLowerCase().indexOf(q) >= 0);
-    return '<div class="linha"><div class="cresce" style="display:flex;flex-direction:column;gap:4px"><h1>Banco de leads</h1><div class="muted small">Leads represados para você puxar quando tiver tempo. O telefone aparece depois que você puxa, e o cliente vai direto para o seu funil.</div></div>' +
-      (lista.length ? '<div class="cartao pad" style="padding:10px 16px"><div class="small muted">Você puxou hoje</div><b style="font-size:20px;color:var(--ink)">' + ja + ' de ' + lim + '</b></div>' : '') + '</div>' +
-      (pode('distribuir') ? '<div class="cartao pad linha" style="gap:12px;flex-wrap:wrap;align-items:flex-end"><label class="campo" style="flex:0 1 260px">Quantos cada corretor pode puxar por dia<input class="inp" type="number" min="0" max="1000" id="bc-max" value="' + ((S.cfg && S.cfg.max_puxar_dia) != null ? S.cfg.max_puxar_dia : 10) + '"></label><button type="button" class="btn" data-a="salvarMaxPuxar">Salvar</button><span class="small muted cresce">Para colocar leads aqui, use Distribuir contatos → "Enviar para: Banco de leads".</span></div>' : '') +
-      '<div class="cartao"><div class="linha" style="padding:12px 16px;border-bottom:1px solid var(--line);gap:10px"><h2 class="cresce">' + lista.length + ' disponíveis</h2><input class="inp" placeholder="Buscar por nome ou empreendimento" data-in="bancoBusca" value="' + esc(S.bancoBusca || '') + '" style="max-width:300px;height:40px"></div>' +
-      (vis.length ? '<div class="tab-wrap"><table class="t"><thead><tr><th scope="col">Nome</th><th scope="col">Empreendimento</th><th scope="col">Data do contato</th><th scope="col"></th></tr></thead><tbody>' +
-        vis.slice(0, 300).map((x) => '<tr><td><b>' + esc(x.nome) + '</b></td><td>' + esc(x.empreendimento || '—') + '</td><td>' + (x.data_contato ? dataBR(x.data_contato) : '—') + '</td><td style="text-align:right"><button type="button" class="btn peq pri" data-a="puxarLead" data-id="' + x.id + '"' + (ja >= lim ? ' disabled title="Você chegou ao limite de hoje"' : '') + '>Puxar</button></td></tr>').join('') +
-        '</tbody></table></div>' + (vis.length > 300 ? '<div class="small muted" style="padding:10px 16px">Mostrando 300 de ' + vis.length + '. Use a busca para achar outros.</div>' : '')
-        : '<div class="vazio">' + (lista.length ? 'Nenhum lead com essa busca.' : 'O banco está vazio no momento.') + '</div>') + '</div>';
+    const lista = S.banco || []; const ja = lista.length ? lista[0].puxados_hoje : 0; const lim = lista.length ? lista[0].limite : ((S.cfg && S.cfg.max_puxar_dia) || 10); const total = lista.length ? (lista[0].total != null ? lista[0].total : lista.length) : 0;
+    return '<div class="linha"><div class="cresce" style="display:flex;flex-direction:column;gap:4px"><h1>Banco de leads</h1><div class="muted small">Contatos represados à disposição da equipe. Terminou os seus atendimentos e quer mandar mais mensagens? Clique em "Atribuir a mim": o cliente vai para o seu funil, na etapa inicial.</div></div>' +
+      '<div class="cartao pad" style="padding:10px 16px"><div class="small muted">Você puxou hoje</div><b style="font-size:20px;color:var(--ink)">' + ja + ' de ' + lim + '</b></div></div>' +
+      (pode('distribuir') ? '<div class="cartao pad linha" style="gap:12px;flex-wrap:wrap;align-items:flex-end"><label class="campo" style="flex:0 1 260px">Quantos cada corretor pode puxar por dia<input class="inp" type="number" min="0" max="1000" id="bc-max" value="' + ((S.cfg && S.cfg.max_puxar_dia) != null ? S.cfg.max_puxar_dia : 10) + '"></label><button type="button" class="btn" data-a="salvarMaxPuxar">Salvar</button><span class="small muted cresce">Os leads entram aqui pela aba Distribuir contatos (carregar planilha).</span></div>' : '') +
+      '<div class="cartao"><div class="linha" style="padding:12px 16px;border-bottom:1px solid var(--line);gap:10px;flex-wrap:wrap"><h2 class="cresce">' + total + ' disponíveis</h2><input class="inp" placeholder="Buscar por nome, telefone ou empreendimento" data-in="bancoBusca" value="' + esc(S.bancoBusca || '') + '" style="max-width:340px;height:40px"></div>' +
+      (lista.length ? '<div class="tab-wrap"><table class="t"><thead><tr><th scope="col">Nome</th><th scope="col">Telefone</th><th scope="col">Empreendimento</th><th scope="col">Data do contato</th><th scope="col"></th></tr></thead><tbody>' +
+        lista.map((x) => '<tr><td><b>' + esc(x.nome) + '</b></td><td style="white-space:nowrap">' + esc(fmtTel(x.telefone) || '—') + '</td><td>' + esc(x.empreendimento || '—') + '</td><td>' + (x.data_contato ? dataBR(x.data_contato) : '—') + '</td><td style="text-align:right"><button type="button" class="btn peq pri" data-a="puxarLead" data-id="' + x.id + '"' + (ja >= lim ? ' disabled title="Você chegou ao limite de hoje"' : '') + '>Atribuir a mim</button></td></tr>').join('') +
+        '</tbody></table></div>' + (total > lista.length ? '<div class="small muted" style="padding:10px 16px">Mostrando ' + lista.length + ' de ' + total + '. Use a busca para achar outros.</div>' : '')
+        : '<div class="vazio">' + (S.bancoBusca ? 'Nenhum lead com essa busca.' : 'O banco está vazio no momento.') + '</div>') + '</div>';
   }
+  const fmtTel = (t) => { const d = soDigitos(t).replace(/^55(?=\d{10,11}$)/, ''); if (d.length === 11) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7); if (d.length === 10) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6); return t || ''; };
 
   // ---------- PONTUAÇÃO ----------
   const stPt = (x) => x.status === 'aprovado' ? '<span class="chip" style="background:var(--okBg);color:var(--ok)">Aprovado</span>' : x.status === 'recusado' ? '<span class="chip" style="background:var(--redBg);color:var(--red)">Recusado</span>' : '<span class="chip" style="background:var(--warnBg);color:var(--warn)">Aguardando o gestor</span>';
@@ -1183,7 +1207,7 @@
     },
     puxarLead: async (el) => {
       el.disabled = true;
-      try { const r = await sb.rpc('puxar_lead', { p_id: +el.dataset.id }); ok(r); await recarregar(true); render(); toast('Lead puxado! Ele já está no seu funil, na etapa inicial.'); }
+      try { const r = await sb.rpc('puxar_lead', { p_id: +el.dataset.id }); ok(r); await recarregar(true); render(); toast('Atribuído a você! O cliente já está no seu funil, na etapa inicial.'); }
       catch (e) { toast(msgErro(e), true); await recarregar(true); render(); }
     },
     salvarMaxPuxar: async () => {
@@ -1192,18 +1216,23 @@
     },
     filaAgora: async () => {
       if (!confirm('Soltar agora todos os contatos programados pela roleta?')) return;
-      try { ok(await sb.from('leads_fila').update({ liberar_em: new Date().toISOString() }).eq('status', 'aguardando').eq('destino', 'roleta')); const r = await sb.rpc('liberar_fila'); ok(r); await recarregar(true); render(); toast(r.data + ' contato(s) entregues agora.' + ((S.fila || []).some((f) => f.destino === 'roleta') ? ' O restante espera vaga no limite dos corretores.' : '')); } catch (e) { toast(msgErro(e), true); }
+      try { ok(await sb.from('leads_fila').update({ liberar_em: new Date().toISOString() }).eq('status', 'aguardando').eq('destino', 'roleta')); const r = await sb.rpc('liberar_fila'); ok(r); await recarregar(true); await carregarFila(); render(); toast(r.data + ' contato(s) entregues agora.' + ((S.fila || []).some((f) => f.destino === 'roleta') ? ' O restante espera vaga no limite dos corretores.' : '')); } catch (e) { toast(msgErro(e), true); }
     },
-    filaDevolver: async (el) => {
-      const dest = el.dataset.k; const itens = (S.fila || []).filter((f) => f.destino === dest); if (!itens.length) return;
-      if (!confirm('Devolver ' + itens.length + ' contato(s) para a lista de distribuição?')) return;
-      try {
-        ok(await sb.from('leads_fila').delete().eq('status', 'aguardando').eq('destino', dest));
-        const extra = contatosParaTexto(itens.map((f) => ({ nome: f.nome, telefone: f.telefone || '', emp: f.empreendimento || '', data: f.data_contato || '' })));
-        S.nova.lista = (S.nova.lista ? S.nova.lista.replace(/\s+$/, '') + '\n' : '') + extra; loteRascunho();
-        await recarregar(true); render(); toast(itens.length + ' contato(s) voltaram para a lista.');
-      } catch (e) { toast(msgErro(e), true); }
+    filaDevolver: async () => {
+      const itens = (S.fila || []).filter((f) => f.destino === 'roleta'); if (!itens.length) return;
+      if (!confirm('Devolver ' + itens.length + ' contato(s) programados para o banco de leads?')) return;
+      try { ok(await sb.from('leads_fila').update({ destino: 'banco', liberar_em: null }).eq('status', 'aguardando').eq('destino', 'roleta')); await carregarFila(); await carregarBanco(); render(); toast(itens.length + ' contato(s) voltaram para o banco.'); } catch (e) { toast(msgErro(e), true); }
     },
+    esvaziarBanco: async () => {
+      const n = contatosBanco().length; if (!n) return;
+      if (!confirm('Apagar os ' + n + ' contatos represados no banco de leads? Isso não pode ser desfeito.')) return;
+      try { ok(await sb.from('leads_fila').delete().eq('status', 'aguardando').eq('destino', 'banco')); await carregarFila(); await carregarBanco(); render(); toast('Banco de leads esvaziado.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    addColados: async () => {
+      const lista = lerListaCru(val('d-lista')); if (!lista.length) { toast('Cole pelo menos um contato: nome; telefone.', true); return; }
+      try { const r = await adicionarAoBanco(lista, val('d-origem') || 'Lista'); S.dist = { msg: r.novos + ' contato(s) entraram no banco de leads.' + (r.repetidos ? ' ' + r.repetidos + ' já estavam no banco.' : '') + (r.noSistema ? ' ' + r.noSistema + ' já são clientes.' : '') }; render(); } catch (e) { toast(msgErro(e), true); }
+    },
+
     verLista: () => { S.verLista = true; render(); },
     poderes: (el) => { const p = perfil(el.dataset.id); if (p) { S.modal = janelaPoderes(p); render(); } },
     comunicarCliente: (el) => { S.ptCliente = +el.dataset.id; S.sel = null; location.hash = '#/pontos'; render(); },
@@ -1270,8 +1299,8 @@
       const nomeArq = f.name.toLowerCase();
       const aplicar = (lista) => {
         if (!lista.length) { toast('Não encontrei contatos nessa planilha. Confira se há colunas de nome e telefone.', true); return; }
-        S.nova.lista = contatosParaTexto(lista); S.sd = null; S.dist = null; loteRascunho(); render();
-        toast('Planilha carregada: ' + lista.length + ' contatos.');
+        toast('Enviando ' + lista.length + ' contatos para o banco de leads…');
+        adicionarAoBanco(lista, val('d-origem') || 'Lista').then((r) => { S.sd = null; S.dist = { msg: r.novos + ' contato(s) entraram no banco de leads.' + (r.repetidos ? ' ' + r.repetidos + ' já estavam no banco.' : '') + (r.noSistema ? ' ' + r.noSistema + ' já são clientes no sistema.' : '') }; render(); }).catch((e) => toast(/leads_fila|exist|relation/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para o banco de leads.' : msgErro(e), true));
       };
       try {
         const buf = await f.arrayBuffer(); const b = new Uint8Array(buf.slice(0, 8));
@@ -1324,7 +1353,7 @@
     prazoEtapa: async (el) => { const v = el.value === '' ? null : Math.max(0, Math.min(60, parseInt(el.value, 10) || 0)); try { ok(await sb.from('etapas').update({ prazo_dias: v }).eq('id', +el.dataset.id)); etapa(+el.dataset.id).prazo_dias = v; } catch (e) { toast(msgErro(e), true); } }
   };
   const IN = {
-    bancoBusca: (el) => { S.bancoBusca = el.value; clearTimeout(intelTimer); intelTimer = setTimeout(() => { render(); const i = document.querySelector('[data-in=bancoBusca]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 300); },
+    bancoBusca: (el) => { S.bancoBusca = el.value; clearTimeout(intelTimer); intelTimer = setTimeout(async () => { await carregarBanco(); render(); const i = document.querySelector('[data-in=bancoBusca]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 300); },
     lista: (el) => { S.nova.lista = el.value; const c = document.getElementById('d-cont'); if (c) c.textContent = contInfo(); loteRascunho(); clearTimeout(intelTimer); intelTimer = setTimeout(redesenharIntel, 400); },
     rcZoom: (el) => { if (S.recorte) { S.recorte.z = +el.value; desenharRecorte(); } },
     busca: (el) => { S.f.busca = el.value; render(); },
@@ -1429,36 +1458,27 @@
       try { const q = id ? sb.from('analises').update(reg).eq('id', +id) : sb.from('analises').insert(reg); const r = await q.select().single(); const a = ok(r); S.analises = S.analises.filter((x) => x.id !== a.id); S.analises.unshift(a); S.analises.sort((x, y) => (x.enviado_em < y.enviado_em ? 1 : -1)); S.modal = null; render(); toast('Análise salva.'); } catch (e) { toast(msgErro(e), true); }
     },
     distribuir: async () => {
-      if (document.getElementById('d-lista')) S.nova.lista = val('d-lista');
       const P = planoDist();
-      if (!P.todos.length) { S.dist = { erro: true, msg: 'Carregue a planilha ou cole pelo menos um contato: nome; telefone.' }; render(); return; }
+      if (!P.todos.length) { S.dist = { erro: true, msg: 'O banco de leads está vazio. Carregue uma planilha primeiro.' }; render(); return; }
       if (!P.sel.length) { S.dist = { erro: true, msg: 'Nenhum contato atende aos filtros escolhidos. Mude o empreendimento, o período ou a quantidade.' }; render(); return; }
-      const h = hoje(); const novo = etapaTipo('novo'); const empForm = val('d-emp').trim(); const origem = val('d-origem');
-      if (SD().destino === '__dia' || SD().destino === '__banco') { await enfileirar(P); return; }
-      const dest = SD().destino ? perfil(SD().destino) : null;
+      if (SD().destino === '__dia') { await enfileirar(P); return; }
+      const h = hoje(); const dest = SD().destino ? perfil(SD().destino) : null;
       const cors = dest ? [{ p: Object.assign({}, dest, { limite_dia: Infinity }), ja: 0 }] : S.perfis.filter((p) => atendeContatos(p) && p.ativo && p.recebe_contatos).map((p) => ({ p, ja: S.clientes.filter((c) => c.corretor_id === p.id && isoDe(new Date(c.criado_em)) === h).length }));
       if (!cors.length) { S.dist = { erro: true, msg: 'Nenhum corretor está recebendo contatos agora. Ligue a roleta de alguém ao lado.' }; render(); return; }
-      const regs = []; const usados = []; let i = 0;
+      const itens = []; let i = 0;
       for (const ct of P.sel) {
         let achou = null;
         for (let k = 0; k < cors.length; k++) { const c = cors[(i + k) % cors.length]; if (c.ja < c.p.limite_dia) { achou = c; i = (i + k + 1) % cors.length; break; } }
         if (!achou) break;
-        achou.ja++; usados.push(ct);
-        regs.push({ nome: ct.nome, telefone: ct.telefone || null, origem, empreendimento: ct.emp || empForm || null, corretor_id: achou.p.id, etapa_id: novo ? novo.id : null, retorno_em: h });
+        achou.ja++; itens.push({ id: ct.id, cor: achou.p.id });
       }
-      if (!regs.length) { S.dist = { erro: true, msg: 'Todos os corretores já chegaram ao limite de hoje. Aumente o limite ao lado.' }; render(); return; }
+      if (!itens.length) { S.dist = { erro: true, msg: 'Todos os corretores já chegaram ao limite de hoje. Aumente o limite ao lado ou use a roleta ao longo do dia.' }; render(); return; }
       try {
-        const r = await sb.from('clientes').insert(regs).select(); const novos = ok(r);
-        S.clientes = novos.concat(S.clientes);
-        await sb.from('notas').insert(novos.map((c, k) => ({ cliente_id: c.id, texto: (dest ? 'Contato enviado manualmente pelo gestor.' : 'Contato recebido pela roleta.') + (usados[k] && usados[k].data ? ' Data do contato na lista: ' + dataBR(usados[k].data) + '.' : ''), auto: true, autor_id: S.eu.id })));
-        const tirar = new Set(usados.map((c) => c.i)); P.repetidos.forEach((c) => tirar.add(c.i)); if (SD().pular) P.noSistema.forEach((c) => tirar.add(c.i));
-        const resto = P.todos.filter((c) => !tirar.has(c.i));
-        const cont = {}; novos.forEach((c) => { cont[c.corretor_id] = (cont[c.corretor_id] || 0) + 1; });
-        const fora = P.repetidos.length + (SD().pular ? P.noSistema.length : 0);
-        S.dist = { msg: regs.length + ' contato(s) distribuído(s).' + (fora ? ' ' + fora + ' retirado(s) da lista por já estarem no sistema ou repetidos.' : '') + (resto.length ? ' Ficam ' + resto.length + ' na lista para as próximas distribuições.' : ' A lista acabou.'), lista: Object.keys(cont).map((id) => [perfil(id).nome, cont[id] + ' contato(s)']) };
-        S.nova.lista = contatosParaTexto(resto); SD().qtd = ''; SD().cotas = null;
-        const ant = S.lote && S.lote.texto ? S.lote : null; const env = (ant ? ant.enviados : 0) + novos.length;
-        loteGravar({ total: env + resto.length, enviados: env, texto: S.nova.lista });
+        const r = await sb.rpc('distribuir_leads', { p_itens: itens, p_texto: dest ? 'Contato enviado manualmente pelo gestor.' : 'Contato recebido pela roleta.' }); ok(r);
+        const cont = {}; itens.forEach((x) => { cont[x.cor] = (cont[x.cor] || 0) + 1; });
+        SD().qtd = ''; SD().cotas = null;
+        await recarregar(true); await carregarFila();
+        S.dist = { msg: r.data + ' contato(s) distribuído(s). Ficam ' + contatosBanco().length + ' no banco de leads.', lista: Object.keys(cont).map((id) => [perfil(id).nome, cont[id] + ' contato(s)']) };
         render();
       } catch (e) { S.dist = { erro: true, msg: msgErro(e) }; render(); }
     },
@@ -1536,6 +1556,7 @@
     } catch (e) { /* sem tempo real: a atualização a cada 30 segundos continua */ }
   }
   setInterval(() => { if (recargaPendente && podeRecarregar()) { recargaPendente = false; recarregar(true); } }, 3000);
+  window.addEventListener('hashchange', () => { if (rota() === 'distribuir' && pode('distribuir')) carregarFila().then(render); });
   window.addEventListener('hashchange', () => { S.menu = false; if (rota() !== 'funil') S.sel = null; render(); window.scrollTo(0, 0); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel) recarregar(true); });
   setInterval(() => { if (document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel && !S.recorte && rota() !== 'distribuir' && !document.activeElement.matches('input,textarea,select')) recarregar(true); }, 30000);

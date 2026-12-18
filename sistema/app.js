@@ -116,6 +116,7 @@
     } catch (e) { /* sem banco: fica só no navegador */ }
   };
   const loteLimparLocal = () => { S.lote = null; S.nova.lista = ''; try { localStorage.removeItem('eleva-lote'); } catch (e) { /* sem armazenamento */ } };
+  const pareceBinario = (t) => { const amostra = String(t || '').slice(0, 4000); if (!amostra) return false; const ruins = (amostra.match(/[\u0000-\u0008\u000E-\u001F\uFFFD]/g) || []).length; return ruins > amostra.length * 0.02; };
   let loteSalvaTimer = null; let intelTimer = null;
   const redesenharIntel = () => { const d = document.getElementById('d-intel'); if (d) d.innerHTML = intelHtml(); };
   const loteRascunho = () => {
@@ -128,6 +129,7 @@
     }, 1500);
   };
   S.lote = loteLer(); if (S.lote && S.lote.texto) S.nova.lista = S.lote.texto;
+  if (S.lote && S.lote.texto && pareceBinario(S.lote.texto)) { S.lote = null; S.nova.lista = ''; try { localStorage.removeItem('eleva-lote'); } catch (e) { /* sem armazenamento */ } }
   const ehGestorReal = () => !!(S.eu && S.eu.papel === 'gestor');
   const ehGestor = () => ehGestorReal() && !S.modoCor;
   const atendeContatos = (p) => p.papel === 'corretor' || p.papel === 'gestor';
@@ -168,7 +170,8 @@
     await carregarRanking();
     try {
       const rl = await sb.from('lote_pendente').select('*').eq('dono', S.sessao.user.id).maybeSingle();
-      if (!rl.error && rl.data) { const primeira = !S.carregado || !S.lote; S.lote = { total: rl.data.total, enviados: rl.data.enviados, texto: rl.data.texto || '' }; if (primeira) S.nova.lista = S.lote.texto; try { localStorage.setItem('eleva-lote', JSON.stringify(S.lote)); } catch (e) { /* sem armazenamento */ } }
+      if (!rl.error && rl.data && pareceBinario(rl.data.texto)) { loteGravar(null); S.nova.lista = ''; toast('A lista anterior estava com caracteres ilegíveis e foi limpa. Carregue a planilha de novo.', true); }
+      else if (!rl.error && rl.data) { const primeira = !S.carregado || !S.lote; S.lote = { total: rl.data.total, enviados: rl.data.enviados, texto: rl.data.texto || '' }; if (primeira) S.nova.lista = S.lote.texto; try { localStorage.setItem('eleva-lote', JSON.stringify(S.lote)); } catch (e) { /* sem armazenamento */ } }
     } catch (e) { /* tabela ainda não criada: segue só com o navegador */ }
     S.carregado = true;
   }
@@ -922,16 +925,20 @@
         toast('Planilha carregada: ' + lista.length + ' contatos.');
       };
       try {
-        if (/\.xls$/.test(nomeArq)) { toast('Esse é o formato antigo do Excel (.xls). Abra no Excel e use "Salvar como" .xlsx ou CSV.', true); return; }
-        if (/\.xlsx$/.test(nomeArq) || /spreadsheetml/.test(f.type)) {
+        const buf = await f.arrayBuffer(); const b = new Uint8Array(buf.slice(0, 8));
+        const zip = b[0] === 0x50 && b[1] === 0x4B; const ole = b[0] === 0xD0 && b[1] === 0xCF && b[2] === 0x11 && b[3] === 0xE0;
+        if (ole) { toast('Esse é o formato antigo do Excel (.xls). Abra no Excel e use "Salvar como" > Pasta de Trabalho do Excel (.xlsx) ou CSV.', true); return; }
+        if (zip) {
+          if (/\.numbers$/.test(nomeArq)) { toast('Arquivo do Numbers: use Arquivo > Exportar para > Excel (.xlsx) ou CSV.', true); return; }
           if (!window.readXlsxFile) await new Promise((ok2, erro) => { const sc = document.createElement('script'); sc.src = 'ler-planilha.js?v=1'; sc.onload = ok2; sc.onerror = () => erro(new Error('leitor')); document.head.appendChild(sc); });
-          const res = await window.readXlsxFile(f);
+          const res = await window.readXlsxFile(new Blob([buf]));
           const abas = Array.isArray(res) && res.length && res[0] && res[0].data ? res : [{ data: res }];
           let lista = []; abas.forEach((a) => { if (!lista.length) lista = linhasParaContatos(a.data || []); });
           aplicar(lista); return;
         }
-        const buf = await f.arrayBuffer(); let txt = new TextDecoder('utf-8').decode(buf);
+        let txt = new TextDecoder('utf-8').decode(buf);
         if (txt.indexOf('\uFFFD') >= 0) txt = new TextDecoder('windows-1252').decode(buf);
+        if (pareceBinario(txt)) { toast('Esse arquivo não é uma planilha que eu consiga ler. Salve como Excel (.xlsx) ou CSV e carregue de novo.', true); return; }
         aplicar(lerLista(txt.replace(/^\uFEFF/, '')));
       } catch (e) { toast('Não consegui abrir essa planilha. Tente salvar como .xlsx ou CSV e carregar de novo.', true); }
     },

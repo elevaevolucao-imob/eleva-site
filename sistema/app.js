@@ -750,7 +750,7 @@
     csv: (el) => { const f = el.files && el.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { S.nova.lista = lerLista(r.result).map((x) => x.nome + ', ' + x.telefone).join('\n'); render(); toast('Planilha carregada: ' + lerLista(S.nova.lista).length + ' contatos.'); }; r.readAsText(f); },
     foto: (el) => {
       const f = el.files && el.files[0]; if (!f) return; const id = el.dataset.id;
-      if (!/^image\//.test(f.type)) { toast('Escolha um arquivo de imagem.', true); return; }
+      if (!/^image\//.test(f.type) && !/\.(heic|heif)$/i.test(f.name)) { toast('Escolha um arquivo de imagem.', true); return; }
       const img = new Image(); const url = URL.createObjectURL(f);
       img.onload = async () => {
         const T = 256, cv = document.createElement('canvas'); cv.width = T; cv.height = T;
@@ -759,7 +759,8 @@
         const dados = cv.toDataURL('image/jpeg', 0.82);
         try { ok(await sb.rpc('definir_foto', { p_id: id, p_foto: dados })); const p = perfil(id); if (p) p.foto = dados; if (id === S.eu.id) S.eu.foto = dados; render(); toast('Foto atualizada.'); } catch (e) { toast(msgErro(e), true); }
       };
-      img.onerror = () => toast('Não deu para abrir essa imagem.', true); img.src = url;
+      img.onerror = () => { URL.revokeObjectURL(url); toast(/heic|heif/i.test(f.type + f.name) ? 'Essa foto está no formato HEIC (do iPhone), que o navegador não abre. Tire um print da foto ou salve como JPG e tente de novo.' : 'Não deu para abrir essa imagem. Tente uma foto em JPG ou PNG.', true); };
+      img.src = url;
     },
     nomeEtapa: async (el) => { const v = el.value.trim(); if (!v) return; try { ok(await sb.from('etapas').update({ nome: v }).eq('id', +el.dataset.id)); etapa(+el.dataset.id).nome = v; render(); } catch (e) { toast(msgErro(e), true); } },
     corEtapa: async (el) => { try { ok(await sb.from('etapas').update({ cor: el.value }).eq('id', +el.dataset.id)); etapa(+el.dataset.id).cor = el.value; render(); } catch (e) { toast(msgErro(e), true); } },

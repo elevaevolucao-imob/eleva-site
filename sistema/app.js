@@ -989,9 +989,10 @@
     const ja = new Set((S.fila || []).map((f) => soDigitos(f.telefone).slice(-8)).filter((d) => d.length === 8));
     const sis = fonesSistema(); let repetidos = 0, noSistema = 0; const regs = [];
     lista.forEach((c) => { const d = soDigitos(c.telefone).slice(-8); if (d.length === 8 && ja.has(d)) { repetidos++; return; } if (d.length === 8 && sis.has(d)) { noSistema++; return; } if (d.length === 8) ja.add(d); regs.push({ nome: c.nome, telefone: c.telefone || null, empreendimento: c.emp || null, data_contato: c.data || null, origem: origem || 'Lista', destino: 'banco', status: 'aguardando' }); });
-    for (let i = 0; i < regs.length; i += 500) ok(await sb.from('leads_fila').insert(regs.slice(i, i + 500)));
+    let entrou = 0;
+    for (let i = 0; i < regs.length; i += 500) { const r = ok(await sb.from('leads_fila').insert(regs.slice(i, i + 500)).select('id')); entrou += (r || []).length; }
     await carregarFila(); await carregarBanco();
-    return { novos: regs.length, repetidos, noSistema };
+    return { novos: entrou, repetidos: repetidos + Math.max(0, regs.length - entrou), noSistema };
   }
 
   // ---------- fila: roleta ao longo do dia e banco de leads ----------
@@ -1238,7 +1239,7 @@
     bancoPag: async (el) => { S.bancoPag = Math.max(1, +el.dataset.k || 1); await carregarBanco(); render(); window.scrollTo(0, 0); },
     puxarLead: async (el) => {
       el.disabled = true;
-      try { const r = await sb.rpc('puxar_lead', { p_id: +el.dataset.id }); ok(r); await recarregar(true); render(); toast('Atribuído a você! O cliente já está no seu funil, na etapa inicial.'); }
+      try { const r = await sb.rpc('puxar_lead', { p_id: +el.dataset.id }); ok(r); await recarregar(true); render(); toast(r.data ? 'Atribuído a você! O cliente já está no seu funil, na etapa inicial.' : 'Esse contato já era cliente de alguém da equipe. Ele foi retirado do banco para não duplicar.', !r.data); }
       catch (e) { toast(msgErro(e), true); await recarregar(true); render(); }
     },
     salvarMaxPuxar: async () => {
@@ -1518,7 +1519,7 @@
         const cont = {}; itens.forEach((x) => { cont[x.cor] = (cont[x.cor] || 0) + 1; });
         SD().qtd = ''; SD().cotas = null;
         await recarregar(true); await carregarFila();
-        S.dist = { msg: r.data + ' contato(s) distribuído(s). Ficam ' + contatosBanco().length + ' no banco de leads.', lista: Object.keys(cont).map((id) => [perfil(id).nome, cont[id] + ' contato(s)']) };
+        S.dist = { msg: r.data + ' contato(s) distribuído(s).' + (r.data < itens.length ? ' ' + (itens.length - r.data) + ' já eram clientes de alguém e saíram da lista sem duplicar.' : '') + ' Ficam ' + contatosBanco().length + ' no banco de leads.', lista: Object.keys(cont).map((id) => [perfil(id).nome, cont[id] + ' contato(s)']) };
         render();
       } catch (e) { S.dist = { erro: true, msg: msgErro(e) }; render(); }
     },

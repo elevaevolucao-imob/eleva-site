@@ -575,11 +575,45 @@ create policy leads_fila_gestor on public.leads_fila for all to authenticated us
 grant select, insert, update, delete on public.leads_fila to authenticated;
 grant usage, select on sequence public.leads_fila_id_seq to authenticated;
 
+-- sem leads duplicados (pelos últimos 8 dígitos do telefone)
+create or replace function public.tel8(t text) returns text language sql immutable as $$ select right(regexp_replace(coalesce(t, ''), '\D', '', 'g'), 8) $$;
+create index if not exists clientes_tel8 on public.clientes (public.tel8(telefone));
+create index if not exists leads_fila_tel8 on public.leads_fila (public.tel8(telefone)) where status = 'aguardando';
+alter table public.leads_fila drop constraint if exists leads_fila_status_check;
+alter table public.leads_fila add constraint leads_fila_status_check check (status in ('aguardando','entregue','duplicado'));
+create or replace function public.leads_fila_sem_duplicado() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if length(public.tel8(new.telefone)) = 8 and (
+       exists (select 1 from public.clientes c where public.tel8(c.telefone) = public.tel8(new.telefone))
+    or exists (select 1 from public.leads_fila f where f.status = 'aguardando' and public.tel8(f.telefone) = public.tel8(new.telefone))) then
+    return null; -- já é cliente ou já está na lista: não entra de novo
+  end if;
+  return new;
+end $$;
+drop trigger if exists leads_fila_sem_duplicado on public.leads_fila;
+create trigger leads_fila_sem_duplicado before insert on public.leads_fila for each row execute function public.leads_fila_sem_duplicado();
+-- limpeza: tira da lista quem já é cliente e repetidos dentro da própria lista
+update public.leads_fila f set status = 'duplicado', entregue_em = now()
+  where f.status = 'aguardando' and length(public.tel8(f.telefone)) = 8
+    and exists (select 1 from public.clientes c where public.tel8(c.telefone) = public.tel8(f.telefone));
+update public.leads_fila f set status = 'duplicado', entregue_em = now()
+  where f.status = 'aguardando' and length(public.tel8(f.telefone)) = 8
+    and exists (select 1 from public.leads_fila g where g.status = 'aguardando' and g.id < f.id and public.tel8(g.telefone) = public.tel8(f.telefone));
+
 -- entrega um lead da fila a um corretor (cria o cliente e a anotação)
 create or replace function public._entregar_lead(p_lead public.leads_fila, p_cor uuid, p_texto text)
 returns bigint language plpgsql security definer set search_path = public as $$
-declare v_etapa bigint; v_id bigint;
+declare v_etapa bigint; v_id bigint; v_ja bigint;
 begin
+  -- nunca duplica: se o telefone já é cliente de alguém, o lead sai da lista sem criar outro cliente
+  if length(public.tel8(p_lead.telefone)) = 8 then
+    select id into v_ja from public.clientes where public.tel8(telefone) = public.tel8(p_lead.telefone) limit 1;
+    if v_ja is not null then
+      update public.leads_fila set status = 'duplicado', cliente_id = v_ja, entregue_em = now() where id = p_lead.id;
+      return null;
+    end if;
+  end if;
   select id into v_etapa from public.etapas where tipo = 'novo' order by ordem limit 1;
   insert into public.clientes(nome, telefone, origem, empreendimento, corretor_id, etapa_id, retorno_em, criado_por)
     values (p_lead.nome, p_lead.telefone, coalesce(p_lead.origem, 'Lista'), p_lead.empreendimento, p_cor, v_etapa, (now() at time zone 'America/Maceio')::date, p_cor)
@@ -606,8 +640,7 @@ begin
                (select max(c.criado_em) from public.clientes c where c.corretor_id = p.id) nulls first, p.nome
       limit 1;
     exit when v_cor is null;
-    perform public._entregar_lead(r, v_cor, 'Contato recebido pela roleta programada.');
-    n := n + 1;
+    if public._entregar_lead(r, v_cor, 'Contato recebido pela roleta programada.') is not null then n := n + 1; end if;
   end loop;
   return n;
 end $$;
@@ -665,8 +698,7 @@ begin
   for it in select * from jsonb_array_elements(p_itens) loop
     select * into r from public.leads_fila where id = (it->>'id')::bigint and status = 'aguardando' for update skip locked;
     continue when r.id is null;
-    perform public._entregar_lead(r, (it->>'cor')::uuid, coalesce(p_texto, 'Contato recebido pela roleta.'));
-    n := n + 1;
+    if public._entregar_lead(r, (it->>'cor')::uuid, coalesce(p_texto, 'Contato recebido pela roleta.')) is not null then n := n + 1; end if;
   end loop;
   return n;
 end $$;

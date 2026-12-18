@@ -61,6 +61,10 @@ textarea.inp{height:auto;min-height:110px;padding:10px 12px;resize:vertical}
 .principal{flex:1;min-width:0;display:flex;flex-direction:column}
 .barra{height:64px;display:flex;align-items:center;gap:10px;padding:0 24px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:20}
 .barra .menu{display:none}
+.app.recolhido .lateral{display:none}
+.app.recolhido .barra .menu{display:flex}
+.veu-menu{display:none}
+.lateral .topo{gap:8px}
 .icone-btn{width:44px;height:44px;border-radius:22px;border:1px solid var(--line);background:transparent;color:var(--muted);display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .conteudo{padding:28px 28px 48px;display:flex;flex-direction:column;gap:20px;max-width:1320px;width:100%}
 .cartao{background:var(--card);border:1px solid var(--line);border-radius:12px}
@@ -134,7 +138,8 @@ table.t tr.clica:hover td,table.t tr.clica:hover th{background:var(--soft2)}
 @media (max-width:900px){
   .lateral{position:fixed;left:0;top:0;bottom:0;z-index:60;transform:translateX(-100%);transition:transform .2s}
   .app.menu-aberto .lateral{transform:none;box-shadow:var(--shadow)}
-  .app.menu-aberto::before{content:"";position:fixed;inset:0;background:rgba(18,28,64,.28);z-index:55}
+  .app.menu-aberto .veu-menu{display:block;position:fixed;inset:0;background:rgba(18,28,64,.28);z-index:55}
+  .app.recolhido .lateral{display:flex}
   .barra{padding:0 12px}
   .barra .menu{display:flex}
   .conteudo{padding:18px 14px 40px}

@@ -53,6 +53,7 @@
     lua: 'M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z',
     sol: 'M12 16a4 4 0 100-8 4 4 0 000 8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
     menu: 'M4 7h16M4 12h16M4 17h16',
+    recolher: 'M15 6l-6 6 6 6',
     usuario: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 20.5c1.2-4 4.2-5.8 7.5-5.8s6.3 1.8 7.5 5.8',
     cadeado: 'M5 10.5h14v10H5zM8 10.5V8a4 4 0 018 0v2.5',
     olho: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 100-6 3 3 0 000 6z',
@@ -89,6 +90,9 @@
   const ORIGENS = ['Instagram', 'Tráfego pago', 'Indicação', 'Lista', 'Site', 'Placa', 'Outro'];
   const PAL = [['Cinza', '#8791A5'], ['Azul', '#4A86C5'], ['Verde-água', '#2FA39A'], ['Amarelo', '#D9A32B'], ['Verde-claro', '#6AAE3F'], ['Laranja', '#E27A3B'], ['Verde', '#1F8A52'], ['Vermelho', '#C0574B'], ['Roxo', '#7E5BC2'], ['Rosa', '#C2508A'], ['Azul-marinho', '#1F3A8A']];
 
+  const celular = () => window.matchMedia('(max-width: 900px)').matches;
+  const salvarRecolhido = () => { try { localStorage.setItem('eleva-menu-recolhido', S.recolhido ? '1' : '0'); } catch (e) { /* sem armazenamento */ } };
+  try { S.recolhido = localStorage.getItem('eleva-menu-recolhido') === '1'; } catch (e) { S.recolhido = false; }
   const ehGestor = () => S.eu && S.eu.papel === 'gestor';
   const etapasOrd = () => S.etapas.slice().sort((a, b) => a.ordem - b.ordem || a.id - b.id);
   const etapa = (id) => S.etapas.find((e) => e.id === id) || null;
@@ -212,11 +216,11 @@
       ? [['painel', 'Painel', 'painel'], ['funil', 'Funil de clientes', 'funil'], ['distribuir', 'Distribuir contatos', 'distribuir'], ['analises', 'Análises de crédito', 'analise'], ['agenda', 'Agenda da equipe', 'agenda'], ['tarefas', 'Minhas tarefas', 'tarefas'], ['equipe', 'Acessos da equipe', 'equipe'], ['config', 'Configurações', 'config']]
       : [['inicio', 'Início', 'inicio'], ['tarefas', 'Tarefas do dia', 'tarefas'], ['funil', 'Funil de clientes', 'funil'], ['agenda', 'Agenda', 'agenda'], ['analises', 'Análises de crédito', 'analise'], ['config', 'Configurações', 'config']];
     const TIT = { painel: 'Painel', funil: 'Funil de clientes', distribuir: 'Distribuir contatos', analises: 'Análises de crédito', agenda: ehGestor() ? 'Agenda da equipe' : 'Agenda', tarefas: ehGestor() ? 'Minhas tarefas' : 'Tarefas do dia', equipe: 'Acessos da equipe', config: 'Configurações', inicio: 'Início' };
-    return '<div class="app' + (S.menu ? ' menu-aberto' : '') + '">' +
-      '<aside class="lateral"><div class="topo">' + logoH() + '</div><nav aria-label="Menu principal">' +
+    return '<div class="app' + (S.menu ? ' menu-aberto' : '') + (S.recolhido ? ' recolhido' : '') + '">' + '<div class="veu-menu" data-a="esconderMenu" aria-hidden="true"></div>' +
+      '<aside class="lateral" id="menu-lateral"><div class="topo">' + logoH() + '<button type="button" class="icone-btn" data-a="esconderMenu" aria-label="Esconder o menu" title="Esconder o menu" style="margin-left:auto">' + ic('recolher') + '</button></div><nav aria-label="Menu principal">' +
       nav.map((n) => '<a href="#/' + n[0] + '" class="' + (n[0] === atual ? 'ativo' : '') + '"' + (n[0] === atual ? ' aria-current="page"' : '') + ' data-a="fecharMenu">' + ic(n[2]) + n[1] + (n[0] === 'tarefas' && atrasados && !ehGestor() ? '<span class="qtd">' + atrasados + '</span>' : '') + '</a>').join('') +
       '</nav><div class="eu">' + avatar(S.eu, 38) + '<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(S.eu.nome) + '</div><div class="small muted">' + (ehGestor() ? 'Gestor' : 'Corretor') + '</div></div><button type="button" class="icone-btn" data-a="sair" aria-label="Sair" title="Sair">' + ic('sair') + '</button></div></aside>' +
-      '<div class="principal"><header class="barra"><button type="button" class="icone-btn menu" data-a="menu" aria-label="Abrir menu">' + ic('menu') + '</button><div style="font-size:16px;font-weight:650;color:var(--ink)">' + esc(TIT[atual] || '') + '</div><div class="cresce"></div>' +
+      '<div class="principal"><header class="barra"><button type="button" class="icone-btn menu" data-a="menu" aria-label="Mostrar o menu" aria-controls="menu-lateral" aria-expanded="' + (celular() ? S.menu : !S.recolhido) + '">' + ic('menu') + '</button><div style="font-size:16px;font-weight:650;color:var(--ink)">' + esc(TIT[atual] || '') + '</div><div class="cresce"></div>' +
       '<button type="button" class="icone-btn" data-a="atualizar" aria-label="Atualizar dados" title="Atualizar">' + ic('atualizar') + '</button>' + botaoTema() + '</header>' +
       '<main class="conteudo">' + corpo + '</main></div></div>' + camadas();
   }
@@ -564,8 +568,9 @@
     verSenha: () => { S.login.ver = !S.login.ver; const u = document.getElementById('usuario'); const v = u ? u.value : ''; render(); const u2 = document.getElementById('usuario'); if (u2) u2.value = v; },
     esqueci: () => { S.login.esqueci = !S.login.esqueci; render(); },
     sair: async () => { await sb.auth.signOut(); S.sel = null; S.modal = null; location.hash = ''; },
-    menu: () => { S.menu = !S.menu; render(); },
-    fecharMenu: () => { S.menu = false; S.sel = null; },
+    menu: () => { if (celular()) S.menu = !S.menu; else { S.recolhido = false; salvarRecolhido(); } render(); },
+    esconderMenu: () => { if (celular()) S.menu = false; else { S.recolhido = true; salvarRecolhido(); } render(); },
+    fecharMenu: (el) => { const estava = S.menu; S.menu = false; S.sel = null; if (estava && el && el.getAttribute('href') === location.hash) render(); },
     atualizar: () => recarregar(false),
     fecharModal: () => { S.modal = null; render(); },
     receber: async () => { const v = !S.eu.recebe_contatos; try { ok(await sb.rpc('ajustar_corretor', { p_id: S.eu.id, p_recebe: v, p_limite: null })); S.eu.recebe_contatos = v; const p = perfil(S.eu.id); if (p) p.recebe_contatos = v; render(); toast(v ? 'Você voltou para a roleta.' : 'Você saiu da roleta.'); } catch (e) { toast(msgErro(e), true); } },

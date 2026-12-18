@@ -821,10 +821,16 @@
         '</tbody></table></div>' +
         '<div class="small muted">Escolha um jeito de dosar ou digite quantos quer de cada período. Dentro de cada período, os contatos são escolhidos espalhados pelas datas, e cada corretor recebe a mesma mistura.</div></div>'
         : '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo" style="flex:0 1 150px">Quantos agora<input class="inp" type="number" min="0" max="' + P.pool.length + '" value="' + P.qtd + '" data-ch="sdQtd"></label><span class="small muted">A lista não tem coluna de data: os contatos saem na ordem da planilha.</span></div>') +
-      '<label class="campo" style="max-width:360px">Enviar para<select class="inp" data-ch="sdDestino"><option value="">Roleta agora (um para cada corretor, respeitando o limite do dia)</option><option value="__dia"' + (sd.destino === '__dia' ? ' selected' : '') + '>Roleta ao longo do dia (vai soltando aos poucos)</option>' + S.perfis.filter((p) => p.ativo && atendeContatos(p)).map((p) => '<option value="' + p.id + '"' + (sd.destino === p.id ? ' selected' : '') + '>Só para ' + esc(p.nome) + ' (manual, sem limite)</option>').join('') + '</select></label>' +
-      (sd.destino === '__dia' ? '<div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="flex:0 1 140px">Começar às<input class="inp" type="time" value="' + esc(sd.hIni || '08:00') + '" data-ch="sdHIni"></label><label class="campo" style="flex:0 1 140px">Terminar às<input class="inp" type="time" value="' + esc(sd.hFim || '18:00') + '" data-ch="sdHFim"></label><span class="small muted" style="flex:1 1 200px">Se o horário de hoje já passou, a fila começa amanhã. Ninguém passa do limite do dia; o que sobrar sai no dia seguinte.</span></div>' : '') +
+      '<label class="campo" style="max-width:360px">Enviar para<select class="inp" data-ch="sdDestino"><option value="">Roleta agora (um para cada corretor, respeitando o limite do dia)</option><option value="__dia"' + (sd.destino === '__dia' ? ' selected' : '') + '>Roleta programada (eu escolho os horários)</option>' + S.perfis.filter((p) => p.ativo && atendeContatos(p)).map((p) => '<option value="' + p.id + '"' + (sd.destino === p.id ? ' selected' : '') + '>Só para ' + esc(p.nome) + ' (manual, sem limite)</option>').join('') + '</select></label>' +
+      (sd.destino === '__dia' ? (() => { const hs = horasLote(); const modo = sd.modoHora || 'lotes';
+        return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:10px;background:var(--bg)"><div class="linha" style="gap:16px;flex-wrap:wrap"><label class="linha small" style="gap:6px"><input type="radio" name="sd-modo" value="lotes"' + (modo === 'lotes' ? ' checked' : '') + ' data-ch="sdModoHora"> Soltar em lotes, nos horários que eu escolher</label><label class="linha small" style="gap:6px"><input type="radio" name="sd-modo" value="espalhar"' + (modo === 'espalhar' ? ' checked' : '') + ' data-ch="sdModoHora"> Espalhar aos poucos entre dois horários</label></div>' +
+          (modo === 'lotes' ? '<div class="linha" style="gap:6px;flex-wrap:wrap"><span class="small" style="align-self:center">Atalhos:</span><button type="button" class="btn peq" data-a="sdHoras" data-k="09:00">1 vez (manhã)</button><button type="button" class="btn peq" data-a="sdHoras" data-k="09:00,14:00">2 vezes (manhã e tarde)</button><button type="button" class="btn peq" data-a="sdHoras" data-k="09:00,12:00,16:00">3 vezes</button></div>' +
+            '<div class="linha" style="gap:8px;flex-wrap:wrap;align-items:flex-end">' + hs.map((h, k) => '<label class="campo" style="flex:0 0 120px">' + (k + 1) + 'º lote<span class="linha" style="gap:4px;flex-wrap:nowrap"><input class="inp" type="time" value="' + h + '" data-ch="sdHora" data-k="' + k + '" style="height:40px">' + (hs.length > 1 ? '<button type="button" class="icone-btn" data-a="sdHoraTirar" data-k="' + k + '" aria-label="Tirar este horário" style="width:32px;height:32px">×</button>' : '') + '</span></label>').join('') + (hs.length < 8 ? '<button type="button" class="btn peq" data-a="sdHoraMais" style="height:40px">+ horário</button>' : '') + '</div>' +
+            '<span class="small muted">Os contatos são divididos igualmente entre os horários. Ex.: 20 contatos em 2 lotes = 10 de manhã e 10 à tarde. Horário que já passou hoje fica para amanhã.</span>'
+          : '<div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="flex:0 1 140px">Começar às<input class="inp" type="time" value="' + esc(sd.hIni || '08:00') + '" data-ch="sdHIni"></label><label class="campo" style="flex:0 1 140px">Terminar às<input class="inp" type="time" value="' + esc(sd.hFim || '18:00') + '" data-ch="sdHFim"></label><span class="small muted" style="flex:1 1 200px">Saem um a um, espaçados nesse intervalo. Se o horário de hoje já passou, começa amanhã.</span></div>') +
+          '<span class="small muted">Ninguém passa do limite do dia; o que sobrar sai no dia seguinte.</span></div>'; })() : '') +
       '<label class="linha small" style="gap:8px"><input type="checkbox" data-ch="sdPular"' + (sd.pular ? ' checked' : '') + '> Pular telefones que já estão no sistema' + (P.noSistema.length ? ' (' + P.noSistema.length + ' encontrados)' : '') + '</label>' +
-      '<div class="aviso ok" role="status" aria-live="polite" style="margin:0"><b>' + (sd.destino === '__dia' ? 'Vão para a fila' : sd.destino === '__banco' ? 'Vão para o banco' : 'Vão sair agora') + ': ' + P.qtd + ' contato(s)</b>' + (temData && P.qtd ? ' — ' + P.pers.filter((p) => P.cot[p.k]).map((p) => P.cot[p.k] + ' de ' + nomePer(p.k)).join(', ') : '') + (sd.destino === '__dia' ? '. Eles entram na fila e saem pela roleta entre ' + (sd.hIni || '08:00') + ' e ' + (sd.hFim || '18:00') + ', espaçados.' : sd.destino === '__banco' ? '. Eles vão para o Banco de leads; cada corretor puxa quando quiser.' : sd.destino && perfil(sd.destino) ? '. Todos vão para ' + esc(perfil(sd.destino).nome) + ', sem passar pela roleta.' : '. Vagas na roleta hoje: ' + P.vagas + '.' +
+      '<div class="aviso ok" role="status" aria-live="polite" style="margin:0"><b>' + (sd.destino === '__dia' ? 'Vão para a fila' : sd.destino === '__banco' ? 'Vão para o banco' : 'Vão sair agora') + ': ' + P.qtd + ' contato(s)</b>' + (temData && P.qtd ? ' — ' + P.pers.filter((p) => P.cot[p.k]).map((p) => P.cot[p.k] + ' de ' + nomePer(p.k)).join(', ') : '') + (sd.destino === '__dia' ? ((sd.modoHora || 'lotes') === 'lotes' ? '. Saem pela roleta em ' + horasLote().length + (horasLote().length === 1 ? ' lote, às ' : ' lotes, às ') + horasLote().join(', ') + '.' : '. Eles entram na fila e saem pela roleta entre ' + (sd.hIni || '08:00') + ' e ' + (sd.hFim || '18:00') + ', espaçados.') : sd.destino === '__banco' ? '. Eles vão para o Banco de leads; cada corretor puxa quando quiser.' : sd.destino && perfil(sd.destino) ? '. Todos vão para ' + esc(perfil(sd.destino).nome) + ', sem passar pela roleta.' : '. Vagas na roleta hoje: ' + P.vagas + '.' +
         (P.qtd > P.vagas ? ' Só ' + P.vagas + ' cabem hoje; o resto volta para a lista.' : '')) + (P.repetidos.length ? ' ' + P.repetidos.length + ' telefone(s) repetido(s) na lista serão ignorados.' : '') + '</div></div>';
   }
   function pgDistribuir() {
@@ -989,6 +995,14 @@
   }
 
   // ---------- fila: roleta ao longo do dia e banco de leads ----------
+  const horasLote = () => { const sd = SD(); if (!sd.horas || !sd.horas.length) sd.horas = ['09:00', '14:00']; return sd.horas; };
+  function horariosLotes(n, horas) {
+    const agora = new Date(); const ord = horas.slice().sort();
+    const quando = ord.map((h) => { const [hh, mm] = h.split(':').map(Number); const d = new Date(agora); d.setHours(hh, mm, 0, 0); if (d < new Date(agora.getTime() - 60000)) d.setDate(d.getDate() + 1); return d; }).sort((a, b) => a - b);
+    const out = []; const base = Math.floor(n / quando.length); let resto = n % quando.length;
+    quando.forEach((d) => { const q = base + (resto > 0 ? 1 : 0); if (resto > 0) resto--; for (let k = 0; k < q; k++) out.push(new Date(d.getTime() + k * 1000).toISOString()); });
+    return out;
+  }
   function horariosFila(n, hIni, hFim) {
     const agora = new Date(); const [ai, mi] = (hIni || '08:00').split(':').map(Number); const [af, mf] = (hFim || '18:00').split(':').map(Number);
     const em = (base, h, m) => { const d = new Date(base); d.setHours(h, m, 0, 0); return d; };
@@ -1000,7 +1014,7 @@
     return out;
   }
   async function enfileirar(P) {
-    const sd = SD(); const horas = horariosFila(P.sel.length, sd.hIni, sd.hFim);
+    const sd = SD(); const horas = (sd.modoHora || 'lotes') === 'lotes' ? horariosLotes(P.sel.length, horasLote()) : horariosFila(P.sel.length, sd.hIni, sd.hFim);
     try {
       for (let i = 0; i < P.sel.length; i += 500) ok(await sb.rpc('programar_leads', { p_ids: P.sel.slice(i, i + 500).map((c) => c.id), p_horas: horas.slice(i, i + 500) }));
       sd.qtd = ''; sd.cotas = null; await carregarFila(); await carregarBanco();
@@ -1172,6 +1186,9 @@
     esconderMenu: () => { if (celular()) S.menu = false; else { S.recolhido = true; salvarRecolhido(); } render(); },
     fecharMenu: (el) => { const estava = S.menu; S.menu = false; S.sel = null; if (estava && el && el.getAttribute('href') === location.hash) render(); },
     sino: () => { S.sino = !S.sino; render(); },
+    sdHoras: (el) => { SD().horas = el.dataset.k.split(','); redesenharIntel(); },
+    sdHoraMais: () => { const hs = horasLote(); const ult = hs[hs.length - 1] || '09:00'; const h = Math.min(20, +ult.slice(0, 2) + 2); hs.push(two(h) + ':00'); redesenharIntel(); },
+    sdHoraTirar: (el) => { const hs = horasLote(); hs.splice(+el.dataset.k, 1); redesenharIntel(); },
     sdPreset: (el) => { const sd = SD(); const P = planoDist(); sd.qtd = String(P.qtd || Math.min(P.vagas, P.pool.length)); sd.preset = el.dataset.k; sd.cotas = null; redesenharIntel(); },
     novoLote: () => { loteGravar(null); S.nova.lista = ''; S.dist = null; render(); },
     modo: () => { S.modoCor = !S.modoCor; try { localStorage.setItem('eleva-modo', S.modoCor ? 'corretor' : 'gestor'); } catch (e) { /* sem armazenamento */ } S.sino = false; S.menu = false; S.sel = null; const alvo = S.modoCor ? '#/inicio' : '#/painel'; if (location.hash === alvo) render(); else location.hash = alvo; toast(S.modoCor ? 'Você está no modo corretor.' : 'Você voltou ao modo gestor.'); },
@@ -1352,6 +1369,8 @@
     sdQtd: (el) => { const sd = SD(); sd.qtd = el.value === '' ? '' : String(Math.max(0, parseInt(el.value, 10) || 0)); sd.cotas = null; redesenharIntel(); },
     sdGran: (el) => { const sd = SD(); const P = planoDist(); sd.qtd = String(P.qtd); sd.gran = el.value; sd.cotas = null; redesenharIntel(); },
     sdCota: (el) => { const sd = SD(); const P = planoDist(); if (!sd.cotas) sd.cotas = Object.assign({}, P.cot); sd.cotas[el.dataset.k] = Math.max(0, parseInt(el.value, 10) || 0); redesenharIntel(); },
+    sdModoHora: (el) => { SD().modoHora = el.value; redesenharIntel(); },
+    sdHora: (el) => { const hs = horasLote(); hs[+el.dataset.k] = el.value || hs[+el.dataset.k]; redesenharIntel(); },
     sdHIni: (el) => { SD().hIni = el.value || '08:00'; redesenharIntel(); },
     sdHFim: (el) => { SD().hFim = el.value || '18:00'; redesenharIntel(); },
     sdDestino: (el) => { SD().destino = el.value; SD().qtd = ''; SD().cotas = null; render(); },

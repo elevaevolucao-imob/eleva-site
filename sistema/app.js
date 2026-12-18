@@ -965,7 +965,7 @@
 
   // ---------- banco de leads (fonte única: o que está represado no servidor) ----------
   async function carregarBanco() {
-    try { const rb = await sb.rpc('listar_banco', { p_busca: S.bancoBusca || null }); S.banco = rb.error ? [] : (rb.data || []); } catch (e) { S.banco = []; }
+    try { const rb = await sb.rpc('listar_banco', { p_busca: S.bancoBusca || null, p_pagina: S.bancoPag || 1 }); S.banco = rb.error ? [] : (rb.data || []); } catch (e) { S.banco = []; }
   }
   async function carregarFila() {
     const todos = []; S.filaCarregando = true;
@@ -1024,7 +1024,7 @@
       '<div class="cartao"><div class="linha" style="padding:12px 16px;border-bottom:1px solid var(--line);gap:10px;flex-wrap:wrap"><h2 class="cresce">' + total + ' disponíveis</h2><input class="inp" placeholder="Buscar por nome, telefone ou empreendimento" data-in="bancoBusca" value="' + esc(S.bancoBusca || '') + '" style="max-width:340px;height:40px"></div>' +
       (lista.length ? '<div class="tab-wrap"><table class="t"><thead><tr><th scope="col">Nome</th><th scope="col">Telefone</th>' + (lista.some((x) => x.empreendimento) ? '<th scope="col">Empreendimento</th>' : '') + '<th scope="col"></th></tr></thead><tbody>' +
         lista.map((x) => '<tr><td><b>' + esc(x.nome) + '</b></td><td style="white-space:nowrap">' + esc(fmtTel(x.telefone) || '—') + '</td>' + (lista.some((y) => y.empreendimento) ? '<td>' + esc(x.empreendimento || '—') + '</td>' : '') + '<td style="text-align:right"><button type="button" class="btn peq pri" data-a="puxarLead" data-id="' + x.id + '"' + (ja >= lim ? ' disabled title="Você chegou ao limite de hoje"' : '') + '>Atribuir a mim</button></td></tr>').join('') +
-        '</tbody></table></div>' + (total > lista.length ? '<div class="small muted" style="padding:10px 16px">Mostrando ' + lista.length + ' de ' + total + '. Use a busca para achar outros.</div>' : '')
+        '</tbody></table></div>' + (total > 50 ? (() => { const pg = S.bancoPag || 1, tot = Math.ceil(total / 50); return '<div class="linha" style="padding:12px 16px;gap:10px;justify-content:flex-end;border-top:1px solid var(--line)"><span class="small muted cresce">Página ' + pg + ' de ' + tot + '</span><button type="button" class="btn peq" data-a="bancoPag" data-k="' + (pg - 1) + '"' + (pg <= 1 ? ' disabled' : '') + '>‹ Anterior</button><button type="button" class="btn peq" data-a="bancoPag" data-k="' + (pg + 1) + '"' + (pg >= tot ? ' disabled' : '') + '>Próxima ›</button></div>'; })() : '')
         : '<div class="vazio">' + (S.bancoBusca ? 'Nenhum lead com essa busca.' : 'O banco está vazio no momento.') + '</div>') + '</div>';
   }
   const fmtTel = (t) => { const d = soDigitos(t).replace(/^55(?=\d{10,11}$)/, ''); if (d.length === 11) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7); if (d.length === 10) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6); return t || ''; };
@@ -1205,6 +1205,7 @@
         render();
       } catch (e) { toast(msgErro(e), true); }
     },
+    bancoPag: async (el) => { S.bancoPag = Math.max(1, +el.dataset.k || 1); await carregarBanco(); render(); window.scrollTo(0, 0); },
     puxarLead: async (el) => {
       el.disabled = true;
       try { const r = await sb.rpc('puxar_lead', { p_id: +el.dataset.id }); ok(r); await recarregar(true); render(); toast('Atribuído a você! O cliente já está no seu funil, na etapa inicial.'); }
@@ -1353,7 +1354,7 @@
     prazoEtapa: async (el) => { const v = el.value === '' ? null : Math.max(0, Math.min(60, parseInt(el.value, 10) || 0)); try { ok(await sb.from('etapas').update({ prazo_dias: v }).eq('id', +el.dataset.id)); etapa(+el.dataset.id).prazo_dias = v; } catch (e) { toast(msgErro(e), true); } }
   };
   const IN = {
-    bancoBusca: (el) => { S.bancoBusca = el.value; clearTimeout(intelTimer); intelTimer = setTimeout(async () => { await carregarBanco(); render(); const i = document.querySelector('[data-in=bancoBusca]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 300); },
+    bancoBusca: (el) => { S.bancoBusca = el.value; S.bancoPag = 1; clearTimeout(intelTimer); intelTimer = setTimeout(async () => { await carregarBanco(); render(); const i = document.querySelector('[data-in=bancoBusca]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 300); },
     lista: (el) => { S.nova.lista = el.value; const c = document.getElementById('d-cont'); if (c) c.textContent = contInfo(); loteRascunho(); clearTimeout(intelTimer); intelTimer = setTimeout(redesenharIntel, 400); },
     rcZoom: (el) => { if (S.recorte) { S.recorte.z = +el.value; desenharRecorte(); } },
     busca: (el) => { S.f.busca = el.value; render(); },

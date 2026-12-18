@@ -616,7 +616,8 @@ grant execute on function public.liberar_fila() to authenticated;
 
 -- banco de leads: o corretor vê nome, empreendimento e data (sem telefone) e puxa
 drop function if exists public.listar_banco();
-create or replace function public.listar_banco(p_busca text default null)
+drop function if exists public.listar_banco(text);
+create or replace function public.listar_banco(p_busca text default null, p_pagina int default 1)
 returns table(id bigint, nome text, telefone text, empreendimento text, data_contato date, criado_em timestamptz, puxados_hoje int, limite int, total int)
 language sql stable security definer set search_path = public as $$
   with base as (
@@ -631,7 +632,7 @@ language sql stable security definer set search_path = public as $$
   from base b
   -- misturado (recentes e antigos juntos), sem mostrar a data; a ordem muda a cada dia
   order by md5(b.id::text || to_char(now() at time zone 'America/Maceio', 'YYYYMMDD'))
-  limit 300;
+  limit 50 offset (greatest(coalesce(p_pagina, 1), 1) - 1) * 50;
 $$;
 create or replace function public.puxar_lead(p_id bigint)
 returns bigint language plpgsql security definer set search_path = public as $$
@@ -645,8 +646,8 @@ begin
   if r.id is null then raise exception 'Esse lead já foi puxado por outra pessoa.'; end if;
   return public._entregar_lead(r, auth.uid(), 'Lead puxado do banco de leads.');
 end $$;
-revoke all on function public.listar_banco(text), public.puxar_lead(bigint) from public, anon;
-grant execute on function public.listar_banco(text), public.puxar_lead(bigint) to authenticated;
+revoke all on function public.listar_banco(text, int), public.puxar_lead(bigint) from public, anon;
+grant execute on function public.listar_banco(text, int), public.puxar_lead(bigint) to authenticated;
 do $$
 begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime')

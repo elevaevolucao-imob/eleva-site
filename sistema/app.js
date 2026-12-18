@@ -116,7 +116,8 @@
     } catch (e) { /* sem banco: fica só no navegador */ }
   };
   const loteLimparLocal = () => { S.lote = null; S.nova.lista = ''; try { localStorage.removeItem('eleva-lote'); } catch (e) { /* sem armazenamento */ } };
-  let loteSalvaTimer = null;
+  let loteSalvaTimer = null; let intelTimer = null;
+  const redesenharIntel = () => { const d = document.getElementById('d-intel'); if (d) d.innerHTML = intelHtml(); };
   const loteRascunho = () => {
     clearTimeout(loteSalvaTimer);
     loteSalvaTimer = setTimeout(() => {
@@ -599,7 +600,7 @@
   function contInfo() {
     const n = lerLista(S.nova.lista).length; const v = vagasHoje();
     if (!n) return 'Nenhum contato na lista ainda. Vagas na roleta hoje: ' + v + '.';
-    return n + (n === 1 ? ' contato na lista' : ' contatos na lista') + ' · vagas na roleta hoje: ' + v + (n > v ? ' · ' + (n - v) + ' ficam para outro dia (ou aumente o limite)' : ' · cabem todos hoje');
+    return n + (n === 1 ? ' contato na lista' : ' contatos na lista') + ' · vagas na roleta hoje: ' + v + '.';
   }
   function loteHtml() {
     const l = S.lote; if (!l || !l.total) return '';
@@ -609,26 +610,129 @@
       '<div class="small">' + (falta ? 'Os ' + falta + ' que faltam já estão na caixa abaixo. Distribua de novo quando houver vagas.' : 'Lista concluída: todos os ' + l.total + ' contatos foram distribuídos.') + '</div>' +
       '<button type="button" class="btn peq" data-a="novoLote" style="align-self:flex-start">Começar um novo lote</button></div>';
   }
+  // Seleção inteligente: filtros, mistura de recentes e antigos e quantidade
+  const SD = () => (S.sd = S.sd || { emp: '', de: '', ate: '', mix: 70, qtd: '', pular: true });
+  const dataBR = (iso) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '');
+  const diasAtras = (iso) => Math.floor((new Date(hoje() + 'T12:00:00') - new Date(iso + 'T12:00:00')) / 864e5);
+  function fonesSistema() { const m = new Set(); S.clientes.forEach((c) => { const d = soDigitos(c.telefone); if (d.length >= 8) m.add(d.slice(-8)); }); return m; }
+  function planoDist() {
+    const sd = SD(); const todos = lerLista(S.nova.lista); const ja = sd.pular ? fonesSistema() : new Set();
+    const vistos = new Set(); const pool = []; const repetidos = []; const noSistema = [];
+    todos.forEach((c, i) => {
+      c.i = i; const d = soDigitos(c.telefone).slice(-8);
+      if (d.length === 8 && vistos.has(d)) { repetidos.push(c); return; }
+      if (d.length === 8) vistos.add(d);
+      if (d.length === 8 && ja.has(d)) { noSistema.push(c); return; }
+      if (sd.emp && (c.emp || '') !== sd.emp) return;
+      if ((sd.de || sd.ate) && !c.data) return;
+      if (sd.de && c.data < sd.de) return;
+      if (sd.ate && c.data > sd.ate) return;
+      pool.push(c);
+    });
+    const ord = pool.slice().sort((a, b) => (a.data === b.data ? a.i - b.i : !a.data ? 1 : !b.data ? -1 : a.data < b.data ? 1 : -1));
+    const comData = ord.filter((c) => c.data); const meio = Math.ceil(comData.length / 2);
+    const rec = comData.slice(0, meio); const ant = comData.slice(meio).concat(ord.filter((c) => !c.data));
+    const vagas = vagasHoje(); const max = pool.length;
+    let qtd = sd.qtd === '' ? Math.min(vagas, max) : Math.max(0, Math.min(max, parseInt(sd.qtd, 10) || 0));
+    let nR = Math.round(qtd * sd.mix / 100); let nA = qtd - nR;
+    if (nR > rec.length) { nA += nR - rec.length; nR = rec.length; }
+    if (nA > ant.length) { nR = Math.min(rec.length, nR + nA - ant.length); nA = ant.length; }
+    // recentes: os mais novos primeiro; antigos: espalhados por todo o período antigo
+    const pr = rec.slice(0, nR); const pa = []; for (let k = 0; k < nA; k++) pa.push(ant[Math.floor(k * ant.length / nA)]);
+    // intercala para cada corretor receber a mesma mistura
+    const sel = []; let r = 0, a = 0; const tot = pr.length + pa.length;
+    for (let k = 0; k < tot; k++) { const alvoR = Math.round((k + 1) * pr.length / tot); if (r < alvoR && r < pr.length) sel.push(pr[r++]); else if (a < pa.length) sel.push(pa[a++]); else sel.push(pr[r++]); }
+    const fx = { s7: 0, s30: 0, s90: 0, mais: 0, sem: 0 };
+    pool.forEach((c) => { if (!c.data) fx.sem++; else { const d = diasAtras(c.data); if (d <= 7) fx.s7++; else if (d <= 30) fx.s30++; else if (d <= 90) fx.s90++; else fx.mais++; } });
+    const faixa = (l) => { const ds = l.filter((c) => c.data).map((c) => c.data).sort(); return ds.length ? (ds[0] === ds[ds.length - 1] ? dataBR(ds[0]) : dataBR(ds[0]) + ' a ' + dataBR(ds[ds.length - 1])) : 'sem data'; };
+    const emps = {}; todos.forEach((c) => { if (c.emp) emps[c.emp] = (emps[c.emp] || 0) + 1; });
+    return { todos, pool, sel, pr, pa, rec, ant, fx, faixa, emps, repetidos, noSistema, vagas, qtd: sel.length };
+  }
+  function intelHtml() {
+    const sd = SD(); const P = planoDist();
+    if (!P.todos.length) return '<div class="small muted">Carregue a planilha ou cole a lista para ver as opções de seleção.</div>';
+    const temData = P.todos.some((c) => c.data);
+    const chip = (t, n) => '<span class="chip" style="background:var(--soft2);color:var(--txt)">' + t + ': <b>' + n + '</b></span>';
+    const preset = (v, t) => '<button type="button" class="btn peq' + (+sd.mix === v ? ' pri' : '') + '" data-a="sdMix" data-k="' + v + '">' + t + '</button>';
+    const empOpts = Object.keys(P.emps).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:12px;background:var(--soft2)"><h3 style="margin:0">Seleção inteligente</h3>' +
+      '<div class="linha" style="gap:6px;flex-wrap:wrap">' + (temData ? chip('Últimos 7 dias', P.fx.s7) + chip('8 a 30 dias', P.fx.s30) + chip('31 a 90 dias', P.fx.s90) + chip('Mais de 90 dias', P.fx.mais) + (P.fx.sem ? chip('Sem data', P.fx.sem) : '') : '<span class="small muted">A lista não tem coluna de data de contato: a mistura por período fica desligada.</span>') + '</div>' +
+      '<div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap">' +
+        (empOpts.length ? '<label class="campo" style="flex:1 1 200px">Empreendimento<select class="inp" data-ch="sdEmp"><option value="">Todos (' + P.todos.length + ')</option>' + empOpts.map((e) => '<option' + (e === sd.emp ? ' selected' : '') + ' value="' + esc(e) + '">' + esc(e) + ' (' + P.emps[e] + ')</option>').join('') + '</select></label>' : '') +
+        (temData ? '<label class="campo" style="flex:0 1 160px">Contato de<input class="inp" type="date" value="' + esc(sd.de) + '" data-ch="sdDe"></label><label class="campo" style="flex:0 1 160px">até<input class="inp" type="date" value="' + esc(sd.ate) + '" data-ch="sdAte"></label>' : '') +
+        '<label class="campo" style="flex:0 1 150px">Quantos agora<input class="inp" type="number" min="0" max="' + P.pool.length + '" value="' + (sd.qtd === '' ? Math.min(P.vagas, P.pool.length) : esc(sd.qtd)) + '" data-ch="sdQtd"></label>' +
+      '</div>' +
+      (temData ? '<div style="display:flex;flex-direction:column;gap:8px"><span class="small"><b>Mistura:</b> ' + sd.mix + '% recentes e ' + (100 - sd.mix) + '% mais antigos</span>' +
+        '<input type="range" min="0" max="100" step="10" value="' + sd.mix + '" data-ch="sdMixR" aria-label="Porcentagem de contatos recentes">' +
+        '<div class="linha" style="gap:6px;flex-wrap:wrap">' + preset(100, 'Só recentes') + preset(70, 'Mais recentes') + preset(50, 'Metade a metade') + preset(30, 'Mais antigos') + preset(0, 'Só antigos') + '</div>' +
+        '<div class="small muted">Recentes são a metade mais nova da lista filtrada (contatos de ' + P.faixa(P.rec) + '); antigos, a outra metade (' + P.faixa(P.ant) + ').</div></div>' : '') +
+      '<label class="linha small" style="gap:8px"><input type="checkbox" data-ch="sdPular"' + (sd.pular ? ' checked' : '') + '> Pular telefones que já estão no sistema' + (P.noSistema.length ? ' (' + P.noSistema.length + ' encontrados)' : '') + '</label>' +
+      '<div class="aviso ok" role="status" aria-live="polite" style="margin:0"><b>Vão sair agora: ' + P.qtd + ' contato(s)</b>' + (temData && P.qtd ? ' — ' + P.pr.length + ' recentes (' + P.faixa(P.pr) + ') e ' + P.pa.length + ' antigos (' + P.faixa(P.pa) + ')' : '') + '. Vagas na roleta hoje: ' + P.vagas + '.' +
+        (P.qtd > P.vagas ? ' Só ' + P.vagas + ' cabem hoje; o resto volta para a lista.' : '') + (P.repetidos.length ? ' ' + P.repetidos.length + ' telefone(s) repetido(s) na lista serão ignorados.' : '') + '</div></div>';
+  }
   function pgDistribuir() {
     const h = hoje();
     const cors = S.perfis.filter((p) => atendeContatos(p) && p.ativo);
     const hojeDe = (id) => S.clientes.filter((c) => c.corretor_id === id && isoDe(new Date(c.criado_em)) === h).length;
     const r = S.dist;
-    return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Distribuir contatos</h1><div class="muted">Cole a lista ou carregue uma planilha. A roleta entrega um contato para cada corretor, em ordem, respeitando o limite do dia e quem está "off".</div></div>' +
+    return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Distribuir contatos</h1><div class="muted">Carregue a planilha (Excel ou CSV) ou cole a lista. Escolha quais contatos saem agora: empreendimento, período e a mistura entre recentes e antigos. A roleta entrega um para cada corretor, em ordem, respeitando o limite do dia e quem está "off".</div></div>' +
       '<div class="dupla"><form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="distribuir"><h2>Lista de contatos</h2>' + loteHtml() +
-      '<label class="campo">Um contato por linha: nome, telefone<textarea class="inp" id="d-lista" data-in="lista" rows="8" placeholder="Maria Souza, 82 99999-0000&#10;João Lima, 82 98888-1111">' + esc(S.nova.lista || '') + '</textarea></label>' +
+      '<div class="linha" style="gap:10px;align-items:center"><label class="btn pri" style="align-self:flex-start">Carregar planilha (Excel ou CSV)<input type="file" accept=".xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" data-ch="csv" class="sr"></label><span class="small muted">Colunas lidas: nome, telefone, empreendimento e data do contato.</span></div>' +
+      '<label class="campo">Ou cole um contato por linha: nome; telefone; empreendimento; data<textarea class="inp" id="d-lista" data-in="lista" rows="6" placeholder="Maria Souza; 82 99999-0000; Ilha de Safira; 10/12/2026&#10;João Lima; 82 98888-1111">' + esc(S.nova.lista || '') + '</textarea></label>' +
       '<div class="small muted" id="d-cont" aria-live="polite">' + esc(contInfo()) + '</div>' +
-      '<label class="btn" style="align-self:flex-start">Carregar planilha (CSV)<input type="file" accept=".csv,.txt,text/csv" data-ch="csv" class="sr"></label>' +
-      '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">Origem<select class="inp" id="d-origem">' + ORIGENS.map((o) => '<option>' + o + '</option>').join('') + '</select></label><label class="campo cresce">Empreendimento (opcional)<input class="inp" id="d-emp"></label></div>' +
+      '<div id="d-intel">' + intelHtml() + '</div>' +
+      '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">Origem<select class="inp" id="d-origem">' + ORIGENS.map((o) => '<option' + (o === 'Lista' ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></label><label class="campo cresce">Empreendimento (se a lista não tiver)<input class="inp" id="d-emp"></label></div>' +
       '<button type="submit" class="btn pri">Distribuir agora</button>' +
       (r ? '<div class="aviso ' + (r.erro ? 'erro' : 'ok') + '" role="status">' + esc(r.msg) + '</div>' + (r.lista ? '<div class="dados">' + r.lista.map((x) => '<div><span>' + esc(x[0]) + '</span><b>' + esc(x[1]) + '</b></div>').join('') + '</div>' : '') : '') + '</form>' +
       '<div class="cartao"><div class="pad" style="padding:16px 18px;border-bottom:1px solid var(--line)"><h2>Corretores na roleta</h2></div><div class="lista">' + (cors.length ? cors.map((p) => '<div class="item" style="flex-wrap:wrap"><div class="cresce" style="min-width:140px"><b>' + esc(p.nome) + '</b><div class="small muted">' + hojeDe(p.id) + ' recebido(s) hoje</div></div><label class="linha small muted" style="gap:6px">Limite/dia<input class="inp" type="number" min="0" max="500" value="' + p.limite_dia + '" data-ch="limite" data-id="' + p.id + '" style="width:80px;height:40px"></label><button type="button" class="switch" role="switch" aria-checked="' + p.recebe_contatos + '" data-a="roleta" data-id="' + p.id + '" aria-label="Receber contatos: ' + esc(p.nome) + '"><span class="trilho"></span><span class="small">' + (p.recebe_contatos ? 'Recebendo' : 'Off') + '</span></button></div>').join('') : '<div class="vazio">Nenhum corretor ativo. Crie os acessos em <a href="#/equipe">Acessos da equipe</a>.</div>') + '</div></div></div>';
   }
-  function lerLista(txt) {
-    let linhas = String(txt || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-    if (linhas.length && /nome|telefone|celular|phone/i.test(linhas[0])) linhas = linhas.slice(1);
-    return linhas.map((l) => { const p = l.split(/[;,\t]/).map((x) => x.replace(/^"|"$/g, '').trim()); let nome = p[0] || '', tel = p[1] || ''; if (!tel && /\d{8,}/.test(soDigitos(nome))) { tel = nome; nome = 'Contato sem nome'; } return { nome: nome.slice(0, 120), telefone: tel.slice(0, 40) }; }).filter((x) => x.nome);
+  // ---------- leitura da lista / planilha ----------
+  function lerDataCel(v) {
+    if (v == null || v === '') return '';
+    if (v instanceof Date && !isNaN(v)) return isoDe(new Date(v.getTime() + v.getTimezoneOffset() * 60000));
+    if (typeof v === 'number' && v > 20000 && v < 80000) { const d = new Date(Math.round((v - 25569) * 864e5)); return isoDe(new Date(d.getTime() + d.getTimezoneOffset() * 60000)); }
+    const t = String(v).trim(); let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) return m[1] + '-' + two(+m[2]) + '-' + two(+m[3]);
+    m = t.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/);
+    if (m) { let a = +m[3]; if (a < 100) a += 2000; const d = +m[1], me = +m[2]; if (me >= 1 && me <= 12 && d >= 1 && d <= 31) return a + '-' + two(me) + '-' + two(d); }
+    return '';
   }
+  const pareceTel = (v) => { const d = soDigitos(v); return typeof v !== 'object' && d.length >= 8 && d.length <= 15 && !/[a-zA-Z]/.test(String(v)) && !/^\d{1,2}[\/.]\d{1,2}[\/.]\d{2,4}$/.test(String(v).trim()); };
+  function linhasParaContatos(rows) {
+    rows = rows.filter((r) => r && r.some((c) => c != null && String(c).trim() !== ''));
+    if (!rows.length) return [];
+    const norm = (x) => String(x == null ? '' : x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const cab = rows[0].map(norm); const col = { nome: -1, tel: -1, emp: -1, data: -1 };
+    cab.forEach((c, i) => {
+      if (col.tel < 0 && /telefone|celular|whats|fone|phone|contato tel/.test(c)) col.tel = i;
+      else if (col.data < 0 && /data|dia|cadastro|criado|entrada/.test(c)) col.data = i;
+      else if (col.emp < 0 && /empreend|produto|imovel|projeto|condominio|residencial|interesse/.test(c)) col.emp = i;
+      else if (col.nome < 0 && /nome|cliente|lead/.test(c)) col.nome = i;
+    });
+    const temCab = (col.nome >= 0 || col.tel >= 0) && !rows[0].some((c) => pareceTel(c) || (c instanceof Date) || (typeof c === 'string' && /^\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}/.test(c.trim())));
+    const corpo = temCab ? rows.slice(1) : rows;
+    return corpo.map((r) => {
+      let nome = '', tel = '', emp = '', data = '';
+      if (temCab) {
+        nome = col.nome >= 0 ? r[col.nome] : ''; tel = col.tel >= 0 ? r[col.tel] : ''; emp = col.emp >= 0 ? r[col.emp] : ''; data = col.data >= 0 ? lerDataCel(r[col.data]) : '';
+      } else {
+        const textos = [];
+        r.forEach((c) => { if (c == null || String(c).trim() === '') return; if (!tel && pareceTel(c)) tel = c; else if (!data && lerDataCel(c)) data = lerDataCel(c); else textos.push(c); });
+        nome = textos[0] || ''; emp = textos[1] || '';
+      }
+      nome = String(nome == null ? '' : nome).trim(); tel = String(tel == null ? '' : tel).trim(); emp = String(emp == null ? '' : emp).trim();
+      if (!nome && soDigitos(tel).length >= 8) nome = 'Contato sem nome';
+      return { nome: nome.slice(0, 120), telefone: tel.slice(0, 40), emp: emp.slice(0, 120), data };
+    }).filter((x) => x.nome && (x.telefone || x.nome !== 'Contato sem nome'));
+  }
+  function lerLista(txt) {
+    const linhas = String(txt || '').split(/\r?\n/).filter((l) => l.trim());
+    if (!linhas.length) return [];
+    const sep = linhas.slice(0, 5).some((l) => l.indexOf(';') >= 0) ? ';' : linhas.slice(0, 5).some((l) => l.indexOf('\t') >= 0) ? '\t' : ',';
+    const cel = (l) => { const out = []; let cur = '', q = false; for (let k = 0; k < l.length; k++) { const ch = l[k]; if (ch === '"') { if (q && l[k + 1] === '"') { cur += '"'; k++; } else q = !q; } else if (ch === sep && !q) { out.push(cur.trim()); cur = ''; } else cur += ch; } out.push(cur.trim()); return out; };
+    return linhasParaContatos(linhas.map(cel));
+  }
+  const contatosParaTexto = (l) => l.map((c) => [c.nome.replace(/;/g, ','), c.telefone, (c.emp || '').replace(/;/g, ','), c.data ? dataBR(c.data) : ''].join('; ').replace(/(; )+$/, '')).join('\n');
 
   // ---------- EQUIPE (gestor) ----------
   function pgEquipe() {
@@ -724,6 +828,7 @@
     esconderMenu: () => { if (celular()) S.menu = false; else { S.recolhido = true; salvarRecolhido(); } render(); },
     fecharMenu: (el) => { const estava = S.menu; S.menu = false; S.sel = null; if (estava && el && el.getAttribute('href') === location.hash) render(); },
     sino: () => { S.sino = !S.sino; render(); },
+    sdMix: (el) => { SD().mix = +el.dataset.k; redesenharIntel(); },
     novoLote: () => { loteGravar(null); S.nova.lista = ''; S.dist = null; render(); },
     modo: () => { S.modoCor = !S.modoCor; try { localStorage.setItem('eleva-modo', S.modoCor ? 'corretor' : 'gestor'); } catch (e) { /* sem armazenamento */ } S.sino = false; S.menu = false; S.sel = null; const alvo = S.modoCor ? '#/inicio' : '#/painel'; if (location.hash === alvo) render(); else location.hash = alvo; toast(S.modoCor ? 'Você está no modo corretor.' : 'Você voltou ao modo gestor.'); },
     fecharSino: () => { S.sino = false; S.menu = false; S.sel = null; },
@@ -808,7 +913,34 @@
     trocarCorretor: async (el) => { const p = perfil(el.value); try { await atualizarCliente(S.sel, { corretor_id: el.value }, 'Cliente passado para ' + (p ? p.nome : '') + '.'); render(); } catch (e) { toast(msgErro(e), true); } },
     retorno: async (el) => { try { await atualizarCliente(S.sel, { retorno_em: el.value || null }, el.value ? 'Retorno marcado para ' + fmtD(dataDe(el.value)) + '.' : 'Retorno retirado.'); render(); } catch (e) { toast(msgErro(e), true); } },
     limite: async (el) => { const p = perfil(el.dataset.id); const v = Math.max(0, Math.min(500, parseInt(el.value, 10) || 0)); try { ok(await sb.rpc('ajustar_corretor', { p_id: p.id, p_recebe: p.recebe_contatos, p_limite: v })); p.limite_dia = v; toast('Limite de ' + p.nome.split(' ')[0] + ': ' + v + ' por dia.'); } catch (e) { toast(msgErro(e), true); } },
-    csv: (el) => { const f = el.files && el.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => { S.nova.lista = lerLista(r.result).map((x) => x.nome + ', ' + x.telefone).join('\n'); render(); toast('Planilha carregada: ' + lerLista(S.nova.lista).length + ' contatos.'); }; r.readAsText(f); },
+    csv: async (el) => {
+      const f = el.files && el.files[0]; el.value = ''; if (!f) return;
+      const nomeArq = f.name.toLowerCase();
+      const aplicar = (lista) => {
+        if (!lista.length) { toast('Não encontrei contatos nessa planilha. Confira se há colunas de nome e telefone.', true); return; }
+        S.nova.lista = contatosParaTexto(lista); S.sd = null; S.dist = null; loteRascunho(); render();
+        toast('Planilha carregada: ' + lista.length + ' contatos.');
+      };
+      try {
+        if (/\.xls$/.test(nomeArq)) { toast('Esse é o formato antigo do Excel (.xls). Abra no Excel e use "Salvar como" .xlsx ou CSV.', true); return; }
+        if (/\.xlsx$/.test(nomeArq) || /spreadsheetml/.test(f.type)) {
+          if (!window.readXlsxFile) await new Promise((ok2, erro) => { const sc = document.createElement('script'); sc.src = 'ler-planilha.js?v=1'; sc.onload = ok2; sc.onerror = () => erro(new Error('leitor')); document.head.appendChild(sc); });
+          const res = await window.readXlsxFile(f);
+          const abas = Array.isArray(res) && res.length && res[0] && res[0].data ? res : [{ data: res }];
+          let lista = []; abas.forEach((a) => { if (!lista.length) lista = linhasParaContatos(a.data || []); });
+          aplicar(lista); return;
+        }
+        const buf = await f.arrayBuffer(); let txt = new TextDecoder('utf-8').decode(buf);
+        if (txt.indexOf('\uFFFD') >= 0) txt = new TextDecoder('windows-1252').decode(buf);
+        aplicar(lerLista(txt.replace(/^\uFEFF/, '')));
+      } catch (e) { toast('Não consegui abrir essa planilha. Tente salvar como .xlsx ou CSV e carregar de novo.', true); }
+    },
+    sdEmp: (el) => { SD().emp = el.value; redesenharIntel(); },
+    sdDe: (el) => { SD().de = el.value; redesenharIntel(); },
+    sdAte: (el) => { SD().ate = el.value; redesenharIntel(); },
+    sdQtd: (el) => { SD().qtd = el.value === '' ? '' : String(Math.max(0, parseInt(el.value, 10) || 0)); redesenharIntel(); },
+    sdMixR: (el) => { SD().mix = +el.value; redesenharIntel(); },
+    sdPular: (el) => { SD().pular = el.checked; redesenharIntel(); },
     foto: (el) => {
       const f = el.files && el.files[0]; if (!f) return; const id = el.dataset.id;
       if (!/^image\//.test(f.type) && !/\.(heic|heif)$/i.test(f.name)) { toast('Escolha um arquivo de imagem.', true); return; }
@@ -823,7 +955,7 @@
     prazoEtapa: async (el) => { const v = el.value === '' ? null : Math.max(0, Math.min(60, parseInt(el.value, 10) || 0)); try { ok(await sb.from('etapas').update({ prazo_dias: v }).eq('id', +el.dataset.id)); etapa(+el.dataset.id).prazo_dias = v; } catch (e) { toast(msgErro(e), true); } }
   };
   const IN = {
-    lista: (el) => { S.nova.lista = el.value; const c = document.getElementById('d-cont'); if (c) c.textContent = contInfo(); loteRascunho(); },
+    lista: (el) => { S.nova.lista = el.value; const c = document.getElementById('d-cont'); if (c) c.textContent = contInfo(); loteRascunho(); clearTimeout(intelTimer); intelTimer = setTimeout(redesenharIntel, 400); },
     rcZoom: (el) => { if (S.recorte) { S.recorte.z = +el.value; desenharRecorte(); } },
     busca: (el) => { S.f.busca = el.value; render(); },
     eNome: (el) => { S.nova.eNome = el.value; render(); },
@@ -890,30 +1022,34 @@
       try { const q = id ? sb.from('analises').update(reg).eq('id', +id) : sb.from('analises').insert(reg); const r = await q.select().single(); const a = ok(r); S.analises = S.analises.filter((x) => x.id !== a.id); S.analises.unshift(a); S.analises.sort((x, y) => (x.enviado_em < y.enviado_em ? 1 : -1)); S.modal = null; render(); toast('Análise salva.'); } catch (e) { toast(msgErro(e), true); }
     },
     distribuir: async () => {
-      const lista = lerLista(val('d-lista')); S.nova.lista = val('d-lista');
-      if (!lista.length) { S.dist = { erro: true, msg: 'Cole pelo menos um contato: nome, telefone.' }; render(); return; }
-      const h = hoje(); const novo = etapaTipo('novo');
+      S.nova.lista = val('d-lista');
+      const P = planoDist();
+      if (!P.todos.length) { S.dist = { erro: true, msg: 'Carregue a planilha ou cole pelo menos um contato: nome; telefone.' }; render(); return; }
+      if (!P.sel.length) { S.dist = { erro: true, msg: 'Nenhum contato atende aos filtros escolhidos. Mude o empreendimento, o período ou a quantidade.' }; render(); return; }
+      const h = hoje(); const novo = etapaTipo('novo'); const empForm = val('d-emp').trim(); const origem = val('d-origem');
       const cors = S.perfis.filter((p) => atendeContatos(p) && p.ativo && p.recebe_contatos).map((p) => ({ p, ja: S.clientes.filter((c) => c.corretor_id === p.id && isoDe(new Date(c.criado_em)) === h).length }));
       if (!cors.length) { S.dist = { erro: true, msg: 'Nenhum corretor está recebendo contatos agora. Ligue a roleta de alguém ao lado.' }; render(); return; }
-      const regs = []; let i = 0;
-      for (const ct of lista) {
+      const regs = []; const usados = []; let i = 0;
+      for (const ct of P.sel) {
         let achou = null;
         for (let k = 0; k < cors.length; k++) { const c = cors[(i + k) % cors.length]; if (c.ja < c.p.limite_dia) { achou = c; i = (i + k + 1) % cors.length; break; } }
         if (!achou) break;
-        achou.ja++;
-        regs.push({ nome: ct.nome, telefone: ct.telefone || null, origem: val('d-origem'), empreendimento: val('d-emp').trim() || null, corretor_id: achou.p.id, etapa_id: novo ? novo.id : null, retorno_em: h });
+        achou.ja++; usados.push(ct);
+        regs.push({ nome: ct.nome, telefone: ct.telefone || null, origem, empreendimento: ct.emp || empForm || null, corretor_id: achou.p.id, etapa_id: novo ? novo.id : null, retorno_em: h });
       }
       if (!regs.length) { S.dist = { erro: true, msg: 'Todos os corretores já chegaram ao limite de hoje. Aumente o limite ao lado.' }; render(); return; }
       try {
         const r = await sb.from('clientes').insert(regs).select(); const novos = ok(r);
         S.clientes = novos.concat(S.clientes);
-        await sb.from('notas').insert(novos.map((c) => ({ cliente_id: c.id, texto: 'Contato recebido pela roleta.', auto: true, autor_id: S.eu.id })));
-        const sobra = lista.length - regs.length;
+        await sb.from('notas').insert(novos.map((c, k) => ({ cliente_id: c.id, texto: 'Contato recebido pela roleta.' + (usados[k] && usados[k].data ? ' Data do contato na lista: ' + dataBR(usados[k].data) + '.' : ''), auto: true, autor_id: S.eu.id })));
+        const tirar = new Set(usados.map((c) => c.i)); P.repetidos.forEach((c) => tirar.add(c.i)); if (SD().pular) P.noSistema.forEach((c) => tirar.add(c.i));
+        const resto = P.todos.filter((c) => !tirar.has(c.i));
         const cont = {}; novos.forEach((c) => { cont[c.corretor_id] = (cont[c.corretor_id] || 0) + 1; });
-        S.dist = { msg: regs.length + ' contato(s) distribuído(s).' + (sobra ? ' ' + sobra + ' ficaram de fora porque todos chegaram ao limite do dia.' : ''), lista: Object.keys(cont).map((id) => [perfil(id).nome, cont[id] + ' contato(s)']) };
-        S.nova.lista = sobra ? lista.slice(regs.length).map((x) => x.nome + ', ' + x.telefone).join('\n') : '';
-        const ant = S.lote && S.lote.texto ? S.lote : null;
-        loteGravar({ total: (ant ? ant.enviados : 0) + lista.length, enviados: (ant ? ant.enviados : 0) + novos.length, texto: S.nova.lista });
+        const fora = P.repetidos.length + (SD().pular ? P.noSistema.length : 0);
+        S.dist = { msg: regs.length + ' contato(s) distribuído(s).' + (fora ? ' ' + fora + ' retirado(s) da lista por já estarem no sistema ou repetidos.' : '') + (resto.length ? ' Ficam ' + resto.length + ' na lista para as próximas distribuições.' : ' A lista acabou.'), lista: Object.keys(cont).map((id) => [perfil(id).nome, cont[id] + ' contato(s)']) };
+        S.nova.lista = contatosParaTexto(resto); SD().qtd = '';
+        const ant = S.lote && S.lote.texto ? S.lote : null; const env = (ant ? ant.enviados : 0) + novos.length;
+        loteGravar({ total: env + resto.length, enviados: env, texto: S.nova.lista });
         render();
       } catch (e) { S.dist = { erro: true, msg: msgErro(e) }; render(); }
     },

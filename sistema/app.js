@@ -1,0 +1,1610 @@
+/* Sistema dos corretores Eleva */
+'use strict';
+(function () {
+  const CFG = window.ELEVA_CONFIG || {};
+  const DOMINIO = '@corretores.elevaevolucao.com.br';
+  const app = document.getElementById('app');
+  if (!CFG.url || CFG.url.indexOf('http') !== 0) { app.innerHTML = '<div class="carregando">Sistema ainda não configurado.</div>'; return; }
+  // "Manter conectado": marcado (padrão) guarda a sessão no aparelho; desmarcado, só até fechar a aba.
+  const manterOn = () => { try { return localStorage.getItem('eleva-manter') !== '0'; } catch (e) { return true; } };
+  const armaz = {
+    getItem: (k) => { try { return localStorage.getItem(k) || sessionStorage.getItem(k); } catch (e) { return null; } },
+    setItem: (k, v) => { try { if (manterOn()) { localStorage.setItem(k, v); sessionStorage.removeItem(k); } else { sessionStorage.setItem(k, v); localStorage.removeItem(k); } } catch (e) { /* sem armazenamento */ } },
+    removeItem: (k) => { try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch (e) { /* sem armazenamento */ } }
+  };
+  const sb = window.supabase.createClient(CFG.url, CFG.chave, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'eleva-sistema', storage: armaz } });
+  const usuarioSalvo = () => { try { return localStorage.getItem('eleva-usuario') || ''; } catch (e) { return ''; } };
+
+  // ---------- utilidades ----------
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const two = (n) => String(n).padStart(2, '0');
+  const isoDe = (d) => d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
+  const hoje = () => isoDe(new Date());
+  const addDias = (iso, n) => { const [y, m, d] = iso.split('-').map(Number); const x = new Date(y, m - 1, d); x.setDate(x.getDate() + n); return isoDe(x); };
+  const dataDe = (iso) => { const [y, m, d] = iso.slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); };
+  const MES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+  const SEM = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+  const fmtD = (d) => two(d.getDate()) + '/' + two(d.getMonth() + 1) + '/' + d.getFullYear();
+  const fmtH = (d) => two(d.getHours()) + ':' + two(d.getMinutes());
+  const fmtDH = (s) => { const d = new Date(s); return fmtD(d) + ' às ' + fmtH(d); };
+  const diasDesde = (s) => Math.floor((Date.now() - new Date(s).getTime()) / 86400000);
+  const relDia = (iso) => { const n = Math.round((dataDe(hoje()) - dataDe(iso)) / 86400000); return n === 0 ? 'Hoje' : n === 1 ? 'Ontem' : n === -1 ? 'Amanhã' : n > 0 ? 'Há ' + n + ' dias' : 'Em ' + (-n) + ' dias'; };
+  const iniciais = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join('');
+  const selo = () => '';
+  const avatar = (p, tam) => { tam = tam || 38; const st = 'width:' + tam + 'px;height:' + tam + 'px;border-radius:' + (tam / 2) + 'px;flex-shrink:0'; return p && p.foto ? '<img src="' + esc(p.foto) + '" alt="" style="' + st + ';object-fit:cover;border:1px solid var(--line)">' : '<div class="avatar" style="' + st + ';font-size:' + Math.round(tam / 2.9) + 'px">' + esc(iniciais(p ? p.nome : '?')) + '</div>'; };
+  const soDigitos = (s) => String(s || '').replace(/\D/g, '');
+  const fone55 = (s) => { let d = soDigitos(s); if (d.length === 10 || d.length === 11) d = '55' + d; return d; };
+  const semAcento = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const sugUsuario = (n) => { const p = semAcento(n).toLowerCase().replace(/[^a-z\s]/g, '').trim().split(/\s+/).filter(Boolean); return p.length ? (p.length > 1 ? p[0] + '.' + p[p.length - 1] : p[0]) : ''; };
+  const gerarSenha = () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'; const r = new Uint32Array(10); crypto.getRandomValues(r); return Array.from(r, (x) => A[x % A.length]).join(''); };
+  const msgErro = (e) => {
+    const m = (e && (e.message || e.error_description)) || String(e || 'Erro');
+    if (/Invalid login credentials/i.test(m)) return 'Usuário ou senha incorretos.';
+    if (/banned/i.test(m)) return 'Este acesso está bloqueado. Fale com o gestor.';
+    if (/Failed to fetch|NetworkError|network/i.test(m)) return 'Sem conexão com a internet. Tente de novo.';
+    if (/should be different/i.test(m)) return 'A senha nova precisa ser diferente da atual.';
+    if (/Password should be at least/i.test(m)) return 'A senha precisa ter pelo menos 8 caracteres.';
+    if (/JWT|session|not authenticated/i.test(m)) return 'Sua sessão terminou. Entre de novo.';
+    return m;
+  };
+
+  const IC = {
+    inicio: 'M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z',
+    painel: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+    funil: 'M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v13h-4z',
+    tarefas: 'M9 11l3 3 8-8M20 12v7a2 2 0 01-2 2H6a2 2 0 01-2-2V5a2 2 0 012-2h9',
+    agenda: 'M4 6h16v14H4zM4 10h16M9 3v4M15 3v4',
+    analise: 'M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6',
+    distribuir: 'M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5',
+    equipe: 'M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c.8-4 3.6-6 7-6s6.2 2 7 6M17 11a3 3 0 100-6M22 20c-.5-2.5-2-4-4-4.6',
+    config: 'M12 15a3 3 0 100-6 3 3 0 000 6zM19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z',
+    sair: 'M15 4h4a1 1 0 011 1v14a1 1 0 01-1 1h-4M10 17l-5-5 5-5M5 12h11',
+    lua: 'M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z',
+    sol: 'M12 16a4 4 0 100-8 4 4 0 000 8zM12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4',
+    menu: 'M4 7h16M4 12h16M4 17h16',
+    recolher: 'M15 6l-6 6 6 6',
+    usuario: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 20.5c1.2-4 4.2-5.8 7.5-5.8s6.3 1.8 7.5 5.8',
+    cadeado: 'M5 10.5h14v10H5zM8 10.5V8a4 4 0 018 0v2.5',
+    olho: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 100-6 3 3 0 000 6z',
+    atualizar: 'M20 11a8 8 0 10-2.3 5.7M20 4v7h-7',
+    sino: 'M6 16.5V11a6 6 0 0112 0v5.5l1.5 2h-15zM10 20.5a2 2 0 004 0',
+    banco: 'M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 7v5c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5',
+    pontos: 'M12 3l2.6 5.5 6 .8-4.4 4.2 1.1 6L12 16.6 6.7 19.5l1.1-6L3.4 9.3l6-.8z'
+  };
+  const ic = (k, s) => '<svg width="' + (s || 20) + '" height="' + (s || 20) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + IC[k] + '"/></svg>';
+  const L = window.ELEVA_LOGO;
+  const logoParte = (k, h) => '<svg viewBox="0 0 ' + L[k].w + ' ' + L[k].h + '" height="' + h + '" fill="currentColor" aria-hidden="true" style="display:block;flex-shrink:0"><path fill-rule="evenodd" d="' + L[k].d + '"/></svg>';
+  // logo na horizontal, igual à identidade: símbolo, "eleva" e "evolução imobiliária" ao lado
+  const logoH = () => { const g = (k, x, y, h) => { const e = h / L[k].h; return '<path fill-rule="evenodd" transform="translate(' + x + ' ' + y + ') scale(' + e.toFixed(5) + ')" d="' + L[k].d + '"/>'; };
+    return '<svg role="img" aria-label="Eleva Evolução Imobiliária" viewBox="0 0 1340 332" height="32" fill="currentColor" style="display:block;flex-shrink:0">' + g('symbol', 0, 0, 332) + g('word', 320, 63, 187) + g('tag', 1032, 128, 118) + '</svg>'; };
+  const logoV = () => '<div role="img" aria-label="Eleva Evolução Imobiliária" class="marca">' + logoParte('symbol', 70) + logoParte('word', 36) + logoParte('tag', 18) + '</div>';
+
+  // ---------- tema ----------
+  const lerTema = () => { try { return localStorage.getItem('eleva-tema') || 'light'; } catch (e) { return 'light'; } };
+  const aplicarTema = (p) => { try { localStorage.setItem('eleva-tema', p); } catch (e) { /* sem armazenamento */ } const t = p === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : p; document.documentElement.setAttribute('data-theme', t); };
+  const temaAtual = () => document.documentElement.getAttribute('data-theme') || 'light';
+
+  // ---------- estado ----------
+  const S = {
+    sessao: null, eu: null, temGestor: true, perfis: [], etapas: [], clientes: [], compromissos: [], tarefas: [], registros: [], analises: [],
+    notas: {}, sel: null, modal: null, menu: false, sino: false, modoCor: false, carregado: false,
+    f: { busca: '', origem: '', etiqueta: '', corretor: '', per: '30d', anPer: 'todos', anSit: '', anCorretor: '', agCorretor: '' },
+    reg: null, login: { erro: '', modo: 'entrar', esqueci: false, ver: false }, emitido: null, bloqueio: '', dist: null, nova: {}
+  };
+  const SIT = {
+    enviado: ['Enviado para análise', '#E7E9EE', '#3A4252'], aguardando: ['Aguardando agência', '#DCE9F7', '#17406F'],
+    pendente: ['Pendente de documento', '#FBEBC8', '#6B4600'], scr: ['Aprova a prestação, mas tem SCR', '#FAD9C4', '#7A3510'],
+    condicionado: ['Aprovado condicionado', '#D6EFEC', '#0F5A55'], aprovado: ['Aprovado', '#C9E8D5', '#0F5A31'],
+    reprovado: ['Reprovado', '#F8E1DD', '#8A2A1F'], restricao: ['Restrição no CPF ou Receita', '#F8E1DD', '#8A2A1F'],
+    outro: ['Avaliado em outro correspondente', '#E5DDF5', '#45307A'], forasistema: ['Sistema fora do ar', '#E8E2D8', '#4A463E'],
+    formularios: ['Formulários, assinatura e conformidade', '#DDEFD3', '#2D5E17'], semretorno: ['Sem retorno', '#E8E2D8', '#4A463E']
+  };
+  const TAGC = { Quente: ['#FAD9C4', '#7A3510'], Frio: ['#DCE9F7', '#17406F'], Investidor: ['#E5DDF5', '#45307A'], 'Primeiro imóvel': ['#D6EFEC', '#0F5A55'], MCMV: ['#DDEFD3', '#2D5E17'], Urgente: ['#F8E1DD', '#8A2A1F'], 'Retornar à noite': ['#FBEBC8', '#6B4600'] };
+  const tagCor = (t) => TAGC[t] || ['#E7E9EE', '#3A4252'];
+  const ORIGENS = ['BotConversa', 'Instagram', 'Tráfego pago', 'Indicação', 'Lista', 'Site', 'Placa', 'Outro'];
+  const PAL = [['Cinza', '#8791A5'], ['Azul', '#4A86C5'], ['Verde-água', '#2FA39A'], ['Amarelo', '#D9A32B'], ['Verde-claro', '#6AAE3F'], ['Laranja', '#E27A3B'], ['Verde', '#1F8A52'], ['Vermelho', '#C0574B'], ['Roxo', '#7E5BC2'], ['Rosa', '#C2508A'], ['Azul-marinho', '#1F3A8A']];
+
+  const celular = () => window.matchMedia('(max-width: 900px)').matches;
+  const salvarRecolhido = () => { try { localStorage.setItem('eleva-menu-recolhido', S.recolhido ? '1' : '0'); } catch (e) { /* sem armazenamento */ } };
+  try { S.recolhido = localStorage.getItem('eleva-menu-recolhido') === '1'; } catch (e) { S.recolhido = false; }
+  const modoCorMem = () => { try { return localStorage.getItem('eleva-modo') === 'corretor'; } catch (e) { return false; } };
+  S.modoCor = modoCorMem();
+  const loteLer = () => { try { return JSON.parse(localStorage.getItem('eleva-lote') || 'null'); } catch (e) { return null; } };
+  const loteGravar = (l) => {
+    S.lote = l; try { if (l) localStorage.setItem('eleva-lote', JSON.stringify(l)); else localStorage.removeItem('eleva-lote'); } catch (e) { /* sem armazenamento */ }
+    // Cópia no banco de dados: o lote continua lá depois de sair e vale em qualquer aparelho.
+    if (!S.sessao) return;
+    const id = S.sessao.user.id;
+    try {
+        const req = l ? sb.from('lote_pendente').upsert({ dono: id, total: l.total, enviados: l.enviados, texto: l.texto || '', atualizado_em: new Date().toISOString() }) : sb.from('lote_pendente').delete().eq('dono', id);
+    Promise.resolve(req).then(() => {}, () => {});
+    } catch (e) { /* sem banco: fica só no navegador */ }
+  };
+  const loteLimparLocal = () => { S.lote = null; S.nova.lista = ''; try { localStorage.removeItem('eleva-lote'); } catch (e) { /* sem armazenamento */ } };
+  const pareceBinario = (t) => { const amostra = String(t || '').slice(0, 4000); if (!amostra) return false; const ruins = (amostra.match(/[\u0000-\u0008\u000E-\u001F\uFFFD]/g) || []).length; return ruins > amostra.length * 0.02; };
+  let loteSalvaTimer = null; let intelTimer = null;
+  const redesenharIntel = () => { const d = document.getElementById('d-intel'); if (d) d.innerHTML = intelHtml(); };
+  const loteRascunho = () => {
+    clearTimeout(loteSalvaTimer);
+    loteSalvaTimer = setTimeout(() => {
+      const t = S.nova.lista || ''; const n = lerLista(t).length; const env = S.lote && S.lote.texto ? S.lote.enviados : 0;
+      if (n) { if (!S.lote || S.lote.texto !== t) loteGravar({ total: env + n, enviados: env, texto: t }); }
+      else if (S.lote && S.lote.texto) loteGravar(S.lote.enviados ? { total: S.lote.enviados, enviados: S.lote.enviados, texto: '' } : null);
+      if (rota() === 'distribuir') render();
+    }, 1500);
+  };
+  S.lote = loteLer(); if (S.lote && S.lote.texto) S.nova.lista = S.lote.texto;
+  if (S.lote && S.lote.texto && pareceBinario(S.lote.texto)) { S.lote = null; S.nova.lista = ''; try { localStorage.removeItem('eleva-lote'); } catch (e) { /* sem armazenamento */ } }
+  const ehGestorReal = () => !!(S.eu && S.eu.papel === 'gestor');
+  const ehGestor = () => ehGestorReal() && !S.modoCor;
+  const ehMestre = () => !!(S.eu && S.eu.mestre);
+  const podeModoCor = () => ehGestorReal() && !!(S.eu.mestre || (S.eu.permissoes || []).indexOf('corretor') >= 0);
+  const pode = (k) => ehGestor() && !!(S.eu.mestre || (S.eu.permissoes || []).indexOf(k) >= 0);
+  const PODERES = [['painel', 'Painel da equipe', 'Vê os números e a tabela da equipe na tela principal'], ['clientes', 'Clientes de todos', 'Vê e mexe nos clientes de todos os corretores, passa para outro, exclui'], ['distribuir', 'Distribuir contatos', 'Carrega listas e distribui pela roleta ou manualmente'], ['analises', 'Análises de todos', 'Vê as análises de crédito da equipe inteira'], ['agenda', 'Agenda da equipe', 'Vê a agenda de todos e cria compromissos gerais'], ['etapas', 'Etapas do funil', 'Cria, muda e apaga etapas'], ['pontos', 'Pontuação', 'Aprova comunicações e dá ou retira pontos do ranking'], ['acessos', 'Acessos dos corretores', 'Cria acessos, gera senha, bloqueia e exclui corretores'], ['integracao', 'Integração BotConversa', 'Vê a chave e os dados da integração'], ['corretor', 'Modo corretor', 'Pode alternar para a visão de corretor e atender os próprios clientes']];
+  const TPT = { visita_agendada: ['Agendou visita', 3], visita_realizada: ['Realizou visita', 5], analise: ['Enviou análise de crédito', 2], documentos: ['Completou a documentação', 3], venda: ['Fechou venda', 10], outro: ['Outra ação', 1], ajuste: ['Ajuste do gestor', 0] };
+  const atendeContatos = (p) => p.papel === 'corretor' || p.papel === 'gestor';
+  const etapasOrd = () => S.etapas.slice().sort((a, b) => a.ordem - b.ordem || a.id - b.id);
+  const etapa = (id) => S.etapas.find((e) => e.id === id) || null;
+  const etapaTipo = (t) => etapasOrd().find((e) => e.tipo === t) || null;
+  const aberto = (c) => { const e = etapa(c.etapa_id); return !e || (e.tipo !== 'concluido' && e.tipo !== 'encerrado'); };
+  const perfil = (id) => S.perfis.find((p) => p.id === id) || null;
+  const nomeDe = (id) => { const p = perfil(id); return p ? p.nome.split(' ')[0] : '—'; };
+  const corretores = () => S.perfis.filter((p) => p.ativo && atendeContatos(p));
+
+  // ---------- avisos rápidos ----------
+  let toastT = null;
+  const toast = (m, erro) => {
+    let el = document.querySelector('.toast');
+    if (!el) { el = document.createElement('div'); el.setAttribute('role', 'status'); document.body.appendChild(el); }
+    el.className = 'toast' + (erro ? ' erro' : ''); el.textContent = m;
+    clearTimeout(toastT); toastT = setTimeout(() => el.remove(), erro ? 6000 : 3000);
+  };
+  const ok = (r) => { if (r && r.error) throw r.error; return r ? r.data : null; };
+
+  // ---------- dados ----------
+  async function carregarTudo() {
+    const desde = addDias(hoje(), -120);
+    const [pf, et, cl, co, ta, re, an] = await Promise.all([
+      sb.from('perfis').select('*').order('nome'),
+      sb.from('etapas').select('*'),
+      sb.from('clientes').select('*').order('criado_em', { ascending: false }).limit(5000),
+      sb.from('compromissos').select('*').gte('quando', desde).order('quando').limit(3000),
+      sb.from('tarefas').select('*').or('feito.eq.false,dia.gte.' + addDias(hoje(), -14)).order('dia').limit(2000),
+      sb.from('registros').select('*').gte('dia', desde).limit(5000),
+      sb.from('analises').select('*').order('enviado_em', { ascending: false }).limit(3000)
+    ]);
+    S.perfis = ok(pf) || []; S.etapas = ok(et) || []; S.clientes = ok(cl) || []; S.compromissos = ok(co) || [];
+    S.tarefas = ok(ta) || []; S.registros = ok(re) || []; S.analises = ok(an) || [];
+    try { const rm = await sb.from('notas').select('cliente_id,texto,criado_em').eq('auto', true).like('texto', 'Etapa:%').gte('criado_em', addDias(hoje(), -200)).order('criado_em', { ascending: false }).limit(8000); S.movs = rm.error ? [] : (rm.data || []); } catch (e) { S.movs = []; }
+    try { const rc = await sb.from('config_eleva').select('*').eq('id', 1).maybeSingle(); S.cfg = (rc && rc.data) || { meta_docs_semana: 12, meta_visitas_semana: 4 }; } catch (e) { S.cfg = { meta_docs_semana: 12, meta_visitas_semana: 4 }; }
+    try { await sb.rpc('liberar_fila'); } catch (e) { /* sem fila ainda */ }
+    await carregarBanco();
+    if (pode('distribuir') && rota() === 'distribuir') await carregarFila();
+    try { const rp = await sb.from('pontos').select('*').gte('criado_em', desde).order('criado_em', { ascending: false }).limit(3000); S.pontos = rp.error ? [] : (rp.data || []); } catch (e) { S.pontos = []; }
+    const eu = S.perfis.find((p) => p.id === S.sessao.user.id);
+    if (eu) S.eu = eu;
+    await carregarRanking();
+    try {
+      const rl = await sb.from('lote_pendente').select('*').eq('dono', S.sessao.user.id).maybeSingle();
+      if (!rl.error && rl.data && pareceBinario(rl.data.texto)) { loteGravar(null); S.nova.lista = ''; toast('A lista anterior estava com caracteres ilegíveis e foi limpa. Carregue a planilha de novo.', true); }
+      else if (!rl.error && rl.data) { const primeira = !S.carregado || !S.lote; S.lote = { total: rl.data.total, enviados: rl.data.enviados, texto: rl.data.texto || '' }; if (primeira) S.nova.lista = S.lote.texto; try { localStorage.setItem('eleva-lote', JSON.stringify(S.lote)); } catch (e) { /* sem armazenamento */ } }
+    } catch (e) { /* tabela ainda não criada: segue só com o navegador */ }
+    S.carregado = true;
+  }
+  async function carregarRanking() {
+    const iv = intervalo(ehGestor() ? S.f.per : 'mes');
+    try { const r = await sb.rpc('ranking_equipe', { p_ini: iv[0], p_fim: iv[1] }); if (r.error) throw r.error; S.ranking = (r.data || []).map((x) => ({ p: { nome: x.nome, foto: x.foto }, nome: x.nome, pts: x.pts, id: x.id })); }
+    catch (e) { S.ranking = null; }
+  }
+  async function recarregar(silencioso) {
+    try { await carregarTudo(); render(); if (!silencioso) toast('Dados atualizados.'); } catch (e) { if (!silencioso) toast(msgErro(e), true); }
+  }
+  async function iniciarSessao(sessao) {
+    S.sessao = sessao;
+    if (!sessao) { try { ligarTempoReal(); } catch (e) { /* nada */ } S.eu = null; S.carregado = false; try { const r = await sb.rpc('tem_gestor'); S.temGestor = r.error ? true : !!r.data; } catch (e) { S.temGestor = true; } render(); return; }
+    try {
+      const r = await sb.from('perfis').select('*').eq('id', sessao.user.id).maybeSingle();
+      const eu = ok(r);
+      if (!eu || !eu.ativo) { await sb.auth.signOut(); S.login.erro = 'Este acesso está bloqueado ou não existe. Fale com o gestor.'; S.sessao = null; render(); return; }
+      S.eu = eu;
+      if (!podeModoCor()) S.modoCor = false;
+      sb.rpc('registrar_acesso').then(() => {}, () => {});
+      if (!eu.trocar_senha) { await carregarTudo(); ligarTempoReal(); }
+      if (!location.hash || location.hash === '#/') location.hash = ehGestor() ? '#/painel' : '#/inicio';
+      render();
+    } catch (e) { app.innerHTML = '<div class="carregando">' + esc(msgErro(e)) + '</div>'; }
+  }
+
+  // ---------- render com foco preservado ----------
+  function render() {
+    try { document.body.classList.toggle('menu-travado', !!(S.menu && celular())); } catch (e) { /* nada */ }
+    const at = document.activeElement; const fid = at && at.id; let s0 = null, s1 = null;
+    try { if (fid && at.selectionStart != null) { s0 = at.selectionStart; s1 = at.selectionEnd; } } catch (e) { /* sem seleção */ }
+    const y = window.scrollY;
+    app.innerHTML = tela();
+    if (fid) { const el = document.getElementById(fid); if (el) { el.focus({ preventScroll: true }); try { if (s0 != null) el.setSelectionRange(s0, s1); } catch (e) { /* tipo sem seleção */ } } }
+    window.scrollTo(0, y);
+    if (S.recorte) desenharRecorte();
+  }
+  const rota = () => (location.hash.replace(/^#\/?/, '').split('?')[0] || '');
+
+  function tela() {
+    if (!S.sessao) return S.temGestor ? telaLogin() : telaPrimeiro();
+    if (!S.eu) return '<div class="carregando">Carregando…</div>';
+    if (S.eu.trocar_senha) return telaTrocarSenha();
+    if (!S.carregado) return '<div class="carregando">Carregando…</div>';
+    const r = rota();
+    const PG = { banco: pgBanco, inicio: pgInicio, funil: pgFunil, tarefas: pgTarefas, agenda: pgAgenda, analises: pgAnalises, pontos: pgPontos, config: pgConfig };
+    if (pode('painel')) PG.painel = pgPainel;
+    if (pode('distribuir')) PG.distribuir = pgDistribuir;
+    if (pode('acessos') || (ehGestor() && ehMestre())) PG.equipe = pgEquipe;
+    const casa = PG.painel ? 'painel' : 'inicio';
+    const rr = r in PG ? r : casa;
+    return casca(rr, PG[rr]());
+  }
+
+  // ---------- login ----------
+  const marcaDagua = () => { const v = '<path fill-rule="evenodd" d="' + L.symbol.d + '"/>'; return '<svg class="dagua d1" viewBox="0 0 ' + L.symbol.w + ' ' + L.symbol.h + '" fill="currentColor" aria-hidden="true">' + v + '</svg><svg class="dagua d2" viewBox="0 0 ' + L.symbol.w + ' ' + L.symbol.h + '" fill="currentColor" aria-hidden="true">' + v + '</svg>'; };
+  const fundoLogin = () => '<svg class="fundo" viewBox="0 0 ' + L.symbol.w + ' ' + L.symbol.h + '" height="460" fill="currentColor" aria-hidden="true" style="left:-200px;top:-40px"><path fill-rule="evenodd" d="' + L.symbol.d + '"/></svg><svg class="fundo" viewBox="0 0 ' + L.symbol.w + ' ' + L.symbol.h + '" height="320" fill="currentColor" aria-hidden="true" style="right:-160px;bottom:-140px"><path fill-rule="evenodd" d="' + L.symbol.d + '"/></svg>';
+  const botaoTema = () => '<button type="button" class="icone-btn" data-a="tema" aria-label="Alternar entre modo claro e modo escuro" title="Modo claro ou escuro">' + ic(temaAtual() === 'dark' ? 'sol' : 'lua') + '</button>';
+  function telaLogin() {
+    const l = S.login;
+    return '<div class="login">' + fundoLogin() + '<div style="position:absolute;top:12px;right:12px">' + botaoTema() + '</div>' +
+      '<form class="caixa" data-sub="entrar" autocomplete="on">' + logoV() +
+      '<div class="tit"><h1>Acesso do corretor</h1><div class="muted">Entre com o usuário e a senha que você recebeu do gestor.</div></div>' +
+      (l.erro ? '<div class="aviso erro" role="alert">' + esc(l.erro) + '</div>' : '') +
+      '<label class="campo" for="usuario">Usuário<span class="cx-in">' + ic('usuario', 22) + '<input id="usuario" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ex.: matheus.esdras" value="' + esc(usuarioSalvo()) + '" required></span></label>' +
+      '<label class="campo" for="senha">Senha<span class="cx-in">' + ic('cadeado', 22) + '<input id="senha" name="password" type="' + (l.ver ? 'text' : 'password') + '" autocomplete="current-password" placeholder="Sua senha" required><button type="button" class="olho" data-a="verSenha" aria-label="' + (l.ver ? 'Ocultar senha' : 'Mostrar senha') + '">' + ic('olho', 22) + '</button></span></label>' +
+      '<label class="manter"><input type="checkbox" id="manter"' + (manterOn() ? ' checked' : '') + '> Manter conectado neste aparelho</label>' +
+      '<button type="submit" class="btn pri" id="btn-entrar">Entrar</button>' +
+      '<button type="button" class="btn lnk" data-a="esqueci">Esqueci minha senha</button>' +
+      (l.esqueci ? '<div class="aviso info" role="status">Fale com o gestor da Eleva. Ele gera uma senha nova e envia para você.</div>' : '') +
+      '<div class="small muted" style="text-align:center;border-top:1px solid var(--line);padding-top:14px">Uso interno da equipe Eleva. O usuário e a senha são criados pelo gestor, são pessoais e não devem ser compartilhados.</div>' +
+      '</form></div>';
+  }
+  function telaPrimeiro() {
+    const l = S.login;
+    return '<div class="login">' + fundoLogin() + '<form class="caixa" data-sub="primeiro">' + logoV() +
+      '<div class="tit"><h1>Primeiro acesso</h1><div class="muted">Crie a conta do gestor. Esta tela só aparece uma vez. Depois, é o gestor quem cria o acesso de cada corretor.</div></div>' +
+      (l.erro ? '<div class="aviso erro" role="alert">' + esc(l.erro) + '</div>' : '') +
+      '<label class="campo">Seu nome completo<input class="inp" id="p-nome" required placeholder="Ex.: Kelljon Barbosa"></label>' +
+      '<label class="campo">Usuário<input class="inp mono" id="p-usuario" required autocapitalize="none" spellcheck="false" placeholder="Ex.: kelljon"></label>' +
+      '<label class="campo">Senha (mínimo 8 caracteres)<input class="inp" id="p-senha" type="password" autocomplete="new-password" required minlength="8"></label>' +
+      '<label class="campo">Repita a senha<input class="inp" id="p-senha2" type="password" autocomplete="new-password" required minlength="8"></label>' +
+      '<button type="submit" class="btn pri">Criar conta do gestor</button></form></div>';
+  }
+  function telaTrocarSenha() {
+    return '<div class="login">' + fundoLogin() + '<form class="caixa" data-sub="trocarSenha">' + logoV() +
+      '<div class="tit"><h1>Crie a sua senha</h1><div class="muted">Olá, ' + esc(S.eu.nome.split(' ')[0]) + '! Você entrou com uma senha provisória. Agora crie uma senha só sua.</div></div>' +
+      (S.login.erro ? '<div class="aviso erro" role="alert">' + esc(S.login.erro) + '</div>' : '') +
+      '<label class="campo">Nova senha (mínimo 8 caracteres)<input class="inp" id="n-senha" type="password" autocomplete="new-password" required minlength="8"></label>' +
+      '<label class="campo">Repita a nova senha<input class="inp" id="n-senha2" type="password" autocomplete="new-password" required minlength="8"></label>' +
+      '<button type="submit" class="btn pri">Salvar e entrar</button><button type="button" class="btn lnk" data-a="sair">Sair</button></form></div>';
+  }
+
+  // ---------- sininho de notificações ----------
+  // Montadas a partir dos dados do sistema (atualizam sozinhas junto com a tela).
+  function avisosSino() {
+    const h = hoje(); const g = ehGestor(); const L = [];
+    const meus = (c) => g || c.corretor_id === S.eu.id;
+    const abertos = S.clientes.filter((c) => aberto(c) && meus(c));
+    const novo = etapaTipo('novo');
+    const novos = abertos.filter((c) => novo && c.etapa_id === novo.id).length;
+    const atras = abertos.filter((c) => c.retorno_em && c.retorno_em < h).length;
+    const retHoje = abertos.filter((c) => c.retorno_em === h).length;
+    const parados = abertos.filter((c) => diasDesde(c.etapa_desde) >= 3).length;
+    const comp = S.compromissos.filter((c) => (g || c.geral || c.corretor_id === S.eu.id) && !c.feito && isoDe(new Date(c.quando)) === h).length;
+    const pend = S.analises.filter((a) => (g || a.corretor_id === S.eu.id) && (a.situacao === 'pendente' || a.situacao === 'scr'));
+    const pl = (n, u, m) => n + ' ' + (n === 1 ? u : m);
+    if (atras) L.push(['#D93A2B', pl(atras, 'retorno atrasado', 'retornos atrasados'), '#/tarefas']);
+    if (novos) L.push(['#4A86C5', pl(novos, 'contato novo sem mensagem', 'contatos novos sem mensagem'), '#/funil']);
+    if (retHoje) L.push(['#D9A32B', pl(retHoje, 'retorno marcado para hoje', 'retornos marcados para hoje'), '#/tarefas']);
+    if (comp) L.push(['#2FA39A', pl(comp, 'compromisso hoje na agenda', 'compromissos hoje na agenda'), '#/agenda']);
+    if (parados) L.push(['#E27A3B', pl(parados, 'cliente parado há 3 dias ou mais', 'clientes parados há 3 dias ou mais'), '#/funil']);
+    pend.forEach((a) => L.push(['#D9A32B', a.cliente_nome + ': ' + SIT[a.situacao][0].toLowerCase(), '#/analises']));
+    if (pode('pontos') && pendPontos()) L.unshift(['#C9A227', pl(pendPontos(), 'comunicação aguardando sua aprovação', 'comunicações aguardando sua aprovação'), '#/pontos']);
+    return L;
+  }
+  function pendPontos() { return (S.pontos || []).filter((x) => x.status === 'pendente' && x.corretor_id !== S.eu.id).length; }
+  function sinoHtml() {
+    const L = avisosSino();
+    return '<div class="sino-wrap"><button type="button" class="icone-btn" data-a="sino" aria-label="Notificações' + (L.length ? ' (' + L.length + ')' : '') + '" aria-expanded="' + (S.sino ? 'true' : 'false') + '" title="Notificações">' + ic('sino') + (L.length ? '<span class="sino-qtd">' + (L.length > 9 ? '9+' : L.length) + '</span>' : '') + '</button>' +
+      (S.sino ? '<div class="sino-painel" role="region" aria-label="Notificações"><div class="sino-tit">Notificações</div>' +
+        (L.length ? L.map((n) => '<a class="sino-item" href="' + n[2] + '" data-a="fecharSino"><span class="sino-bola" style="background:' + n[0] + '"></span><span>' + esc(n[1]) + '</span></a>').join('') : '<div class="sino-vazio">Tudo em dia. Nenhum aviso agora.</div>') + '</div>' : '') + '</div>';
+  }
+
+  // ---------- casca ----------
+  function casca(atual, corpo) {
+    const atrasados = S.clientes.filter((c) => aberto(c) && c.retorno_em && c.retorno_em < hoje() && (ehGestor() ? true : c.corretor_id === S.eu.id)).length;
+    const nav = ehGestor()
+      ? [pode('painel') ? ['painel', 'Painel', 'painel'] : ['inicio', 'Início', 'inicio'], ['funil', 'Funil de clientes', 'funil']].concat(pode('distribuir') ? [['distribuir', 'Distribuir contatos', 'distribuir']] : [], [['analises', 'Análises de crédito', 'analise'], ['agenda', pode('agenda') ? 'Agenda da equipe' : 'Agenda', 'agenda'], ['tarefas', 'Minhas tarefas', 'tarefas'], ['banco', 'Banco de leads', 'banco'], ['pontos', 'Pontuação', 'pontos']], (pode('acessos') || ehMestre()) ? [['equipe', 'Acessos da equipe', 'equipe']] : [], [['config', 'Configurações', 'config']])
+      : [['inicio', 'Início', 'inicio'], ['tarefas', 'Tarefas do dia', 'tarefas'], ['funil', 'Funil de clientes', 'funil'], ['agenda', 'Agenda', 'agenda'], ['analises', 'Análises de crédito', 'analise'], ['banco', 'Banco de leads', 'banco'], ['pontos', 'Pontuação', 'pontos'], ['config', 'Configurações', 'config']];
+    const TIT = { banco: 'Banco de leads', pontos: 'Pontuação', painel: 'Painel', funil: 'Funil de clientes', distribuir: 'Distribuir contatos', analises: 'Análises de crédito', agenda: ehGestor() ? 'Agenda da equipe' : 'Agenda', tarefas: ehGestor() ? 'Minhas tarefas' : 'Tarefas do dia', equipe: 'Acessos da equipe', config: 'Configurações', inicio: 'Início' };
+    return '<div class="app' + (S.menu ? ' menu-aberto' : '') + (S.recolhido ? ' recolhido' : '') + '">' + '<div class="veu-menu" data-a="esconderMenu" aria-hidden="true"></div>' +
+      '<aside class="lateral" id="menu-lateral"><div class="topo">' + logoH() + '<button type="button" class="icone-btn" data-a="esconderMenu" aria-label="Esconder o menu" title="Esconder o menu" style="margin-left:auto">' + ic('recolher') + '</button></div><nav aria-label="Menu principal">' +
+      nav.map((n) => '<a href="#/' + n[0] + '" class="' + (n[0] === atual ? 'ativo' : '') + '"' + (n[0] === atual ? ' aria-current="page"' : '') + ' data-a="fecharMenu">' + ic(n[2]) + n[1] + (n[0] === 'banco' && (S.banco || []).length ? '<span class="qtd" style="background:var(--accent)">' + ((S.banco[0].total || S.banco.length) > 99 ? '99+' : (S.banco[0].total || S.banco.length)) + '</span>' : '') + (n[0] === 'pontos' && pode('pontos') && pendPontos() ? '<span class="qtd">' + pendPontos() + '</span>' : '') + (n[0] === 'tarefas' && atrasados && !ehGestor() ? '<span class="qtd">' + atrasados + '</span>' : '') + '</a>').join('') +
+      '</nav><div class="eu">' + avatar(S.eu, 38) + '<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:650;display:flex;align-items:center;min-width:0"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(S.eu.nome) + '</span>' + selo() + '</div><div class="small muted">' + (ehMestre() && ehGestor() ? 'Gestor · conta mestre' : ehGestor() ? 'Gestor' : 'Corretor') + '</div></div><button type="button" class="icone-btn" data-a="sair" aria-label="Sair" title="Sair">' + ic('sair') + '</button></div></aside>' +
+      '<div class="principal">' + marcaDagua() + '<header class="barra"><button type="button" class="icone-btn menu" data-a="menu" aria-label="Mostrar o menu" aria-controls="menu-lateral" aria-expanded="' + (celular() ? S.menu : !S.recolhido) + '">' + ic('menu') + '</button><div style="font-size:16px;font-weight:650;color:var(--ink)">' + esc(TIT[atual] || '') + '</div><div class="cresce"></div>' +
+      (podeModoCor() ? '<button type="button" class="btn peq" data-a="modo" title="Alternar entre gestor e corretor">' + (S.modoCor ? 'Voltar ao modo gestor' : 'Modo corretor') + '</button>' : '') +
+      '<button type="button" class="icone-btn" data-a="atualizar" aria-label="Atualizar dados" title="Atualizar">' + ic('atualizar') + '</button>' + sinoHtml() + botaoTema() + '</header>' +
+      '<main class="conteudo">' + corpo + '</main></div></div>' + camadas();
+  }
+  function camadas() {
+    let h = '';
+    if (S.sel) h += painelCliente();
+    if (S.modal) h += '<div class="veu" data-a="fecharModal"></div>' + S.modal();
+    return h;
+  }
+
+  // ---------- INÍCIO (corretor) ----------
+  function meusAbertos() { return S.clientes.filter((c) => c.corretor_id === S.eu.id && aberto(c)); }
+  function registroDe(uid, dia) { return S.registros.find((r) => r.corretor_id === uid && r.dia === dia) || null; }
+  function pgInicio() {
+    const h = hoje(); const d = new Date();
+    const ab = meusAbertos();
+    const novo = etapaTipo('novo');
+    const novos = ab.filter((c) => novo && c.etapa_id === novo.id).length;
+    const atras = ab.filter((c) => c.retorno_em && c.retorno_em < h);
+    const retHoje = ab.filter((c) => c.retorno_em === h);
+    const parados = ab.filter((c) => diasDesde(c.etapa_desde) >= 3);
+    const comp = S.compromissos.filter((c) => c.corretor_id === S.eu.id && !c.feito && isoDe(new Date(c.quando)) === h);
+    const pend = S.analises.filter((a) => a.corretor_id === S.eu.id && (a.situacao === 'pendente' || a.situacao === 'scr'));
+    const avisos = [];
+    if (atras.length) avisos.push(['#D93A2B', atras.length + (atras.length === 1 ? ' retorno atrasado' : ' retornos atrasados'), '#/tarefas']);
+    if (novos) avisos.push(['#4A86C5', novos + (novos === 1 ? ' contato novo sem mensagem' : ' contatos novos sem mensagem'), '#/funil']);
+    if (parados.length) avisos.push(['#E27A3B', parados.length + (parados.length === 1 ? ' cliente parado' : ' clientes parados') + ' há 3 dias ou mais', '#/funil']);
+    pend.forEach((a) => avisos.push(['#D9A32B', a.cliente_nome + ': ' + SIT[a.situacao][0].toLowerCase(), '#/analises']));
+    const saud = d.getHours() < 12 ? 'Bom dia' : d.getHours() < 18 ? 'Boa tarde' : 'Boa noite';
+    const reg = S.reg || (() => { const r = registroDe(S.eu.id, h); return { ligacoes: r ? r.ligacoes : 0, whatsapp: r ? r.whatsapp : 0, instagram: r ? r.instagram : 0, salvo: !!r }; })();
+    S.reg = reg;
+    const contador = (k, l) => '<div class="cont"><span class="cresce">' + l + '</span><button type="button" class="redondo" data-a="regMenos" data-k="' + k + '" aria-label="Diminuir ' + l + '">−</button><b>' + reg[k] + '</b><button type="button" class="redondo" data-a="regMais" data-k="' + k + '" aria-label="Aumentar ' + l + '">+</button></div>';
+    return '<div style="display:flex;flex-direction:column;gap:4px"><h1>' + saud + ', ' + esc(S.eu.nome.split(' ')[0]) + '!</h1><div class="muted">' + SEM[d.getDay()][0].toUpperCase() + SEM[d.getDay()].slice(1) + ', ' + d.getDate() + ' de ' + MES[d.getMonth()] + '</div></div>' +
+      '<div class="cartao pad linha"><button type="button" class="switch" role="switch" aria-checked="' + !!S.eu.recebe_contatos + '" data-a="receber"><span class="trilho"></span><span><b>Receber novos contatos</b><br><span class="small muted">' + (S.eu.recebe_contatos ? 'Você está na roleta de distribuição.' : 'Você está fora da roleta. Não recebe contatos novos.') + '</span></span></button></div>' +
+      '<div class="kpis">' + kpi('Contatos novos', novos, '#/funil') + kpi('Em andamento', ab.length, '#/funil') + kpi('Retornos para hoje', retHoje.length, '#/tarefas') + kpi('Retornos atrasados', atras.length, '#/tarefas', atras.length > 0) + kpi('Compromissos hoje', comp.length, '#/agenda') + '</div>' +
+      '<div class="dupla">' + funilVendas(etapasOrd().map((e) => ({ e, n: S.clientes.filter((c) => c.corretor_id === S.eu.id && c.etapa_id === e.id).length })), 'Meu funil de vendas') + (S.ranking ? podio(S.ranking, Math.max(1, ...S.ranking.map((r) => r.pts)), 'Ranking do mês', S.eu.id) : '') + '</div>' +
+      '<div class="dupla"><div class="cartao"><div class="pad" style="padding:16px 18px 6px"><h2>Avisos</h2></div><div class="lista">' + (avisos.length ? avisos.map((a) => '<a class="item" href="' + a[2] + '" style="color:var(--txt)"><span class="ponto" style="background:' + a[0] + '"></span><span class="cresce">' + esc(a[1]) + '</span><span class="muted">›</span></a>').join('') : '<div class="vazio">Nada pendente. Bom trabalho!</div>') + '</div></div>' +
+      '<div class="cartao pad" style="display:flex;flex-direction:column;gap:4px"><h2>Registrar o dia</h2><div class="small muted" style="margin-bottom:6px">Quantos contatos você fez hoje?</div>' + contador('ligacoes', 'Ligações') + contador('whatsapp', 'WhatsApp') + contador('instagram', 'Instagram') +
+      '<button type="button" class="btn pri" data-a="salvarReg" style="margin-top:12px">' + (reg.salvo ? 'Atualizar registro' : 'Salvar registro') + '</button></div></div>' +
+      '<div class="cartao"><div class="pad" style="padding:16px 18px 6px" ><h2>Hoje na agenda</h2></div><div class="lista">' + (comp.length ? comp.map((c) => '<div class="item"><b style="width:52px;color:var(--ink)">' + fmtH(new Date(c.quando)) + '</b><span class="cresce">' + esc(c.titulo) + '</span></div>').join('') : '<div class="vazio">Nenhum compromisso para hoje. <a href="#/agenda">Anotar na agenda</a></div>') + '</div></div>';
+  }
+  const kpi = (l, v, href, alerta, sub) => '<a class="kpi' + (alerta ? ' alerta' : '') + '" href="' + (href || '#') + '" style="color:inherit"><span class="l">' + esc(l) + '</span><span class="v">' + esc(v) + '</span>' + (sub ? '<span class="small muted">' + esc(sub) + '</span>' : '') + '</a>';
+
+  // ---------- PAINEL (gestor) ----------
+  const PERIODOS = [['hoje', 'Hoje', 1], ['7d', 'Últimos 7 dias', 7], ['mes', 'Este mês', 0], ['30d', 'Últimos 30 dias', 30], ['90d', 'Últimos 90 dias', 90]];
+  function intervalo(per) {
+    const h = hoje();
+    if (per === 'mes') return [h.slice(0, 8) + '01', h];
+    const p = PERIODOS.find((x) => x[0] === per) || PERIODOS[3];
+    return [addDias(h, -(p[2] - 1)), h];
+  }
+  const noIntervalo = (iso, iv) => { const d = isoDe(new Date(iso)); return d >= iv[0] && d <= iv[1]; };
+  const selectPeriodo = (id, val, lista, acao) => '<label class="linha small muted" style="gap:8px">' + ic('agenda', 16) + '<span class="sr">Período</span><select class="inp" id="' + id + '" data-ch="' + acao + '" style="width:auto;min-width:180px;height:40px">' + lista.map((p) => '<option value="' + p[0] + '"' + (p[0] === val ? ' selected' : '') + '>' + p[1] + '</option>').join('') + '</select></label>';
+  function pgPainel() {
+    const iv = intervalo(S.f.per); const h = hoje();
+    const conc = etapaTipo('concluido');
+    const recebidos = S.clientes.filter((c) => noIntervalo(c.criado_em, iv));
+    const ans = S.analises.filter((a) => noIntervalo(a.enviado_em, iv));
+    const vendas = S.clientes.filter((c) => conc && c.etapa_id === conc.id && noIntervalo(c.etapa_desde, iv));
+    const atras = S.clientes.filter((c) => aberto(c) && c.retorno_em && c.retorno_em < h);
+    const parados = S.clientes.filter((c) => aberto(c) && diasDesde(c.etapa_desde) >= 3);
+    const linhas = S.perfis.filter(atendeContatos).map((p) => {
+      const cs = S.clientes.filter((c) => c.corretor_id === p.id);
+      const rg = registroDe(p.id, h);
+      return { p, rec: recebidos.filter((c) => c.corretor_id === p.id).length, ab: cs.filter(aberto).length, at: atras.filter((c) => c.corretor_id === p.id).length, pa: parados.filter((c) => c.corretor_id === p.id).length, an: ans.filter((a) => a.corretor_id === p.id).length, ve: vendas.filter((c) => c.corretor_id === p.id).length, rg };
+    });
+    const pts = (l) => l.ve * 10 + l.an * 2 + S.clientes.filter((c) => c.corretor_id === l.p.id && aberto(c) && (etapa(c.etapa_id) || {}).nome === 'Visita agendada').length * 3;
+    const rank = S.ranking || linhas.filter((l) => l.p.ativo).map((l) => ({ p: l.p, nome: l.p.nome, pts: pts(l) })).sort((a, b) => b.pts - a.pts);
+    const top = Math.max(1, ...rank.map((r) => r.pts));
+    const funil = etapasOrd().map((e) => ({ e, n: S.clientes.filter((c) => c.etapa_id === e.id).length }));
+    const fmax = Math.max(1, ...funil.map((x) => x.n));
+    const ultimas = [];
+    S.clientes.slice(0, 40).forEach((c) => ultimas.push([c.criado_em, '#4A86C5', 'Contato ' + c.nome + ' entregue a ' + nomeDe(c.corretor_id)]));
+    S.analises.slice(0, 40).forEach((a) => ultimas.push([a.atualizado_em, '#D9A32B', 'Análise de ' + a.cliente_nome + ' (' + nomeDe(a.corretor_id) + '): ' + SIT[a.situacao][0].toLowerCase()]));
+    ultimas.sort((a, b) => (a[0] < b[0] ? 1 : -1));
+    const d = new Date();
+    return '<div class="linha"><div style="display:flex;flex-direction:column;gap:4px" class="cresce"><h1>Olá, ' + esc(S.eu.nome.split(' ')[0]) + '!</h1><div class="muted">' + d.getDate() + ' de ' + MES[d.getMonth()] + ' de ' + d.getFullYear() + '. Resumo da equipe no período escolhido.</div></div>' + selectPeriodo('f-per', S.f.per, PERIODOS, 'per') + '</div>' +
+      '<div class="kpis">' + kpi('Contatos recebidos', recebidos.length, '#/funil') + kpi('Análises enviadas', ans.length, '#/analises') + kpi('Vendas concluídas', vendas.length, '#/funil') + kpi('Retornos atrasados', atras.length, '#/funil', atras.length > 0, 'agora') + kpi('Parados há 3 dias ou mais', parados.length, '#/funil', parados.length > 0, 'agora') + '</div>' + kpisMetas(iv) +
+      '<div class="cartao"><div class="pad" style="padding:16px 20px;border-bottom:1px solid var(--line)"><h2>Equipe</h2></div><div class="tab-wrap"><table class="t"><thead><tr><th scope="col">Corretor</th><th scope="col" class="num">Recebidos</th><th scope="col" class="num">Em andamento</th><th scope="col" class="num">Atrasados</th><th scope="col" class="num">Parados</th><th scope="col" class="num">Análises</th><th scope="col" class="num">Vendas</th><th scope="col">Registro de hoje</th><th scope="col">Roleta</th></tr></thead><tbody>' +
+      (linhas.length ? linhas.map((l) => '<tr><th scope="row">' + esc(l.p.nome) + selo() + (l.p.ativo ? '' : ' <span class="chip" style="background:var(--redBg);color:var(--red)">Bloqueado</span>') + '</th><td class="num">' + l.rec + '</td><td class="num">' + l.ab + '</td><td class="num"' + (l.at ? ' style="color:var(--red);font-weight:700"' : '') + '>' + l.at + '</td><td class="num"' + (l.pa ? ' style="color:var(--red);font-weight:700"' : '') + '>' + l.pa + '</td><td class="num">' + l.an + '</td><td class="num">' + l.ve + '</td><td>' + (l.rg ? l.rg.ligacoes + ' lig. · ' + l.rg.whatsapp + ' WhatsApp · ' + l.rg.instagram + ' Insta' : '<span class="chip" style="background:var(--redBg);color:var(--red)">Sem registro</span>') + '</td><td>' + (l.p.recebe_contatos ? '<span class="chip" style="background:var(--okBg);color:var(--ok)">Recebendo</span>' : '<span class="chip" style="background:var(--soft);color:var(--muted)">Off</span>') + '</td></tr>').join('') : '<tr><td colspan="9" class="muted">Nenhum corretor cadastrado. Crie os acessos em <a href="#/equipe">Acessos da equipe</a>.</td></tr>') +
+      '</tbody></table></div></div>' +
+      '<div class="dupla">' + funilVendas(funil) +
+      podio(rank, top) + '</div>' +
+      '<div class="cartao"><div class="pad" style="padding:16px 20px 6px"><h2>Atividades recentes</h2></div><div class="lista">' + (ultimas.length ? ultimas.slice(0, 8).map((u) => '<div class="item"><span class="ponto" style="background:' + u[1] + '"></span><span class="cresce">' + esc(u[2]) + '</span><span class="small muted">' + relDia(isoDe(new Date(u[0]))) + '</span></div>').join('') : '<div class="vazio">Nenhuma atividade ainda.</div>') + '</div></div>';
+  }
+
+  const TROFEU = '<svg width="46" height="46" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v5a5 5 0 01-10 0z" fill="#D9A92B" stroke="#8A6A12" stroke-width="1.2" stroke-linejoin="round"/><path d="M7 5H4v1.5A3.5 3.5 0 007.3 10M17 5h3v1.5A3.5 3.5 0 0116.7 10" fill="none" stroke="#8A6A12" stroke-width="1.4" stroke-linecap="round"/><path d="M12 13v4" stroke="#8A6A12" stroke-width="1.6"/><path d="M8 21h8l-1-4H9z" fill="#D9A92B" stroke="#8A6A12" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+  const medalha = (cor, borda) => '<svg width="38" height="38" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2l3 7M16 2l-3 7" stroke="#1F3A8A" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="15" r="6.5" fill="' + cor + '" stroke="' + borda + '" stroke-width="1.4"/><circle cx="12" cy="15" r="3.8" fill="none" stroke="' + borda + '" stroke-width="1"/></svg>';
+  function podio(rankTodos, top, titulo, meuId) {
+    if (!rankTodos.length) return '<div class="cartao pad"><h2>Ranking</h2><div class="muted" style="margin-top:8px">Sem corretores ainda.</div></div>';
+    const rank = rankTodos.filter((r) => r.pts > 0).concat(rankTodos.filter((r) => r.pts <= 0));
+    if (!rankTodos.some((r) => r.pts > 0)) return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:10px"><div class="linha" style="justify-content:space-between"><h2>' + esc(titulo || 'Ranking da equipe') + '</h2><a class="small" href="#/pontos">Ver pontuação</a></div><div class="vazio" style="padding:18px 0">Ainda ninguém pontuou neste período. Os pontos entram quando o gestor aprova as ações comunicadas pelos corretores.</div></div>';
+    const lugar = (r, pos) => {
+      const cfg = { 1: ['1º', TROFEU, 120, 'linear-gradient(180deg,#F3E3B5,#E2C877)', '#6B4E00', 'Troféu'], 2: ['2º', medalha('#D9DDE4', '#7C8596'), 88, 'linear-gradient(180deg,#EEF0F4,#C9CED8)', '#3A4252', 'Medalha de prata'], 3: ['3º', medalha('#E3B48A', '#8A5226'), 64, 'linear-gradient(180deg,#F4DCC6,#D9A77E)', '#5E3315', 'Medalha de bronze'] }[pos];
+      if (!r) return '<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;opacity:.55"><span role="img" aria-label="' + cfg[5] + '">' + cfg[1] + '</span><span class="small muted">Vago</span><div style="width:100%;height:' + cfg[2] + 'px;border-radius:8px 8px 0 0;background:' + cfg[3] + ';color:' + cfg[4] + ';display:flex;align-items:flex-start;justify-content:center;padding-top:10px;font-weight:800;font-size:22px">' + cfg[0] + '</div></div>';
+      return '<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center"><span role="img" aria-label="' + cfg[5] + '">' + cfg[1] + '</span>' + avatar(r.p, pos === 1 ? 60 : 50) + '<b style="font-size:14px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%">' + esc(r.nome.split(' ')[0]) + selo() + '</b><span class="small muted">' + r.pts + ' pts · ' + cfg[5] + '</span><div style="width:100%;height:' + cfg[2] + 'px;border-radius:8px 8px 0 0;background:' + cfg[3] + ';color:' + cfg[4] + ';display:flex;align-items:flex-start;justify-content:center;padding-top:10px;font-weight:800;font-size:22px;border:1px solid rgba(0,0,0,.06)">' + cfg[0] + '</div></div>';
+    };
+    const resto = rank.slice(0).filter((r, k) => k >= 3 || r.pts <= 0);
+    const vago = (r) => (r && r.pts > 0 ? r : null);
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:14px"><div class="linha" style="justify-content:space-between"><h2>' + esc(titulo || 'Ranking da equipe') + '</h2><span class="small muted">Pontos aprovados pelo gestor</span></div>' +
+      '<div style="display:flex;align-items:flex-end;gap:10px;padding:6px 4px 0;border-bottom:3px solid var(--line)">' + lugar(vago(rank[1]), 2) + lugar(vago(rank[0]), 1) + lugar(vago(rank[2]), 3) + '</div>' +
+      (resto.length ? '<div class="lista">' + resto.map((r, i) => '<div class="linha" style="gap:10px;padding:8px 0"><b style="width:28px;text-align:center;color:var(--muted)">' + (i + 4) + 'º</b>' + avatar(r.p, 30) + '<span class="cresce">' + esc(r.nome) + selo() + '</span><b>' + r.pts + ' pts</b></div>').join('') + '</div>' : '') + '</div>';
+  }
+
+  const corTexto = (hex) => { const n = parseInt(hex.slice(1), 16); const r = n >> 16 & 255, g = n >> 8 & 255, b = n & 255; return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#1B2447' : '#FFFFFF'; };
+  function funilVendas(funil, titulo) {
+    const abertas = funil.filter((x) => x.e.tipo !== 'encerrado');
+    const enc = funil.find((x) => x.e.tipo === 'encerrado');
+    const n = abertas.length; const total = abertas.filter((x) => x.e.tipo !== 'concluido').reduce((a, x) => a + x.n, 0);
+    // sequência lógica: do azul claro ao azul-petróleo, terminando no verde da venda concluída
+    const RAMPA = ['#A9C3EC', '#7FA5E0', '#5A88D0', '#3D6FBC', '#2E62A0', '#246F8C', '#1E7A78', '#2A8562'];
+    const abertasSemConc = abertas.filter((x) => x.e.tipo !== 'concluido').length;
+    const tom = (x, i) => (x.e.tipo === 'concluido' ? '#2E8B57' : RAMPA[Math.round(i * (RAMPA.length - 2) / Math.max(1, abertasSemConc - 1))]);
+    const faixas = abertas.map((x, i) => { const w = 100 - i * (55 / Math.max(1, n - 1)); const fundo = tom(x, i); const cor = corTexto(fundo);
+      return '<div style="width:' + w.toFixed(1) + '%;margin:0 auto;height:38px;background:' + fundo + ';clip-path:polygon(0 0,100% 0,calc(100% - 14px) 100%,14px 100%);display:flex;align-items:center;justify-content:center;gap:8px;color:' + cor + ';font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;padding:0 18px"><span style="overflow:hidden;text-overflow:ellipsis">' + esc(x.e.nome) + '</span><b style="font-size:15px">' + x.n + '</b></div>'; }).join('');
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:14px"><div class="linha" style="justify-content:space-between"><h2>' + esc(titulo || 'Funil de vendas') + '</h2><span class="small muted">' + total + ' cliente(s) em andamento agora</span></div>' +
+      '<div role="img" aria-label="' + esc('Funil de vendas: ' + abertas.map((x) => x.e.nome + ' ' + x.n).join(', ')) + '" style="display:flex;flex-direction:column;gap:4px">' + faixas + '</div>' +
+      (enc ? '<div class="small muted" style="text-align:center">Encerrados: ' + enc.n + '. Para mover os clientes, use o <a href="#/funil">Funil de clientes</a>.</div>' : '') + '</div>';
+  }
+
+  // ---------- cartões de metas (documentações, visitas, contatos, registro) ----------
+  function kpisMetas(iv) {
+    const dias = Math.round((dataDe(iv[1]) - dataDe(iv[0])) / 864e5) + 1;
+    const ant = [addDias(iv[0], -dias), addDias(iv[0], -1)];
+    const eDoc = S.etapas.find((e) => /document/i.test(e.nome)); const eVis = S.etapas.find((e) => /visita/i.test(e.nome) && /agend/i.test(e.nome)) || S.etapas.find((e) => /visita/i.test(e.nome));
+    const alvo = (t) => { const k = t.lastIndexOf(' para '); return k >= 0 ? t.slice(k + 6).replace(/\.$/, '').trim() : ''; };
+    const movsPara = (e) => (e ? (S.movs || []).filter((m) => alvo(m.texto) === e.nome) : []);
+    const dDe = (iso) => isoDe(new Date(iso));
+    const contarMov = (lista, a, b) => new Set(lista.filter((m) => { const d = dDe(m.criado_em); return d >= a && d <= b; }).map((m) => m.cliente_id)).size;
+    const somaReg = (a, b) => S.registros.filter((r) => r.dia >= a && r.dia <= b).reduce((t, r) => t + (r.ligacoes || 0) + (r.whatsapp || 0) + (r.instagram || 0), 0);
+    const mDoc = movsPara(eDoc), mVis = movsPara(eVis);
+    const passos = dias <= 31 ? 1 : 7; const pts = [];
+    for (let d = iv[0]; d <= iv[1]; d = addDias(d, passos)) pts.push([d, addDias(d, passos - 1) > iv[1] ? iv[1] : addDias(d, passos - 1)]);
+    const serie = (f) => pts.map((x) => f(x[0], x[1]));
+    const cors = S.perfis.filter((p) => p.ativo && atendeContatos(p));
+    const semRegEm = (d) => cors.filter((p) => !S.registros.some((r) => r.corretor_id === p.id && r.dia === d && (r.ligacoes || r.whatsapp || r.instagram))).length;
+    const meta = (sem) => Math.max(dias > 0 && sem > 0 ? 1 : 0, Math.round((sem || 0) * dias / 7));
+    const cfg = S.cfg || {};
+    const delta = (cur, prev) => { if (!prev && !cur) return ['—', 'neutro']; if (!prev) return ['novo', 'sobe']; const v = Math.round((cur - prev) * 100 / prev); return [(v >= 0 ? '↑ ' : '↓ ') + Math.abs(v) + '%', v >= 0 ? 'sobe' : 'desce']; };
+    const spark = (vals, cor) => { const n = vals.length; if (n < 2) return ''; const mx = Math.max(1, ...vals); const w = 110, h = 30;
+      return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '" aria-hidden="true"><polyline fill="none" stroke="' + cor + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="' + vals.map((v, i) => (2 + i * (w - 4) / (n - 1)).toFixed(1) + ',' + (h - 3 - v * (h - 6) / mx).toFixed(1)).join(' ') + '"/></svg>'; };
+    const chip = (d) => '<span class="kchip ' + d[1] + '">' + d[0] + '</span>';
+    const ICK = { doc: 'M7 3h7l4 4v14H7zM10 11h6M10 15h6', cal: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', pes: 'M12 12a4 4 0 100-8 4 4 0 000 8zM5 21a7 7 0 0114 0', ale: 'M12 3a9 9 0 110 18 9 9 0 010-18zM12 8v5M12 16.5v.5' };
+    const card = (ic, bg, fg, rot, num, de, d, sp, href) => '<a class="kcard" href="' + href + '"><div class="linha" style="gap:12px;flex-wrap:nowrap"><span class="kic" style="background:' + bg + ';color:' + fg + '"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + ICK[ic] + '"/></svg></span><span class="kl">' + rot + '</span></div><div class="kv">' + num + (de != null ? ' <small>' + de + '</small>' : '') + '</div><div class="linha" style="justify-content:space-between;flex-wrap:nowrap">' + d + sp + '</div></a>';
+    const docs = contarMov(mDoc, iv[0], iv[1]), vis = contarMov(mVis, iv[0], iv[1]), cont = somaReg(iv[0], iv[1]); const sem = semRegEm(hoje());
+    return '<div class="kmetas">' +
+      card('doc', '#E3F0DF', '#3F7D3A', 'Documentações no período', docs, 'de ' + meta(cfg.meta_docs_semana), chip(delta(docs, contarMov(mDoc, ant[0], ant[1]))), spark(serie((a, b) => contarMov(mDoc, a, b)), '#3F8A45'), '#/funil') +
+      card('cal', '#DFE9F6', '#2F5F9E', 'Visitas agendadas', vis, 'de ' + meta(cfg.meta_visitas_semana), chip(delta(vis, contarMov(mVis, ant[0], ant[1]))), spark(serie((a, b) => contarMov(mVis, a, b)), '#4A7FC1'), '#/funil') +
+      card('pes', '#F7E1D3', '#A5532A', 'Contatos feitos', cont, null, chip(delta(cont, somaReg(ant[0], ant[1]))), spark(serie(somaReg), '#D9773E'), '#/painel') +
+      card('ale', '#F6DEDB', '#9B2C22', 'Sem registro hoje', sem, sem === 1 ? 'corretor' : 'corretores', '<span class="kchip ' + (sem ? 'alerta' : 'sobe') + '">' + (sem ? 'Atenção' : 'Tudo certo') + '</span>', spark(pts.length > 1 ? pts.map((x) => semRegEm(x[1] > hoje() ? hoje() : x[1])) : [], '#C0392B'), '#/painel') +
+      '</div>' + (pode('painel') ? '<div class="small muted" style="margin-top:-6px">Metas por semana: ' + (cfg.meta_docs_semana || 0) + ' documentações e ' + (cfg.meta_visitas_semana || 0) + ' visitas. <button type="button" class="link-btn" data-a="editarMetas">Mudar metas</button></div>' : '');
+  }
+  function janelaMetas() {
+    const c = S.cfg || {};
+    return () => '<form class="janela" role="dialog" aria-label="Metas da equipe" data-sub="salvarMetas"><h2>Metas da equipe por semana</h2><div class="small muted">O painel ajusta a meta ao período escolhido (por exemplo, 30 dias = meta semanal × 4,3).</div>' +
+      '<label class="campo">Documentações enviadas por semana<input class="inp" type="number" min="0" max="10000" id="mt-doc" value="' + (c.meta_docs_semana || 0) + '"></label>' +
+      '<label class="campo">Visitas agendadas por semana<input class="inp" type="number" min="0" max="10000" id="mt-vis" value="' + (c.meta_visitas_semana || 0) + '"></label>' +
+      '<div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn pri">Salvar</button></div></form>';
+  }
+
+  // ---------- FUNIL ----------
+  function clientesVisiveis() {
+    const q = semAcento(S.f.busca).toLowerCase().trim();
+    return S.clientes.filter((c) => (!S.modoCor || c.corretor_id === S.eu.id) && (!S.f.origem || c.origem === S.f.origem) && (!S.f.etiqueta || (c.etiquetas || []).indexOf(S.f.etiqueta) >= 0) && (!S.f.corretor || c.corretor_id === S.f.corretor) &&
+      (!q || semAcento([c.nome, c.telefone, c.empreendimento].join(' ')).toLowerCase().indexOf(q) >= 0));
+  }
+  function pgFunil() {
+    const cs = clientesVisiveis(); const h = hoje();
+    const todasEtq = Object.keys(TAGC).concat(...S.clientes.map((c) => (c.etiquetas || []).filter((t) => !TAGC[t]))).filter((v, i, a) => a.indexOf(v) === i);
+    const filtro = !!(S.f.busca || S.f.origem || S.f.etiqueta || S.f.corretor);
+    return '<div class="linha"><div class="cresce" style="display:flex;flex-direction:column;gap:4px"><h1>Funil de clientes</h1><div class="muted small">Clique no cliente para ver os detalhes. Arraste o cartão para mudar de etapa.</div></div><button type="button" class="btn pri" data-a="novoCliente">+ Novo cliente</button>' + (pode('etapas') ? '<button type="button" class="btn" data-a="etapas">Personalizar etapas</button>' : '') + '</div>' +
+      '<div class="cartao linha" style="padding:10px 14px"><div style="flex:1 1 240px"><label class="sr" for="f-busca">Buscar cliente</label><input class="inp" id="f-busca" data-in="busca" value="' + esc(S.f.busca) + '" placeholder="Buscar por nome, telefone ou empreendimento"></div>' +
+      '<label class="linha small muted" style="gap:8px">Origem<select class="inp" id="f-origem" data-ch="origem" style="width:auto;height:40px"><option value="">Todas</option>' + ORIGENS.map((o) => '<option' + (o === S.f.origem ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></label>' +
+      '<label class="linha small muted" style="gap:8px">Etiqueta<select class="inp" id="f-etq" data-ch="etiqueta" style="width:auto;height:40px"><option value="">Todas</option>' + todasEtq.map((o) => '<option' + (o === S.f.etiqueta ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select></label>' +
+      (ehGestor() ? '<label class="linha small muted" style="gap:8px">Corretor<select class="inp" id="f-cor" data-ch="corretor" style="width:auto;height:40px"><option value="">Todos</option>' + S.perfis.map((p) => '<option value="' + p.id + '"' + (p.id === S.f.corretor ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label>' : '') +
+      (filtro ? '<button type="button" class="btn lnk" data-a="limparFiltros">Limpar filtros</button>' : '') + '</div>' +
+      (S.bloqueio ? '<div class="aviso erro linha" role="alert"><span class="cresce">' + esc(S.bloqueio) + '</span><button type="button" class="btn lnk" data-a="fecharBloqueio" style="color:var(--red)">Fechar</button></div>' : '') +
+      '<div class="kanban" id="kanban">' + etapasOrd().map((e) => {
+        const lista = cs.filter((c) => c.etapa_id === e.id);
+        return '<section class="coluna" data-eid="' + e.id + '" aria-label="' + esc(e.nome) + '"><div class="faixa" style="background:' + e.cor + '"></div><div class="cab"><span>' + esc(e.nome) + '</span><span class="n">' + lista.length + '</span></div><div class="cards">' +
+          (lista.length ? lista.map((c) => cardCliente(c, e, h)).join('') : '<div class="solte">Solte um cartão aqui</div>') + '</div></section>';
+      }).join('') + '</div>' +
+      '<div class="linha small muted"><span class="atraso" style="margin:0"></span>Retorno atrasado</div>';
+  }
+  function cardCliente(c, e, h) {
+    const t = (c.etiquetas || [])[0];
+    const late = aberto(c) && c.retorno_em && c.retorno_em < h;
+    return '<button type="button" class="card' + (S.sel === c.id ? ' sel' : '') + '" data-cid="' + c.id + '" data-a="abrirCliente" style="background:color-mix(in srgb,' + e.cor + ' 11%,var(--card));border:1px solid color-mix(in srgb,' + e.cor + ' 32%,var(--line));border-left:4px solid ' + e.cor + '" aria-label="' + esc(c.nome + ', ' + e.nome + (late ? ', retorno atrasado' : '')) + '">' +
+      '<span class="nome"><span style="flex:1;min-width:0">' + esc(c.nome) + '</span>' + (late ? '<span class="atraso" title="Retorno atrasado"></span>' : '') + '</span>' +
+      (t ? '<span style="display:flex;flex-wrap:wrap;gap:4px">' + (c.etiquetas || []).slice(0, 4).map((x) => '<span class="etq" style="background:' + tagCor(x)[0] + ';color:' + tagCor(x)[1] + '">' + esc(x) + '</span>').join('') + ((c.etiquetas || []).length > 4 ? '<span class="etq" style="background:var(--soft);color:var(--muted)">+' + ((c.etiquetas || []).length - 4) + '</span>' : '') + '</span>' : '') +
+      (ehGestor() ? '<span class="sub">' + esc(nomeDe(c.corretor_id)) + '</span>' : '') + '</button>';
+  }
+  const MSGS = (c) => {
+    const eu = S.eu.nome.split(' ')[0]; const em = c.empreendimento ? ' no ' + c.empreendimento : ' em um dos nossos imóveis';
+    return [['Primeira tentativa', 'Olá, ' + c.nome.split(' ')[0] + '! Aqui é o ' + eu + ', da Eleva Evolução Imobiliária. Vi o seu interesse' + em + '. Posso te ajudar a encontrar o imóvel ideal?'],
+      ['Cobrar documentos', 'Olá, ' + c.nome.split(' ')[0] + '! Tudo bem? Para seguir com a sua análise de crédito, ainda faltam alguns documentos. Consegue me enviar hoje?'],
+      ['Confirmar visita', 'Olá, ' + c.nome.split(' ')[0] + '! Passando para confirmar a nossa visita' + (c.empreendimento ? ' ao ' + c.empreendimento : '') + '. Qual horário fica melhor para você?']];
+  };
+  function painelCliente() {
+    const c = S.clientes.find((x) => x.id === S.sel); if (!c) return '';
+    const e = etapa(c.etapa_id) || { nome: '—', cor: '#8791A5', tipo: 'normal' };
+    const ord = etapasOrd(); const i = ord.findIndex((x) => x.id === c.etapa_id);
+    const prox = ord.slice(i + 1).find((x) => x.tipo === 'normal' || x.tipo === 'concluido');
+    const ant = ord.slice(0, Math.max(0, i)).reverse().find((x) => x.tipo !== 'encerrado');
+    const enc = etapaTipo('encerrado');
+    const podeEnc = c.tentou_whatsapp && c.tentou_ligacao;
+    const fone = fone55(c.telefone);
+    const notas = S.notas[c.id];
+    const etqs = Object.keys(TAGC).concat((c.etiquetas || []).filter((t) => !TAGC[t]));
+    const late = aberto(c) && c.retorno_em && c.retorno_em < hoje();
+    return '<div class="veu" data-a="fecharCliente"></div><aside class="painel" role="dialog" aria-label="Detalhes do cliente">' +
+      '<div class="linha" style="align-items:flex-start"><div class="cresce" style="display:flex;flex-direction:column;gap:8px"><div style="font-size:20px;font-weight:650;line-height:26px">' + esc(c.nome) + '</div><div class="linha" style="gap:6px"><span class="chip" style="background:color-mix(in srgb,' + e.cor + ' 18%,var(--card));color:var(--txt);border-left:3px solid ' + e.cor + '">' + esc(e.nome) + '</span>' +
+      (aberto(c) ? '<span class="chip" style="background:var(--soft);color:var(--muted)">' + (diasDesde(c.etapa_desde) === 0 ? 'Entrou hoje na etapa' : 'Há ' + diasDesde(c.etapa_desde) + ' dia(s) na etapa') + '</span>' : '') +
+      (late ? '<span class="chip" style="background:var(--redBg);color:var(--red)">Retorno atrasado</span>' : '') + '</div></div><button type="button" class="icone-btn" data-a="fecharCliente" aria-label="Fechar detalhes" style="font-size:22px">×</button></div>' +
+      '<div class="dados"><div><span class="muted">Telefone</span><b>' + esc(c.telefone || '—') + '</b></div><div><span class="muted">Empreendimento</span><b style="text-align:right">' + esc(c.empreendimento || '—') + '</b></div><div><span class="muted">Origem</span><b>' + esc(c.origem || '—') + '</b></div><div><span class="muted">Corretor</span><b>' + (perfil(c.corretor_id) ? esc(perfil(c.corretor_id).nome) + selo() : '—') + '</b></div><div><span class="muted">Entrou em</span><b>' + fmtD(new Date(c.criado_em)) + '</b></div></div>' +
+      (pode('clientes') ? '<label class="campo">Passar para outro corretor<select class="inp" id="p-cor" data-ch="trocarCorretor">' + S.perfis.filter((p) => p.ativo).map((p) => '<option value="' + p.id + '"' + (p.id === c.corretor_id ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label>' : '') +
+      '<div style="display:flex;flex-direction:column;gap:8px"><div class="rotulo">Tentativas de contato</div><div class="linha" style="gap:8px">' +
+      (fone ? '<a class="btn cresce" href="https://wa.me/' + fone + '" target="_blank" rel="noopener" data-a="tentar" data-k="whatsapp" style="' + (c.tentou_whatsapp ? 'background:var(--okBg);color:var(--ok);border-color:var(--okBg)' : '') + '">' + (c.tentou_whatsapp ? '✓ WhatsApp' : 'WhatsApp') + '</a><a class="btn cresce" href="tel:+' + fone + '" data-a="tentar" data-k="ligacao" style="' + (c.tentou_ligacao ? 'background:var(--okBg);color:var(--ok);border-color:var(--okBg)' : '') + '">' + (c.tentou_ligacao ? '✓ Ligação' : 'Ligar') + '</a>' : '<span class="muted small">Sem telefone cadastrado.</span>') + '</div>' +
+      (fone ? '<div class="rotulo" style="margin-top:6px">Mensagens prontas no WhatsApp</div>' + MSGS(c).map((m) => '<a class="msg" href="https://wa.me/' + fone + '?text=' + encodeURIComponent(m[1]) + '" target="_blank" rel="noopener" data-a="tentar" data-k="whatsapp"><b style="font-size:14px">' + m[0] + '</b><span class="small muted">' + esc(m[1].slice(0, 90)) + '…</span></a>').join('') : '') + '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:8px"><div class="rotulo">Etapa</div>' +
+      (prox && aberto(c) ? '<button type="button" class="btn pri" data-a="mover" data-eid="' + prox.id + '">Mover para ' + esc(prox.nome) + '</button>' : '') +
+      '<label class="campo"><span class="small muted" style="font-weight:400">Ou escolha a etapa</span><select class="inp" id="p-etapa" data-ch="moverPara">' + ord.map((x) => '<option value="' + x.id + '"' + (x.id === c.etapa_id ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('') + '</select></label>' +
+      '<div class="linha" style="gap:8px">' + (ant ? '<button type="button" class="btn cresce" data-a="mover" data-eid="' + ant.id + '">' + (e.tipo === 'encerrado' || e.tipo === 'concluido' ? 'Reabrir' : 'Voltar etapa') + '</button>' : '') +
+      (enc && e.tipo !== 'encerrado' ? '<button type="button" class="btn cresce perigo" data-a="mover" data-eid="' + enc.id + '" aria-disabled="' + !podeEnc + '" title="' + (podeEnc ? 'Encerrar este contato' : 'Só libera depois de tentar WhatsApp e ligação') + '">' + (podeEnc ? 'Encerrar' : 'Encerrar (bloqueado)') + '</button>' : '') + '</div>' +
+      (!podeEnc && e.tipo !== 'encerrado' ? '<div class="small muted">Encerrar só libera depois da tentativa por WhatsApp e da tentativa por ligação.</div>' : '') + '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:8px"><div class="rotulo">Próximo retorno</div><div class="linha" style="gap:8px"><input class="inp" type="date" id="p-ret" data-ch="retorno" value="' + (c.retorno_em || '') + '" style="flex:1 1 160px">' + (c.retorno_em ? '<button type="button" class="btn peq" data-a="adiar">Adiar 1 dia</button><button type="button" class="btn peq" data-a="semRetorno">Sem retorno</button>' : '') + '</div></div>' +
+      '<div style="display:flex;flex-direction:column;gap:8px"><div class="rotulo">Etiquetas</div><div class="linha" style="gap:6px">' + etqs.map((t) => { const on = (c.etiquetas || []).indexOf(t) >= 0; return '<button type="button" class="btn peq" aria-pressed="' + on + '" data-a="etiqueta" data-t="' + esc(t) + '" style="border-radius:18px;' + (on ? 'background:' + tagCor(t)[0] + ';color:' + tagCor(t)[1] + ';border-color:' + tagCor(t)[1] : '') + '">' + (on ? '✓ ' : '') + esc(t) + '</button>'; }).join('') + '</div>' +
+      '<form class="linha" style="gap:6px" data-sub="novaEtiqueta"><label class="sr" for="n-etq">Nova etiqueta</label><input class="inp" id="n-etq" maxlength="24" placeholder="Criar etiqueta" style="flex:1 1 140px"><button class="btn peq" type="submit">Criar</button></form><div class="small muted">Toque em quantas etiquetas quiser. Todas aparecem no cartão.</div></div>' +
+      '<div style="display:flex;flex-direction:column;gap:10px"><div class="rotulo">Anotações e histórico</div><form class="linha" style="gap:6px" data-sub="novaNota"><label class="sr" for="n-nota">Nova anotação</label><input class="inp" id="n-nota" placeholder="Escreva uma anotação" style="flex:1 1 160px"><button class="btn pri peq" type="submit">Salvar</button></form>' +
+      (notas == null ? '<div class="small muted">Carregando…</div>' : notas.length ? notas.map((n) => '<div class="nota"><div class="small muted">' + fmtDH(n.criado_em) + ' · ' + esc(nomeDe(n.autor_id)) + '</div><div style="color:' + (n.auto ? 'var(--muted)' : 'var(--txt)') + '">' + esc(n.texto) + '</div></div>').join('') : '<div class="small muted">Nenhuma anotação ainda.</div>') + '</div>' +
+      '<button type="button" class="btn" data-a="comunicarCliente" data-id="' + c.id + '">Comunicar ação ao gestor (pontuação)</button>' + (pode('clientes') ? '<button type="button" class="btn perigo" data-a="excluirCliente">Excluir cliente</button>' : '') + '</aside>';
+  }
+  async function carregarNotas(id) {
+    try { const r = await sb.from('notas').select('*').eq('cliente_id', id).order('criado_em', { ascending: false }).limit(200); S.notas[id] = ok(r) || []; } catch (e) { S.notas[id] = []; toast(msgErro(e), true); }
+    render();
+  }
+  async function nota(id, texto, auto) {
+    const r = await sb.from('notas').insert({ cliente_id: id, texto, auto: !!auto, autor_id: S.eu.id }).select().single();
+    if (!r.error && S.notas[id]) S.notas[id].unshift(r.data);
+  }
+  async function atualizarCliente(id, campos, textoNota) {
+    const r = await sb.from('clientes').update(campos).eq('id', id).select().single();
+    if (r.error) throw r.error;
+    const i = S.clientes.findIndex((c) => c.id === id); if (i >= 0) S.clientes[i] = r.data;
+    if (textoNota) await nota(id, textoNota, true);
+    return r.data;
+  }
+  async function moverCliente(id, eid) {
+    const c = S.clientes.find((x) => x.id === id); const e = etapa(eid);
+    if (!c || !e || c.etapa_id === eid) return;
+    if (e.tipo === 'encerrado' && !(c.tentou_whatsapp && c.tentou_ligacao)) {
+      const falta = [c.tentou_whatsapp ? '' : 'WhatsApp', c.tentou_ligacao ? '' : 'ligação'].filter(Boolean).join(' e ');
+      S.bloqueio = c.nome + ': para encerrar, falta a tentativa por ' + falta + '.'; render(); return;
+    }
+    const de = etapa(c.etapa_id);
+    try {
+      await atualizarCliente(id, { etapa_id: eid, retorno_em: e.prazo_dias == null ? null : addDias(hoje(), e.prazo_dias) }, 'Etapa: ' + (de ? de.nome : '—') + ' para ' + e.nome + '.');
+      S.bloqueio = ''; render();
+    } catch (er) { toast(msgErro(er), true); render(); }
+  }
+
+  // ---------- TAREFAS ----------
+  function pgTarefas() {
+    const h = hoje();
+    const meus = S.clientes.filter((c) => c.corretor_id === S.eu.id && aberto(c) && c.retorno_em && c.retorno_em <= h);
+    const comps = S.compromissos.filter((c) => c.corretor_id === S.eu.id && !c.feito && isoDe(new Date(c.quando)) <= h);
+    const tars = S.tarefas.filter((t) => t.corretor_id === S.eu.id && (t.dia <= h && (!t.feito || t.dia === h)));
+    const itens = [];
+    meus.forEach((c) => itens.push({ k: 'r' + c.id, tipo: 'ret', id: c.id, atras: c.retorno_em < h, quando: c.retorno_em < h ? relDia(c.retorno_em) : 'Hoje', titulo: 'Retornar para ' + c.nome, sub: (etapa(c.etapa_id) || {}).nome || '', tag: ['Retorno', '#E7E9EE', '#3A4252'], feito: false }));
+    comps.forEach((c) => { const d = isoDe(new Date(c.quando)); itens.push({ k: 'c' + c.id, tipo: 'comp', id: c.id, atras: d < h, quando: (d < h ? relDia(d) + ', ' : '') + fmtH(new Date(c.quando)), titulo: c.titulo, sub: 'Agenda', tag: ['Agenda', '#FAD9C4', '#7A3510'], feito: false }); });
+    tars.forEach((t) => itens.push({ k: 't' + t.id, tipo: 'tar', id: t.id, atras: t.dia < h && !t.feito, quando: t.dia < h ? relDia(t.dia) : 'Hoje', titulo: t.titulo, sub: 'Tarefa', tag: ['Tarefa', '#DCE9F7', '#17406F'], feito: t.feito }));
+    const atras = itens.filter((x) => x.atras); const hojeI = itens.filter((x) => !x.atras);
+    const feitas = itens.filter((x) => x.feito).length;
+    const linha = (x) => '<div class="item"><button type="button" role="checkbox" aria-checked="' + x.feito + '" data-a="concluir" data-tipo="' + x.tipo + '" data-id="' + x.id + '" aria-label="Marcar como feita: ' + esc(x.titulo) + '" style="width:44px;height:44px;border:0;background:transparent;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-left:-10px"><span style="width:24px;height:24px;border-radius:7px;border:2px solid ' + (x.feito ? 'var(--accent)' : 'var(--line2)') + ';background:' + (x.feito ? 'var(--accent)' : 'transparent') + ';color:var(--onAccent);display:flex;align-items:center;justify-content:center;font-size:15px">' + (x.feito ? '✓' : '') + '</span></button><div class="cresce" style="display:flex;flex-direction:column;gap:2px"><span style="font-weight:500;' + (x.feito ? 'text-decoration:line-through;color:var(--muted)' : '') + '">' + esc(x.titulo) + '</span><span class="small muted">' + esc(x.quando) + (x.sub ? ' · ' + esc(x.sub) : '') + '</span>' + (x.tipo === 'ret' ? '<button type="button" class="btn lnk small" data-a="abrirCliente" data-cid="' + x.id + '" style="align-self:flex-start;padding:0;min-height:30px">Abrir cliente →</button>' : '') + '</div><span class="chip" style="background:' + x.tag[1] + ';color:' + x.tag[2] + '">' + x.tag[0] + '</span></div>';
+    return '<div style="display:flex;flex-direction:column;gap:4px"><h1>' + (ehGestor() ? 'Minhas tarefas' : 'Tarefas do dia') + '</h1><div class="muted">Retornos do funil, compromissos da agenda e tarefas que você anotar.</div></div>' +
+      '<div class="cartao pad" style="display:flex;flex-direction:column;gap:10px"><div class="linha" style="justify-content:space-between"><b>' + feitas + ' de ' + itens.length + ' feitas</b><span class="small" style="color:' + (atras.length ? 'var(--red)' : 'var(--muted)') + '">' + (atras.length ? atras.length + ' atrasada(s)' : 'Nada atrasado') + '</span></div><div style="height:8px;border-radius:4px;background:var(--soft)"><div style="width:' + (itens.length ? Math.round(100 * feitas / itens.length) : 0) + '%;height:8px;border-radius:4px;background:var(--accent)"></div></div>' +
+      '<form class="linha" style="gap:8px" data-sub="novaTarefa"><label class="sr" for="n-tar">Nova tarefa</label><input class="inp" id="n-tar" placeholder="Anotar uma tarefa para hoje" style="flex:1 1 220px"><button type="submit" class="btn pri">Adicionar</button></form></div>' +
+      (atras.length ? '<div class="cartao"><div class="pad" style="padding:14px 18px 4px"><div class="rotulo" style="color:var(--red)">Atrasadas</div></div><div class="lista">' + atras.map(linha).join('') + '</div></div>' : '') +
+      '<div class="cartao"><div class="pad" style="padding:14px 18px 4px"><div class="rotulo">Hoje</div></div><div class="lista">' + (hojeI.length ? hojeI.map(linha).join('') : '<div class="vazio">Nenhuma tarefa para hoje.</div>') + '</div></div>';
+  }
+
+  // ---------- AGENDA ----------
+  function interpretar(raw) {
+    const t = raw.toLowerCase(); const base = new Date(); base.setHours(0, 0, 0, 0);
+    let hh = null, mm = 0;
+    let m = t.match(/(\d{1,2})\s*(?:h|:)\s*(\d{2})?/); if (!m) m = t.match(/[àa]s\s*(\d{1,2})\b/);
+    if (m) { hh = parseInt(m[1], 10); mm = m[2] ? parseInt(m[2], 10) : 0; if (hh > 23 || mm > 59) hh = null; }
+    let d = null;
+    if (/depois de amanh/.test(t)) { d = new Date(base); d.setDate(d.getDate() + 2); } else if (/amanh/.test(t)) { d = new Date(base); d.setDate(d.getDate() + 1); } else if (/\bhoje\b/.test(t)) d = new Date(base);
+    else {
+      const dm = t.match(/dia\s*(\d{1,2})(?:\/(\d{1,2}))?/);
+      if (dm) { d = new Date(base); const dia = +dm[1]; if (dm[2]) d.setMonth(+dm[2] - 1, dia); else { d.setDate(dia); if (d < base) d.setMonth(d.getMonth() + 1); } }
+      else { const nm = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado']; const alt = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
+        for (let i = 0; i < 7; i++) if (t.indexOf(nm[i]) >= 0 || t.indexOf(alt[i]) >= 0) { d = new Date(base); let df = (i - base.getDay() + 7) % 7; if (df === 0) df = 7; d.setDate(d.getDate() + df); break; } }
+    }
+    return { d, hh, mm };
+  }
+  // ---------- AGENDA (calendário) ----------
+  const CAL = () => (S.cal = S.cal || { mes: hoje().slice(0, 7), dia: hoje() });
+  const confirmarApagar = () => confirm('Apagar este compromisso?');
+  const cap1 = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+  const SEMC = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+  const podeEditarComp = (c) => ehGestor() || (!c.geral && c.corretor_id === S.eu.id);
+  function compsVisiveis() {
+    return S.compromissos.filter((c) => c.geral || (ehGestor() ? (!S.f.agCorretor || c.corretor_id === S.f.agCorretor) : c.corretor_id === S.eu.id));
+  }
+  function chipComp(c, curto) {
+    const cor = c.geral ? 'background:var(--warnBg);color:var(--warn);border-left:3px solid #C9A227' : 'background:var(--tint);color:var(--tintInk);border-left:3px solid var(--accent)';
+    return '<button type="button" class="cal-ev" data-a="abrirComp" data-id="' + c.id + '" style="' + cor + (c.feito ? ';opacity:.55;text-decoration:line-through' : '') + '" title="' + esc(fmtH(new Date(c.quando)) + ' ' + c.titulo) + '"><b>' + fmtH(new Date(c.quando)) + '</b> ' + esc(curto ? c.titulo.slice(0, 40) : c.titulo) + '</button>';
+  }
+  function pgAgenda() {
+    const cal = CAL(); const h = hoje();
+    const [ay, am] = cal.mes.split('-').map(Number); const primeiro = new Date(ay, am - 1, 1);
+    const ini = addDias(isoDe(primeiro), -primeiro.getDay());
+    const vis = compsVisiveis(); const porDia = {}; vis.forEach((c) => { const d = isoDe(new Date(c.quando)); (porDia[d] = porDia[d] || []).push(c); });
+    Object.keys(porDia).forEach((d) => porDia[d].sort((a, b) => (a.quando < b.quando ? -1 : 1)));
+    let grade = '';
+    for (let k = 0; k < 42; k++) {
+      const d = addDias(ini, k); if (k >= 35 && d.slice(0, 7) !== cal.mes) break;
+      const evs = porDia[d] || []; const fora = d.slice(0, 7) !== cal.mes;
+      grade += '<div class="cal-dia' + (fora ? ' fora' : '') + (d === h ? ' hoje' : '') + (d === cal.dia ? ' sel' : '') + '" data-a="calDia" data-k="' + d + '" role="gridcell" tabindex="0" aria-label="' + dataDe(d).getDate() + ' de ' + MES[dataDe(d).getMonth()] + (evs.length ? ', ' + evs.length + ' compromisso(s)' : '') + '">' +
+        '<span class="cal-num">' + dataDe(d).getDate() + '</span>' +
+        '<div class="cal-evs">' + evs.slice(0, 3).map((c) => chipComp(c, true)).join('') + (evs.length > 3 ? '<span class="small muted">+' + (evs.length - 3) + ' mais</span>' : '') + '</div>' +
+        (evs.length ? '<span class="cal-pontos" aria-hidden="true">' + evs.slice(0, 4).map((c) => '<i style="background:' + (c.geral ? '#C9A227' : 'var(--accent)') + '"></i>').join('') + '</span>' : '') + '</div>';
+    }
+    const dsel = cal.dia; const dt = dataDe(dsel); const evsDia = porDia[dsel] || [];
+    return '<div class="linha"><div class="cresce" style="display:flex;flex-direction:column;gap:4px"><h1>' + (ehGestor() ? 'Agenda da equipe' : 'Agenda') + '</h1><div class="muted small">' + (ehGestor() ? 'Você vê os compromissos de todos. Os que você marcar como "Todos (agenda geral)" aparecem para a equipe inteira.' : 'Só você vê os seus compromissos. Os em dourado são avisos gerais do gestor.') + '</div></div><button type="button" class="btn pri" data-a="novoCompDia" data-k="' + dsel + '">+ Novo compromisso</button></div>' +
+      '<form class="cartao pad" style="display:flex;flex-direction:column;gap:8px" data-sub="novoComp"><label class="small muted" for="n-comp">Anotar rápido, do seu jeito</label><div class="linha" style="gap:8px"><input class="inp" id="n-comp" placeholder="Ex.: visita amanhã às 15h com Maria no Ilha de Safira" style="flex:1 1 280px"><button type="submit" class="btn">Anotar</button></div></form>' +
+      '<div class="cal-wrap"><div class="cartao cal">' +
+        '<div class="linha cal-topo"><button type="button" class="icone-btn" data-a="calMes" data-k="-1" aria-label="Mês anterior">‹</button><h2 class="cresce" style="text-align:center">' + cap1(MES[am - 1]) + ' de ' + ay + '</h2><button type="button" class="icone-btn" data-a="calMes" data-k="1" aria-label="Próximo mês">›</button><button type="button" class="btn peq" data-a="calHoje">Hoje</button></div>' +
+        (ehGestor() ? '<div class="linha" style="padding:0 14px 10px;gap:8px"><label class="linha small muted" style="gap:8px">Mostrar<select class="inp" id="f-ag" data-ch="agCorretor" style="width:auto;height:36px"><option value="">Toda a equipe</option>' + S.perfis.map((p) => '<option value="' + p.id + '"' + (p.id === S.f.agCorretor ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label><span class="small muted"><i class="cal-leg" style="background:var(--accent)"></i>Pessoal <i class="cal-leg" style="background:#C9A227;margin-left:10px"></i>Geral</span></div>' : '<div class="small muted" style="padding:0 14px 10px"><i class="cal-leg" style="background:var(--accent)"></i>Meus <i class="cal-leg" style="background:#C9A227;margin-left:10px"></i>Gerais do gestor</div>') +
+        '<div class="cal-sem">' + SEMC.map((x) => '<span>' + x + '</span>').join('') + '</div><div class="cal-grade" role="grid">' + grade + '</div></div>' +
+      '<div class="cartao cal-lado"><div class="pad" style="padding:14px 16px;border-bottom:1px solid var(--line)"><div class="rotulo">' + relDia(dsel) + '</div><h2>' + cap1(SEM[dt.getDay()]) + ', ' + dt.getDate() + ' de ' + MES[dt.getMonth()] + '</h2></div>' +
+        '<div class="lista">' + (evsDia.length ? evsDia.map((c) => '<div class="item" style="align-items:flex-start">' +
+          (podeEditarComp(c) ? '<button type="button" role="checkbox" aria-checked="' + c.feito + '" data-a="concluir" data-tipo="comp" data-id="' + c.id + '" aria-label="Marcar como feito: ' + esc(c.titulo) + '" style="width:36px;height:36px;border:0;background:transparent;margin-left:-8px;display:flex;align-items:center;justify-content:center;flex-shrink:0"><span style="width:20px;height:20px;border-radius:6px;border:2px solid ' + (c.feito ? 'var(--accent)' : 'var(--line2)') + ';background:' + (c.feito ? 'var(--accent)' : 'transparent') + ';color:var(--onAccent);font-size:13px;display:flex;align-items:center;justify-content:center">' + (c.feito ? '✓' : '') + '</span></button>' : '<span style="width:28px;flex-shrink:0"></span>') +
+          '<button type="button" class="cresce" data-a="abrirComp" data-id="' + c.id + '" style="text-align:left;border:0;background:transparent;color:var(--txt);padding:6px 0;display:flex;flex-direction:column;gap:2px;cursor:pointer"><span><b style="color:var(--ink)">' + fmtH(new Date(c.quando)) + '</b> <span style="' + (c.feito ? 'text-decoration:line-through;color:var(--muted)' : '') + '">' + esc(c.titulo) + '</span></span>' +
+          '<span class="small muted">' + (c.geral ? '<span class="chip" style="background:var(--warnBg);color:var(--warn)">Geral</span> ' : '') + (ehGestor() && !c.geral ? esc(nomeDe(c.corretor_id)) : '') + (c.descricao ? ' · ' + esc(c.descricao.slice(0, 80)) : '') + '</span></button></div>').join('')
+          : '<div class="vazio">Nada marcado neste dia.</div>') + '</div>' +
+        '<div class="pad" style="padding:12px 16px"><button type="button" class="btn" data-a="novoCompDia" data-k="' + dsel + '" style="width:100%">+ Marcar neste dia</button></div></div></div>';
+  }
+  function janelaComp(c) {
+    const n = !c; const cal = CAL();
+    c = c || { titulo: '', quando: new Date(cal.dia + 'T09:00').toISOString(), descricao: '', geral: false, corretor_id: S.eu.id, feito: false };
+    const d = new Date(c.quando); const podeEd = n || podeEditarComp(c); const dis = podeEd ? '' : ' disabled';
+    return () => '<form class="janela" role="dialog" aria-label="Compromisso" data-sub="salvarComp" data-id="' + (c.id || '') + '"><h2>' + (n ? 'Novo compromisso' : podeEd ? 'Editar compromisso' : 'Compromisso geral') + '</h2>' +
+      '<label class="campo">O que é<input class="inp" id="cp-tit" value="' + esc(c.titulo) + '" required maxlength="200"' + dis + '></label>' +
+      '<div class="linha" style="gap:12px"><label class="campo cresce">Dia<input class="inp" type="date" id="cp-dia" value="' + isoDe(d) + '" required' + dis + '></label><label class="campo cresce">Hora<input class="inp" type="time" id="cp-hora" value="' + fmtH(d) + '" required' + dis + '></label></div>' +
+      (ehGestor() ? '<label class="campo">Para quem<select class="inp" id="cp-para">' + (pode('agenda') ? '<option value="__geral"' + (c.geral ? ' selected' : '') + '>Todos (agenda geral, a equipe inteira vê)</option>' : '') + S.perfis.filter((p) => p.ativo && (pode('agenda') || p.id === S.eu.id)).map((p) => '<option value="' + p.id + '"' + (!c.geral && c.corretor_id === p.id ? ' selected' : '') + '>' + esc(p.nome) + (p.id === S.eu.id ? ' (eu)' : '') + '</option>').join('') + '</select></label>' : '') +
+      '<label class="campo">Detalhes (opcional)<textarea class="inp" id="cp-desc" rows="3" maxlength="1000"' + dis + '>' + esc(c.descricao || '') + '</textarea></label>' +
+      (!n && podeEd ? '<label class="linha small" style="gap:8px"><input type="checkbox" id="cp-feito"' + (c.feito ? ' checked' : '') + '> Já foi feito</label>' : '') +
+      (!podeEd ? '<div class="small muted">Compromisso geral criado pelo gestor. Só o gestor pode mudar.</div>' : '') +
+      '<div class="linha" style="justify-content:flex-end;gap:8px">' + (!n && podeEd ? '<button type="button" class="btn perigo" data-a="apagarComp" data-id="' + c.id + '">Apagar</button><div class="cresce"></div>' : '') + '<button type="button" class="btn" data-a="fecharModal">' + (podeEd ? 'Cancelar' : 'Fechar') + '</button>' + (podeEd ? '<button type="submit" class="btn pri">Salvar</button>' : '') + '</div></form>';
+  }
+
+  // ---------- ANÁLISES ----------
+  const PER_AN = [['todos', 'Todas as datas'], ['hoje', 'Hoje'], ['7d', 'Últimos 7 dias'], ['30d', 'Últimos 30 dias'], ['90d', 'Últimos 90 dias']];
+  function pgAnalises() {
+    let base = S.analises.filter((a) => ehGestor() ? (!S.f.anCorretor || a.corretor_id === S.f.anCorretor) : a.corretor_id === S.eu.id);
+    if (S.f.anPer !== 'todos') { const iv = intervalo(S.f.anPer); base = base.filter((a) => noIntervalo(a.enviado_em, iv)); }
+    const cnt = (ks) => base.filter((a) => ks.indexOf(a.situacao) >= 0).length;
+    const lista = base.filter((a) => !S.f.anSit || a.situacao === S.f.anSit);
+    const usadas = Object.keys(SIT).filter((k) => cnt([k]));
+    return '<div class="linha"><div class="cresce" style="display:flex;flex-direction:column;gap:4px"><h1>Análises de crédito</h1><div class="muted small">' + (ehGestor() ? 'Todas as análises da equipe.' : 'Só as suas análises aparecem aqui.') + ' Não coloque CPF nem dados de documentos.</div></div><button type="button" class="btn pri" data-a="novaAnalise">+ Nova análise</button></div>' +
+      '<div class="linha">' + (ehGestor() ? '<label class="linha small muted" style="gap:8px">Ver<select class="inp" id="f-anc" data-ch="anCorretor" style="width:auto;height:40px"><option value="">Toda a equipe</option>' + S.perfis.map((p) => '<option value="' + p.id + '"' + (p.id === S.f.anCorretor ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label>' : '') + '<div class="cresce"></div>' + selectPeriodo('f-anper', S.f.anPer, PER_AN, 'anPer') + '</div>' +
+      '<div class="kpis">' + kpi('Em análise', cnt(['enviado', 'aguardando', 'forasistema']), '#/analises') + kpi('Aprovadas', cnt(['aprovado', 'condicionado', 'formularios']), '#/analises') + kpi('Pendências com o corretor', cnt(['pendente', 'scr']), '#/analises', cnt(['pendente', 'scr']) > 0) + kpi('Sem retorno ou reprovadas', cnt(['semretorno', 'reprovado', 'restricao']), '#/analises') + '</div>' +
+      '<div class="cartao"><div class="linha" style="padding:12px 16px;border-bottom:1px solid var(--line);gap:8px"><button type="button" class="btn peq" aria-pressed="' + !S.f.anSit + '" data-a="anSit" data-k="" style="' + (!S.f.anSit ? 'background:var(--accent);color:var(--onAccent);border-color:var(--accent)' : '') + '">Todas (' + base.length + ')</button>' + usadas.map((k) => '<button type="button" class="btn peq" aria-pressed="' + (S.f.anSit === k) + '" data-a="anSit" data-k="' + k + '" style="' + (S.f.anSit === k ? 'background:var(--accent);color:var(--onAccent);border-color:var(--accent)' : '') + '">' + SIT[k][0] + ' (' + cnt([k]) + ')</button>').join('') + '</div>' +
+      '<div class="tab-wrap"><table class="t" style="min-width:760px"><thead><tr><th scope="col">Cliente</th><th scope="col">Corretor</th><th scope="col">Analista</th><th scope="col">Enviado em</th><th scope="col">Situação</th><th scope="col">Observação</th></tr></thead><tbody>' +
+      (lista.length ? lista.map((a) => '<tr class="clica" data-a="editarAnalise" data-id="' + a.id + '" tabindex="0"><th scope="row">' + esc(a.cliente_nome) + '</th><td>' + esc(nomeDe(a.corretor_id)) + '</td><td>' + esc(a.analista || '—') + '</td><td><div style="font-weight:600;white-space:nowrap">' + fmtDH(a.enviado_em) + '</div><div class="small muted">' + relDia(isoDe(new Date(a.enviado_em))) + '</div></td><td><span class="chip" style="background:' + SIT[a.situacao][1] + ';color:' + SIT[a.situacao][2] + '">' + SIT[a.situacao][0] + '</span></td><td class="small">' + esc(a.observacao || '') + '</td></tr>').join('') : '<tr><td colspan="6" class="muted">Nenhuma análise ' + (S.f.anPer !== 'todos' || S.f.anSit ? 'com esses filtros.' : 'registrada ainda.') + '</td></tr>') +
+      '</tbody></table></div></div>';
+  }
+  function janelaAnalise(a) {
+    const n = !a; a = a || { cliente_nome: '', analista: 'Cleo', situacao: 'enviado', observacao: '', enviado_em: new Date().toISOString(), corretor_id: S.eu.id };
+    const d = new Date(a.enviado_em); const local = isoDe(d) + 'T' + fmtH(d);
+    return () => '<form class="janela" role="dialog" aria-label="Análise de crédito" data-sub="salvarAnalise" data-id="' + (a.id || '') + '"><h2>' + (n ? 'Nova análise de crédito' : 'Análise de ' + esc(a.cliente_nome)) + '</h2>' +
+      '<label class="campo">Nome do cliente<input class="inp" id="a-nome" required value="' + esc(a.cliente_nome) + '"></label>' +
+      '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">Analista<input class="inp" id="a-analista" list="analistas" value="' + esc(a.analista || '') + '"><datalist id="analistas"><option>Cleo</option><option>JM Processos</option></datalist></label><label class="campo cresce">Enviado em<input class="inp" type="datetime-local" id="a-quando" value="' + local + '"></label></div>' +
+      (ehGestor() ? '<label class="campo">Corretor<select class="inp" id="a-cor">' + S.perfis.filter((p) => p.ativo).map((p) => '<option value="' + p.id + '"' + (p.id === a.corretor_id ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label>' : '') +
+      '<label class="campo">Situação<select class="inp" id="a-sit">' + Object.keys(SIT).map((k) => '<option value="' + k + '"' + (k === a.situacao ? ' selected' : '') + '>' + SIT[k][0] + '</option>').join('') + '</select></label>' +
+      '<label class="campo">Observação<textarea class="inp" id="a-obs" maxlength="500" placeholder="Ex.: falta comprovante de renda">' + esc(a.observacao || '') + '</textarea></label>' +
+      '<div class="small muted">Não coloque CPF nem números de documentos.</div>' +
+      '<div class="linha" style="justify-content:flex-end;gap:8px">' + (!n ? '<button type="button" class="btn perigo" data-a="apagarAnalise" data-id="' + a.id + '">Apagar</button><div class="cresce"></div>' : '') + '<button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn pri">Salvar</button></div></form>';
+  }
+
+  // ---------- DISTRIBUIR (gestor) ----------
+  function vagasHoje() {
+    const h = hoje();
+    return S.perfis.filter((p) => atendeContatos(p) && p.ativo && p.recebe_contatos).reduce((t, p) => t + Math.max(0, (p.limite_dia || 0) - S.clientes.filter((c) => c.corretor_id === p.id && isoDe(new Date(c.criado_em)) === h).length), 0);
+  }
+  function contInfo() {
+    const n = lerLista(S.nova.lista).length; const v = vagasHoje();
+    if (!n) return 'Nenhum contato na lista ainda. Vagas na roleta hoje: ' + v + '.';
+    return n + (n === 1 ? ' contato na lista' : ' contatos na lista') + ' · vagas na roleta hoje: ' + v + '.';
+  }
+  function loteHtml() {
+    const l = S.lote; if (!l || !l.total) return '';
+    const falta = Math.max(0, l.total - l.enviados); const pct = Math.round(l.enviados / l.total * 100);
+    return '<div class="lote' + (falta ? '' : ' fim') + '" role="status"><div class="linha" style="gap:16px;flex-wrap:wrap"><span>Total do lote: <b>' + l.total + '</b></span><span>Distribuídos: <b>' + l.enviados + '</b></span><span>Faltam: <b>' + falta + '</b></span></div>' +
+      '<div class="lote-barra" aria-hidden="true"><div style="width:' + pct + '%"></div></div>' +
+      '<div class="small">' + (falta ? 'Os ' + falta + ' que faltam já estão na caixa abaixo. Distribua de novo quando houver vagas.' : 'Lista concluída: todos os ' + l.total + ' contatos foram distribuídos.') + '</div>' +
+      '<button type="button" class="btn peq" data-a="novoLote" style="align-self:flex-start">Começar um novo lote</button></div>';
+  }
+  // Seleção inteligente: filtros, mistura de recentes e antigos e quantidade
+  const SD = () => (S.sd = S.sd || { emp: '', de: '', ate: '', qtd: '', pular: true, gran: 'ano', cotas: null, preset: 'recentes', destino: '' });
+  const dataBR = (iso) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '');
+  const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  function chavePer(iso, gran) {
+    if (!iso) return 'sem';
+    const a = iso.slice(0, 4), m = +iso.slice(5, 7);
+    if (gran === 'mes') return a + '-' + two(m);
+    if (gran === 'trimestre') return a + '-T' + Math.ceil(m / 3);
+    if (gran === 'semestre') return a + '-S' + (m <= 6 ? 1 : 2);
+    return a;
+  }
+  function nomePer(k) {
+    if (k === 'sem') return 'Sem data';
+    let m = k.match(/^(\d{4})-(\d{2})$/); if (m) return MESES[+m[2] - 1] + '/' + m[1];
+    m = k.match(/^(\d{4})-T(\d)$/); if (m) return m[2] + 'º tri ' + m[1];
+    m = k.match(/^(\d{4})-S(\d)$/); if (m) return m[2] + 'º sem ' + m[1];
+    return k;
+  }
+  function fonesSistema() { const m = new Set(); S.clientes.forEach((c) => { const d = soDigitos(c.telefone); if (d.length >= 8) m.add(d.slice(-8)); }); return m; }
+  // reparte um total entre os períodos (lista do mais novo ao mais antigo) conforme o modo escolhido
+  function repartir(pers, total, modo) {
+    const n = pers.length; const cot = {}; pers.forEach((p) => { cot[p.k] = 0; }); if (!n || !total) return cot;
+    let pesos = pers.map((p, i) => (modo === 'igual' ? 1 : modo === 'antigos' ? Math.pow(2, i) : modo === 'ultimo' ? (i === 0 ? 1 : 0) : Math.pow(0.5, i)));
+    let resto = total; let livres = pers.map((p, i) => i);
+    while (resto > 0 && livres.length) {
+      const soma = livres.reduce((t, i) => t + pesos[i], 0) || livres.length; let dado = 0;
+      livres.forEach((i) => { const q = Math.min(pers[i].n - cot[pers[i].k], Math.floor(resto * (pesos[i] || (soma === livres.length ? 1 : 0)) / soma)); cot[pers[i].k] += q; dado += q; });
+      if (!dado) { for (const i of livres) { if (resto - dado <= 0) break; if (cot[pers[i].k] < pers[i].n && (pesos[i] > 0 || modo !== 'ultimo')) { cot[pers[i].k]++; dado++; } } }
+      resto -= dado; livres = livres.filter((i) => cot[pers[i].k] < pers[i].n && (pesos[i] > 0 || modo !== 'ultimo'));
+      if (!dado) break;
+      if (modo === 'ultimo' && !livres.length) { pesos = pers.map((p, i) => Math.pow(0.5, i)); livres = pers.map((p, i) => i).filter((i) => cot[pers[i].k] < pers[i].n); modo = 'recentes'; }
+    }
+    return cot;
+  }
+  let _pd = { k: null, v: null };
+  function planoDist() {
+    const sd0 = SD(); const k = [S.filaVer || 0, JSON.stringify(sd0), S.clientes.length, vagasHoje()].join('|');
+    if (_pd.k === k) return _pd.v;
+    const v = planoDistCru(); _pd = { k, v }; return v;
+  }
+  function planoDistCru() {
+    const sd = SD(); const todos = contatosBanco(); const ja = sd.pular ? fonesSistema() : new Set();
+    const vistos = new Set(); const pool = []; const repetidos = []; const noSistema = [];
+    todos.forEach((c, i) => {
+      c.i = i; const d = soDigitos(c.telefone).slice(-8);
+      if (d.length === 8 && vistos.has(d)) { repetidos.push(c); return; }
+      if (d.length === 8) vistos.add(d);
+      if (d.length === 8 && ja.has(d)) { noSistema.push(c); return; }
+      if (sd.emp && (c.emp || '') !== sd.emp) return;
+      if ((sd.de || sd.ate) && !c.data) return;
+      if (sd.de && c.data < sd.de) return;
+      if (sd.ate && c.data > sd.ate) return;
+      pool.push(c);
+    });
+    // períodos, do mais novo ao mais antigo
+    const grupos = {}; pool.forEach((c) => { const k = chavePer(c.data, sd.gran); (grupos[k] = grupos[k] || []).push(c); });
+    const pers = Object.keys(grupos).sort((a, b) => (a === 'sem' ? 1 : b === 'sem' ? -1 : a < b ? 1 : -1)).map((k) => ({ k, n: grupos[k].length, l: grupos[k].sort((x, y) => (x.data < y.data ? 1 : x.data > y.data ? -1 : x.i - y.i)) }));
+    const vagas = vagasHoje();
+    let cot;
+    if (sd.cotas) { cot = {}; pers.forEach((p) => { cot[p.k] = Math.max(0, Math.min(p.n, sd.cotas[p.k] || 0)); }); }
+    else { const total = sd.qtd === '' ? Math.min(sd.destino === '__banco' ? 50 : sd.destino === '__dia' ? Math.max(vagas, 20) : sd.destino ? 10 : vagas, pool.length) : Math.max(0, Math.min(pool.length, parseInt(sd.qtd, 10) || 0)); cot = repartir(pers, total, sd.preset); }
+    // dentro de cada período, espalha a escolha por todo o período; depois intercala os períodos
+    const marcados = [];
+    pers.forEach((p) => { const q = cot[p.k] || 0; for (let k = 0; k < q; k++) marcados.push({ c: p.l[Math.floor(k * p.n / q)], pos: (k + 0.5) / q }); });
+    marcados.sort((a, b) => a.pos - b.pos);
+    const sel = marcados.map((x) => x.c);
+    const emps = {}; todos.forEach((c) => { if (c.emp) emps[c.emp] = (emps[c.emp] || 0) + 1; });
+    const ds = pool.filter((c) => c.data).map((c) => c.data).sort();
+    return { todos, pool, sel, pers, cot, emps, repetidos, noSistema, vagas, qtd: sel.length, min: ds[0] || '', max: ds[ds.length - 1] || '' };
+  }
+  function intelHtml() {
+    const sd = SD(); const P = planoDist();
+    if (S.filaCarregando && !S.filaOk) return '<div class="small muted">Carregando o banco de leads…</div>';
+    if (!P.todos.length) return '<div class="small muted">O banco de leads está vazio. Carregue uma planilha ou cole contatos para começar.</div>';
+    const temData = P.pers.some((p) => p.k !== 'sem');
+    const preset = (v, t) => '<button type="button" class="btn peq' + (!sd.cotas && sd.preset === v ? ' pri' : '') + '" data-a="sdPreset" data-k="' + v + '">' + t + '</button>';
+    const gran = (v, t) => '<option value="' + v + '"' + (sd.gran === v ? ' selected' : '') + '>' + t + '</option>';
+    const empOpts = Object.keys(P.emps).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:12px;background:var(--soft2)"><h3 style="margin:0">Seleção inteligente</h3>' +
+      '<div class="small muted">' + P.pool.length + ' contatos disponíveis' + (P.min ? ', com datas de ' + dataBR(P.min) + ' a ' + dataBR(P.max) : '') + '.</div>' +
+      '<div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap">' +
+        (empOpts.length ? '<label class="campo" style="flex:1 1 200px">Empreendimento<select class="inp" data-ch="sdEmp"><option value="">Todos (' + P.todos.length + ')</option>' + empOpts.map((e) => '<option' + (e === sd.emp ? ' selected' : '') + ' value="' + esc(e) + '">' + esc(e) + ' (' + P.emps[e] + ')</option>').join('') + '</select></label>' : '') +
+        (temData ? '<label class="campo" style="flex:0 1 160px">Contato de<input class="inp" type="date" value="' + esc(sd.de) + '" data-ch="sdDe"></label><label class="campo" style="flex:0 1 160px">até<input class="inp" type="date" value="' + esc(sd.ate) + '" data-ch="sdAte"></label>' : '') +
+      '</div>' +
+      (temData ? '<div style="display:flex;flex-direction:column;gap:8px">' +
+        '<div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="flex:0 1 170px">Separar por<select class="inp" data-ch="sdGran">' + gran('ano', 'Ano') + gran('semestre', 'Semestre') + gran('trimestre', 'Trimestre') + gran('mes', 'Mês') + '</select></label>' +
+        '<label class="campo" style="flex:0 1 150px">Total agora<input class="inp" type="number" min="0" max="' + P.pool.length + '" value="' + P.qtd + '" data-ch="sdQtd"></label></div>' +
+        '<div class="linha" style="gap:6px;flex-wrap:wrap"><span class="small" style="align-self:center"><b>Dosar:</b></span>' + preset('ultimo', 'Só o período mais novo') + preset('recentes', 'Mais recentes') + preset('igual', 'Igual entre períodos') + preset('antigos', 'Mais antigos') + '</div>' +
+        '<div class="tab-wrap" style="max-height:320px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--bg)"><table class="t"><thead><tr><th scope="col">Período</th><th scope="col">Disponíveis</th><th scope="col">Mandar agora</th></tr></thead><tbody>' +
+        P.pers.map((p) => '<tr><th scope="row">' + esc(nomePer(p.k)) + '</th><td class="muted">' + p.n + '</td><td><input class="inp" type="number" min="0" max="' + p.n + '" value="' + (P.cot[p.k] || 0) + '" data-ch="sdCota" data-k="' + esc(p.k) + '" style="width:96px;height:36px" aria-label="Quantos de ' + esc(nomePer(p.k)) + '"></td></tr>').join('') +
+        '</tbody></table></div>' +
+        '<div class="small muted">Escolha um jeito de dosar ou digite quantos quer de cada período. Dentro de cada período, os contatos são escolhidos espalhados pelas datas, e cada corretor recebe a mesma mistura.</div></div>'
+        : '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo" style="flex:0 1 150px">Quantos agora<input class="inp" type="number" min="0" max="' + P.pool.length + '" value="' + P.qtd + '" data-ch="sdQtd"></label><span class="small muted">A lista não tem coluna de data: os contatos saem na ordem da planilha.</span></div>') +
+      '<label class="campo" style="max-width:360px">Enviar para<select class="inp" data-ch="sdDestino"><option value="">Roleta agora (um para cada corretor, respeitando o limite do dia)</option><option value="__dia"' + (sd.destino === '__dia' ? ' selected' : '') + '>Roleta programada (eu escolho os horários)</option>' + S.perfis.filter((p) => p.ativo && atendeContatos(p)).map((p) => '<option value="' + p.id + '"' + (sd.destino === p.id ? ' selected' : '') + '>Só para ' + esc(p.nome) + ' (manual, sem limite)</option>').join('') + '</select></label>' +
+      (sd.destino === '__dia' ? (() => { const hs = horasLote(); const modo = sd.modoHora || 'lotes';
+        return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:10px;background:var(--bg)"><div class="linha" style="gap:16px;flex-wrap:wrap"><label class="linha small" style="gap:6px"><input type="radio" name="sd-modo" value="lotes"' + (modo === 'lotes' ? ' checked' : '') + ' data-ch="sdModoHora"> Soltar em lotes, nos horários que eu escolher</label><label class="linha small" style="gap:6px"><input type="radio" name="sd-modo" value="espalhar"' + (modo === 'espalhar' ? ' checked' : '') + ' data-ch="sdModoHora"> Espalhar aos poucos entre dois horários</label></div>' +
+          (modo === 'lotes' ? '<div class="linha" style="gap:6px;flex-wrap:wrap"><span class="small" style="align-self:center">Atalhos:</span><button type="button" class="btn peq" data-a="sdHoras" data-k="09:00">1 vez (manhã)</button><button type="button" class="btn peq" data-a="sdHoras" data-k="09:00,14:00">2 vezes (manhã e tarde)</button><button type="button" class="btn peq" data-a="sdHoras" data-k="09:00,12:00,16:00">3 vezes</button></div>' +
+            '<div class="linha" style="gap:8px;flex-wrap:wrap;align-items:flex-end">' + hs.map((h, k) => '<label class="campo" style="flex:0 0 120px">' + (k + 1) + 'º lote<span class="linha" style="gap:4px;flex-wrap:nowrap"><input class="inp" type="time" value="' + h + '" data-ch="sdHora" data-k="' + k + '" style="height:40px">' + (hs.length > 1 ? '<button type="button" class="icone-btn" data-a="sdHoraTirar" data-k="' + k + '" aria-label="Tirar este horário" style="width:32px;height:32px">×</button>' : '') + '</span></label>').join('') + (hs.length < 8 ? '<button type="button" class="btn peq" data-a="sdHoraMais" style="height:40px">+ horário</button>' : '') + '</div>' +
+            '<span class="small muted">Os contatos são divididos igualmente entre os horários. Ex.: 20 contatos em 2 lotes = 10 de manhã e 10 à tarde. Horário que já passou hoje fica para amanhã.</span>'
+          : '<div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="flex:0 1 140px">Começar às<input class="inp" type="time" value="' + esc(sd.hIni || '08:00') + '" data-ch="sdHIni"></label><label class="campo" style="flex:0 1 140px">Terminar às<input class="inp" type="time" value="' + esc(sd.hFim || '18:00') + '" data-ch="sdHFim"></label><span class="small muted" style="flex:1 1 200px">Saem um a um, espaçados nesse intervalo. Se o horário de hoje já passou, começa amanhã.</span></div>') +
+          '<span class="small muted">Ninguém passa do limite do dia; o que sobrar sai no dia seguinte.</span></div>'; })() : '') +
+      '<label class="linha small" style="gap:8px"><input type="checkbox" data-ch="sdPular"' + (sd.pular ? ' checked' : '') + '> Pular telefones que já estão no sistema' + (P.noSistema.length ? ' (' + P.noSistema.length + ' encontrados)' : '') + '</label>' +
+      '<div class="aviso ok" role="status" aria-live="polite" style="margin:0"><b>' + (sd.destino === '__dia' ? 'Vão para a fila' : sd.destino === '__banco' ? 'Vão para o banco' : 'Vão sair agora') + ': ' + P.qtd + ' contato(s)</b>' + (temData && P.qtd ? ' — ' + P.pers.filter((p) => P.cot[p.k]).map((p) => P.cot[p.k] + ' de ' + nomePer(p.k)).join(', ') : '') + (sd.destino === '__dia' ? ((sd.modoHora || 'lotes') === 'lotes' ? '. Saem pela roleta em ' + horasLote().length + (horasLote().length === 1 ? ' lote, às ' : ' lotes, às ') + horasLote().join(', ') + '.' : '. Eles entram na fila e saem pela roleta entre ' + (sd.hIni || '08:00') + ' e ' + (sd.hFim || '18:00') + ', espaçados.') : sd.destino === '__banco' ? '. Eles vão para o Banco de leads; cada corretor puxa quando quiser.' : sd.destino && perfil(sd.destino) ? '. Todos vão para ' + esc(perfil(sd.destino).nome) + ', sem passar pela roleta.' : '. Vagas na roleta hoje: ' + P.vagas + '.' +
+        (P.qtd > P.vagas ? ' Só ' + P.vagas + ' cabem hoje; o resto volta para a lista.' : '')) + (P.repetidos.length ? ' ' + P.repetidos.length + ' telefone(s) repetido(s) na lista serão ignorados.' : '') + '</div></div>';
+  }
+  function pgDistribuir() {
+    const h = hoje();
+    const cors = S.perfis.filter((p) => atendeContatos(p) && p.ativo);
+    const hojeDe = (id) => S.clientes.filter((c) => c.corretor_id === id && isoDe(new Date(c.criado_em)) === h).length;
+    const r = S.dist;
+    if (!S.filaOk && !S.filaCarregando) { carregarFila().then(render); }
+    if (S.filaOk && S.lote && S.lote.texto && !S.migrando) {
+      S.migrando = true; const antiga = lerListaCru(S.lote.texto);
+      adicionarAoBanco(antiga, 'Lista').then((r) => { loteGravar(null); S.nova.lista = ''; toast('A lista que estava salva foi movida para o banco de leads (' + r.novos + ' contatos).'); render(); }).catch(() => { S.migrando = false; });
+    }
+    const nB = (S.fila || []).filter((f) => f.destino === 'banco').length;
+    return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Distribuir contatos</h1><div class="muted">Tudo o que você carrega fica no <b>Banco de leads</b>, represado. Daqui você escolhe quais saem pela roleta (agora ou ao longo do dia) ou para um corretor. Os corretores também podem puxar do banco quando quiserem, na aba Banco de leads.</div></div>' +
+      '<div class="dupla"><form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="distribuir"><h2>Banco de leads</h2>' +
+      '<div class="lote" role="status"><div class="linha" style="gap:16px;flex-wrap:wrap"><span>Represados no banco: <b>' + (S.filaOk ? nB : '…') + '</b></span><span>Programados na roleta: <b>' + (S.filaOk ? (S.fila || []).length - nB : '…') + '</b></span></div></div>' +
+      '<div class="linha" style="gap:10px;align-items:center;flex-wrap:wrap"><label class="btn pri" style="align-self:flex-start">Carregar planilha (Excel ou CSV)<input type="file" accept=".xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" data-ch="csv" class="sr"></label>' + (nB ? '<label class="btn" style="align-self:flex-start">Substituir a lista<input type="file" accept=".xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" data-ch="csvTrocar" class="sr"></label>' : '') + '<span class="small muted" style="flex:1 1 100%">Colunas lidas: nome, telefone, empreendimento e data do contato. Repetidos e quem já é cliente ficam de fora. "Substituir a lista" apaga só os contatos que ainda estão no banco; os já distribuídos continuam com os corretores.</span></div>' +
+      '<details><summary class="small" style="cursor:pointer;color:var(--accent)">Ou colar contatos (um por linha)</summary><div style="display:flex;flex-direction:column;gap:8px;margin-top:8px"><textarea class="inp" id="d-lista" rows="5" placeholder="Maria Souza; 82 99999-0000; Ilha de Safira; 10/12/2026&#10;João Lima; 82 98888-1111"></textarea><button type="button" class="btn peq" data-a="addColados" style="align-self:flex-start">Adicionar ao banco</button></div></details>' +
+      '<div id="d-intel">' + intelHtml() + '</div>' +
+      '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">Origem<select class="inp" id="d-origem">' + ORIGENS.map((o) => '<option' + (o === 'Lista' ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></label><label class="campo cresce">Empreendimento (se o lead não tiver)<input class="inp" id="d-emp"></label></div>' +
+      '<button type="submit" class="btn pri">' + (SD().destino === '__dia' ? 'Programar na roleta do dia' : 'Distribuir agora') + '</button>' +
+      (r ? '<div class="aviso ' + (r.erro ? 'erro' : 'ok') + '" role="status">' + esc(r.msg) + '</div>' + (r.lista ? '<div class="dados">' + r.lista.map((x) => '<div><span>' + esc(x[0]) + '</span><b>' + esc(x[1]) + '</b></div>').join('') + '</div>' : '') : '') + '</form>' +
+      '<div style="display:flex;flex-direction:column;gap:16px">' + cartaoFila() + '<div class="cartao"><div class="pad" style="padding:16px 18px;border-bottom:1px solid var(--line)"><h2>Corretores na roleta</h2></div><div class="lista">' + (cors.length ? cors.map((p) => '<div class="item" style="flex-wrap:wrap"><div class="cresce" style="min-width:140px"><b>' + esc(p.nome) + selo() + '</b><div class="small muted">' + hojeDe(p.id) + ' recebido(s) hoje</div></div><label class="linha small muted" style="gap:6px">Limite/dia<input class="inp" type="number" min="0" max="500" value="' + p.limite_dia + '" data-ch="limite" data-id="' + p.id + '" style="width:80px;height:40px"></label><button type="button" class="switch" role="switch" aria-checked="' + p.recebe_contatos + '" data-a="roleta" data-id="' + p.id + '" aria-label="Receber contatos: ' + esc(p.nome) + '"><span class="trilho"></span><span class="small">' + (p.recebe_contatos ? 'Recebendo' : 'Off') + '</span></button></div>').join('') : '<div class="vazio">Nenhum corretor ativo. Crie os acessos em <a href="#/equipe">Acessos da equipe</a>.</div>') + '</div></div></div></div>';
+  }
+  // ---------- leitura da lista / planilha ----------
+  // Leitor próprio de .xlsx (reserva, caso a biblioteca não consiga): abre o zip e lê a primeira aba
+  async function lerXlsxProprio(buf) {
+    const u8 = new Uint8Array(buf); const dv = new DataView(buf);
+    let fimCd = -1; for (let i = u8.length - 22; i >= Math.max(0, u8.length - 70000); i--) { if (dv.getUint32(i, true) === 0x06054b50) { fimCd = i; break; } }
+    if (fimCd < 0) throw new Error('zip sem diretório');
+    const qtd = dv.getUint16(fimCd + 10, true); let off = dv.getUint32(fimCd + 16, true); const arqs = {};
+    const dec = new TextDecoder('utf-8');
+    for (let n = 0; n < qtd; n++) {
+      if (dv.getUint32(off, true) !== 0x02014b50) break;
+      const met = dv.getUint16(off + 10, true), tam = dv.getUint32(off + 20, true), ln = dv.getUint16(off + 28, true), le = dv.getUint16(off + 30, true), lc = dv.getUint16(off + 32, true), loc = dv.getUint32(off + 42, true);
+      arqs[dec.decode(u8.subarray(off + 46, off + 46 + ln))] = { met, tam, loc }; off += 46 + ln + le + lc;
+    }
+    const abrir = async (nome) => {
+      const k = Object.keys(arqs).find((x) => x.toLowerCase() === nome.toLowerCase()); if (!k) return null; const a = arqs[k];
+      const ini = a.loc + 30 + dv.getUint16(a.loc + 26, true) + dv.getUint16(a.loc + 28, true); const dados = u8.subarray(ini, ini + a.tam);
+      if (a.met === 0) return dec.decode(dados);
+      const ds = new Blob([dados]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      return dec.decode(await new Response(ds).arrayBuffer());
+    };
+    const xml = (t) => new DOMParser().parseFromString(t, 'application/xml');
+    const porTag = (doc, tag) => Array.from(doc.getElementsByTagNameNS('*', tag));
+    let caminho = 'xl/worksheets/sheet1.xml';
+    const wb = await abrir('xl/workbook.xml'); const rels = await abrir('xl/_rels/workbook.xml.rels');
+    if (wb && rels) {
+      const aba = porTag(xml(wb), 'sheet')[0]; const rid = aba && (aba.getAttribute('r:id') || aba.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id'));
+      const rel = porTag(xml(rels), 'Relationship').find((r) => r.getAttribute('Id') === rid);
+      if (rel) { const alvo = rel.getAttribute('Target').replace(/^\//, ''); caminho = alvo.indexOf('xl/') === 0 ? alvo : 'xl/' + alvo; }
+    }
+    const ssT = await abrir('xl/sharedStrings.xml'); const ss = ssT ? porTag(xml(ssT), 'si').map((si) => porTag(si, 't').map((t) => t.textContent).join('')) : [];
+    const stT = await abrir('xl/styles.xml'); const ehData = [];
+    if (stT) {
+      const st = xml(stT); const fmts = {}; porTag(st, 'numFmt').forEach((f) => { fmts[f.getAttribute('numFmtId')] = f.getAttribute('formatCode') || ''; });
+      const xfs = porTag(st, 'cellXfs')[0]; if (xfs) Array.from(xfs.children).forEach((x, i) => { const id = +x.getAttribute('numFmtId'); const cod = fmts[id] || ''; ehData[i] = (id >= 14 && id <= 22) || (id >= 45 && id <= 47) || (!!cod && /[dy]/i.test(cod.replace(/\[[^\]]*\]|"[^"]*"/g, ''))); });
+    }
+    const sh = await abrir(caminho); if (!sh) throw new Error('aba não encontrada');
+    const col = (r) => { const m = /^[A-Z]+/.exec(r || ''); if (!m) return -1; let n = 0; for (const ch of m[0]) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+    return porTag(xml(sh), 'row').map((row) => {
+      const out = []; let pos = 0;
+      porTag(row, 'c').forEach((c) => {
+        const ci = col(c.getAttribute('r')); if (ci >= 0) pos = ci; const t = c.getAttribute('t'); const vEl = porTag(c, 'v')[0]; const v = vEl ? vEl.textContent : '';
+        let val;
+        if (t === 's') val = ss[+v] || ''; else if (t === 'inlineStr') val = porTag(c, 't').map((x) => x.textContent).join(''); else if (t === 'str' || t === 'b' || t === 'e') val = v;
+        else if (v === '') val = ''; else { const num = +v; val = ehData[+c.getAttribute('s') || 0] && num > 0 ? new Date(Math.round((num - 25569) * 864e5)) : (String(Math.round(num)) === v ? v : num); }
+        out[pos++] = val;
+      });
+      return out;
+    });
+  }
+
+  function lerDataCel(v) {
+    if (v == null || v === '') return '';
+    if (v instanceof Date && !isNaN(v)) return isoDe(new Date(v.getTime() + v.getTimezoneOffset() * 60000));
+    if (typeof v === 'number' && v > 20000 && v < 80000) { const d = new Date(Math.round((v - 25569) * 864e5)); return isoDe(new Date(d.getTime() + d.getTimezoneOffset() * 60000)); }
+    const t = String(v).trim(); let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (m) return m[1] + '-' + two(+m[2]) + '-' + two(+m[3]);
+    m = t.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/);
+    if (m) { let a = +m[3]; if (a < 100) a += 2000; const d = +m[1], me = +m[2]; if (me >= 1 && me <= 12 && d >= 1 && d <= 31) return a + '-' + two(me) + '-' + two(d); }
+    return '';
+  }
+  const pareceTel = (v) => { const d = soDigitos(v); return typeof v !== 'object' && d.length >= 8 && d.length <= 15 && !/[a-zA-Z]/.test(String(v)) && !/^\d{1,2}[\/.]\d{1,2}[\/.]\d{2,4}$/.test(String(v).trim()); };
+  function linhasParaContatos(rows) {
+    rows = rows.filter((r) => r && r.some((c) => c != null && String(c).trim() !== ''));
+    if (!rows.length) return [];
+    const norm = (x) => String(x == null ? '' : x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    const cab = rows[0].map(norm); const col = { nome: -1, tel: -1, emp: -1, data: -1 };
+    cab.forEach((c, i) => {
+      if (col.tel < 0 && /telefone|celular|whats|fone|phone|contato tel/.test(c)) col.tel = i;
+      else if (col.data < 0 && /data|dia|cadastro|criado|entrada/.test(c)) col.data = i;
+      else if (col.emp < 0 && /empreend|produto|imovel|projeto|condominio|residencial|interesse/.test(c)) col.emp = i;
+      else if (col.nome < 0 && /nome|cliente|lead/.test(c)) col.nome = i;
+    });
+    const temCab = (col.nome >= 0 || col.tel >= 0) && !rows[0].some((c) => pareceTel(c) || (c instanceof Date) || (typeof c === 'string' && /^\d{1,2}[\/.\-]\d{1,2}[\/.\-]\d{2,4}/.test(c.trim())));
+    const corpo = temCab ? rows.slice(1) : rows;
+    return corpo.map((r) => {
+      let nome = '', tel = '', emp = '', data = '';
+      if (temCab) {
+        nome = col.nome >= 0 ? r[col.nome] : ''; tel = col.tel >= 0 ? r[col.tel] : ''; emp = col.emp >= 0 ? r[col.emp] : ''; data = col.data >= 0 ? lerDataCel(r[col.data]) : '';
+      } else {
+        const textos = [];
+        r.forEach((c) => { if (c == null || String(c).trim() === '') return; if (!tel && pareceTel(c)) tel = c; else if (!data && lerDataCel(c)) data = lerDataCel(c); else textos.push(c); });
+        nome = textos[0] || ''; emp = textos[1] || '';
+      }
+      nome = String(nome == null ? '' : nome).trim(); tel = String(tel == null ? '' : tel).trim(); emp = String(emp == null ? '' : emp).trim();
+      if (!nome && soDigitos(tel).length >= 8) nome = 'Contato sem nome';
+      return { nome: nome.slice(0, 120), telefone: tel.slice(0, 40), emp: emp.slice(0, 120), data };
+    }).filter((x) => x.nome && (x.telefone || x.nome !== 'Contato sem nome'));
+  }
+  let _ll = { t: null, r: [] };
+  function lerLista(txt) {
+    if (txt === _ll.t) return _ll.r.map((c) => Object.assign({}, c));
+    const r = lerListaCru(txt); _ll = { t: txt, r: r.map((c) => Object.assign({}, c)) }; return r;
+  }
+  function lerListaCru(txt) {
+    const linhas = String(txt || '').split(/\r?\n/).filter((l) => l.trim());
+    if (!linhas.length) return [];
+    const sep = linhas.slice(0, 5).some((l) => l.indexOf(';') >= 0) ? ';' : linhas.slice(0, 5).some((l) => l.indexOf('\t') >= 0) ? '\t' : ',';
+    const cel = (l) => { const out = []; let cur = '', q = false; for (let k = 0; k < l.length; k++) { const ch = l[k]; if (ch === '"' && (q || !cur.trim())) { if (q && l[k + 1] === '"') { cur += '"'; k++; } else q = !q; } else if (ch === sep && !q) { out.push(cur.trim()); cur = ''; } else cur += ch; } out.push(cur.trim()); return q ? l.split(sep).map((x) => x.replace(/"/g, '').trim()) : out; };
+    return linhasParaContatos(linhas.map(cel));
+  }
+  const contatosParaTexto = (l) => l.map((c) => [c.nome.replace(/;/g, ',').replace(/"/g, ''), c.telefone, (c.emp || '').replace(/;/g, ','), c.data ? dataBR(c.data) : ''].join('; ').replace(/(; )+$/, '')).join('\n');
+
+  // ---------- EQUIPE (gestor) ----------
+  function pgEquipe() {
+    const em = S.emitido; const nv = S.nova;
+    return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Acessos da equipe</h1><div class="muted">Você cria o usuário e a senha de cada corretor e envia para ele. Ninguém se cadastra sozinho.</div></div>' +
+      (em ? '<div class="cartao pad" role="status" style="border-color:#9FD3CD;display:flex;flex-direction:column;gap:10px"><b style="color:var(--ok)">' + esc(em.titulo) + '</b><div class="linha" style="gap:8px 24px"><span>Usuário: <b class="mono">' + esc(em.usuario) + '</b></span><span>Senha provisória: <b class="mono">' + esc(em.senha) + '</b></span></div><div class="small" style="background:var(--soft2);border:1px solid var(--line);border-radius:8px;padding:10px 12px">' + esc(em.msg) + '</div><div class="linha" style="gap:8px"><a class="btn pri" href="https://wa.me/?text=' + encodeURIComponent(em.msg) + '" target="_blank" rel="noopener">Enviar no WhatsApp</a><button type="button" class="btn" data-a="copiarMsg">Copiar mensagem</button><button type="button" class="btn lnk" data-a="fecharEmitido">Fechar</button></div><div class="small muted">A senha provisória só aparece agora. No primeiro acesso, o corretor cria uma senha própria.</div></div>' : '') +
+      '<div class="cartao"><div class="tab-wrap"><table class="t" style="min-width:720px"><thead><tr><th scope="col">Nome</th><th scope="col">Usuário</th><th scope="col">Perfil</th><th scope="col">Último acesso</th><th scope="col">Situação</th><th scope="col">Ações</th></tr></thead><tbody>' +
+      S.perfis.map((p) => '<tr><th scope="row"><span class="linha" style="gap:10px;flex-wrap:nowrap">' + avatar(p, 32) + '<span>' + esc(p.nome) + selo() + (p.id === S.eu.id ? ' <span class="small muted">(você)</span>' : '') + '</span></span></th><td class="mono">' + esc(p.usuario) + '</td><td>' + (p.mestre ? 'Gestor · conta mestre' : p.papel === 'gestor' ? 'Gestor' + (ehMestre() ? '<div class="small muted">' + ((p.permissoes || []).length ? (p.permissoes || []).length + ' de ' + PODERES.length + ' poderes' : 'Sem poderes') + '</div>' : '') : 'Corretor') + '</td><td class="muted">' + (p.ultimo_acesso ? fmtDH(p.ultimo_acesso) : (p.trocar_senha ? 'Ainda não entrou' : '—')) + '</td><td><span class="chip" style="background:' + (p.ativo ? 'var(--okBg);color:var(--ok)' : 'var(--redBg);color:var(--red)') + '">' + (p.ativo ? 'Ativo' : 'Bloqueado') + '</span></td><td><div class="linha" style="gap:6px"><label class="btn peq">Foto<input type="file" accept="image/*" class="sr" data-ch="foto" data-id="' + p.id + '"></label>' + (ehMestre() && !p.mestre ? '<button type="button" class="btn peq" data-a="poderes" data-id="' + p.id + '">Perfil e poderes</button>' : '') + (p.id !== S.eu.id && !p.mestre && (p.papel !== 'gestor' || ehMestre()) ? '<button type="button" class="btn peq" data-a="novaSenha" data-id="' + p.id + '">Nova senha</button><button type="button" class="btn peq ' + (p.ativo ? 'perigo' : '') + '" data-a="ativo" data-id="' + p.id + '">' + (p.ativo ? 'Bloquear' : 'Liberar') + '</button><button type="button" class="btn peq perigo" data-a="excluirAcesso" data-id="' + p.id + '">Excluir</button>' : '<a class="btn peq" href="#/config">Trocar minha senha</a>') + '</div></td></tr>').join('') +
+      '</tbody></table></div></div>' +
+      '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;border-style:dashed" data-sub="criarAcesso"><h2>Criar novo acesso</h2><div class="linha" style="gap:12px;align-items:flex-end"><label class="campo" style="flex:1 1 220px">Nome completo<input class="inp" id="e-nome" data-in="eNome" value="' + esc(nv.eNome || '') + '" placeholder="Ex.: Leonardo Santos" required></label><label class="campo" style="flex:1 1 180px">Usuário<input class="inp mono" id="e-usuario" data-in="eUsuario" value="' + esc(nv.eUsuario || '') + '" placeholder="' + esc(sugUsuario(nv.eNome || '') || 'Ex.: leonardo.santos') + '" autocapitalize="none" spellcheck="false"></label><label class="campo">Perfil<select class="inp" id="e-papel"><option value="corretor">Corretor</option>' + (ehMestre() ? '<option value="gestor">Gestor</option>' : '') + '</select></label><button type="submit" class="btn pri">Criar acesso</button></div><div class="small muted">Se deixar o usuário em branco, o sistema usa nome.sobrenome. A senha provisória é gerada sozinha.</div></form>';
+  }
+  const msgAcesso = (nome, usuario, senha) => 'Olá, ' + nome.split(' ')[0] + '! Este é o seu acesso ao sistema da Eleva: ' + location.origin + location.pathname + ' . Usuário: ' + usuario + '. Senha provisória: ' + senha + '. No primeiro acesso, o sistema pede para você criar uma senha nova. Não compartilhe com ninguém.';
+
+  // ---------- banco de leads (fonte única: o que está represado no servidor) ----------
+  async function carregarBanco() {
+    try { const rb = await sb.rpc('listar_banco', { p_busca: S.bancoBusca || null, p_pagina: S.bancoPag || 1 }); S.banco = rb.error ? [] : (rb.data || []); } catch (e) { S.banco = []; }
+  }
+  async function carregarFila() {
+    const todos = []; S.filaCarregando = true;
+    try {
+      let ultimo = 0;
+      for (let volta = 0; volta < 80; volta++) {
+        const r = await sb.from('leads_fila').select('id,nome,telefone,empreendimento,data_contato,origem,destino,liberar_em').eq('status', 'aguardando').gt('id', ultimo).order('id', { ascending: true }).limit(1000);
+        if (r.error || !r.data.length) break; todos.push(...r.data); ultimo = r.data[r.data.length - 1].id; if (r.data.length < 1000) break;
+      }
+    } catch (e) { /* mantém o que veio */ }
+    S.fila = todos; S.filaVer = (S.filaVer || 0) + 1; S.filaCarregando = false; S.filaOk = true;
+  }
+  const contatosBanco = () => (S.fila || []).filter((f) => f.destino === 'banco').map((f) => ({ id: f.id, nome: f.nome, telefone: f.telefone || '', emp: f.empreendimento || '', data: f.data_contato || '', origem: f.origem }));
+  async function adicionarAoBanco(lista, origem) {
+    const ja = new Set((S.fila || []).map((f) => soDigitos(f.telefone).slice(-8)).filter((d) => d.length === 8));
+    const sis = fonesSistema(); let repetidos = 0, noSistema = 0; const regs = [];
+    lista.forEach((c) => { const d = soDigitos(c.telefone).slice(-8); if (d.length === 8 && ja.has(d)) { repetidos++; return; } if (d.length === 8 && sis.has(d)) { noSistema++; return; } if (d.length === 8) ja.add(d); regs.push({ nome: c.nome, telefone: c.telefone || null, empreendimento: c.emp || null, data_contato: c.data || null, origem: origem || 'Lista', destino: 'banco', status: 'aguardando' }); });
+    let entrou = 0;
+    for (let i = 0; i < regs.length; i += 500) { const r = ok(await sb.from('leads_fila').insert(regs.slice(i, i + 500)).select('id')); entrou += (r || []).length; }
+    await carregarFila(); await carregarBanco();
+    return { novos: entrou, repetidos: repetidos + Math.max(0, regs.length - entrou), noSistema };
+  }
+
+  // ---------- fila: roleta ao longo do dia e banco de leads ----------
+  const horasLote = () => { const sd = SD(); if (!sd.horas || !sd.horas.length) sd.horas = ['09:00', '14:00']; return sd.horas; };
+  function horariosLotes(n, horas) {
+    const agora = new Date(); const ord = horas.slice().sort();
+    const quando = ord.map((h) => { const [hh, mm] = h.split(':').map(Number); const d = new Date(agora); d.setHours(hh, mm, 0, 0); if (d < new Date(agora.getTime() - 60000)) d.setDate(d.getDate() + 1); return d; }).sort((a, b) => a - b);
+    const out = []; const base = Math.floor(n / quando.length); let resto = n % quando.length;
+    quando.forEach((d) => { const q = base + (resto > 0 ? 1 : 0); if (resto > 0) resto--; for (let k = 0; k < q; k++) out.push(new Date(d.getTime() + k * 1000).toISOString()); });
+    return out;
+  }
+  function horariosFila(n, hIni, hFim) {
+    const agora = new Date(); const [ai, mi] = (hIni || '08:00').split(':').map(Number); const [af, mf] = (hFim || '18:00').split(':').map(Number);
+    const em = (base, h, m) => { const d = new Date(base); d.setHours(h, m, 0, 0); return d; };
+    let ini = em(agora, ai, mi), fim = em(agora, af, mf);
+    if (fim <= ini) fim = new Date(ini.getTime() + 3600e3);
+    if (agora >= fim) { ini = new Date(ini.getTime() + 864e5); fim = new Date(fim.getTime() + 864e5); } else if (agora > ini) ini = agora;
+    const passo = n > 1 ? (fim - ini) / n : 0;
+    const out = []; for (let k = 0; k < n; k++) out.push(new Date(ini.getTime() + passo * k + (k === 0 && ini === agora ? 0 : 0)).toISOString());
+    return out;
+  }
+  async function enfileirar(P) {
+    const sd = SD(); const horas = (sd.modoHora || 'lotes') === 'lotes' ? horariosLotes(P.sel.length, horasLote()) : horariosFila(P.sel.length, sd.hIni, sd.hFim);
+    try {
+      for (let i = 0; i < P.sel.length; i += 500) ok(await sb.rpc('programar_leads', { p_ids: P.sel.slice(i, i + 500).map((c) => c.id), p_horas: horas.slice(i, i + 500) }));
+      sd.qtd = ''; sd.cotas = null; await carregarFila(); await carregarBanco();
+      S.dist = { msg: P.sel.length + ' contato(s) programados na roleta. O primeiro sai ' + relHora(horas[0]) + ' e o último ' + relHora(horas[horas.length - 1]) + '.' };
+      render();
+    } catch (e) { S.dist = { erro: true, msg: /programar_leads|function/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para a roleta do dia.' : msgErro(e) }; render(); }
+  }
+  const relHora = (iso) => { const d = new Date(iso); const dia = isoDe(d); return (dia === hoje() ? 'hoje' : dia === addDias(hoje(), 1) ? 'amanhã' : dataBR(dia)) + ' às ' + fmtH(d); };
+  function cartaoFila() {
+    const prog = (S.fila || []).filter((f) => f.destino === 'roleta'); const bco = (S.fila || []).filter((f) => f.destino === 'banco');
+    if (!prog.length && !bco.length) return '';
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:10px"><h2>Fila de leads</h2>' +
+      '<div class="dados"><div><span>Programados na roleta</span><b>' + prog.length + '</b></div>' + (prog.length ? '<div><span>Próximo sai</span><b>' + relHora(prog[0].liberar_em) + '</b></div><div><span>Último sai</span><b>' + relHora(prog[prog.length - 1].liberar_em) + '</b></div>' : '') + '<div><span>No Banco de leads</span><b>' + bco.length + '</b></div></div>' +
+      '<div class="linha" style="gap:8px;flex-wrap:wrap">' + (prog.length ? '<button type="button" class="btn peq" data-a="filaAgora">Soltar os programados agora</button><button type="button" class="btn peq" data-a="filaDevolver" data-k="roleta">Devolver programados para o banco</button>' : '') + (bco.length ? '<button type="button" class="btn peq perigo" data-a="esvaziarBanco">Esvaziar o banco</button>' : '') + '</div></div>';
+  }
+  function pgBanco() {
+    const lista = S.banco || []; const ja = lista.length ? lista[0].puxados_hoje : 0; const lim = lista.length ? lista[0].limite : ((S.cfg && S.cfg.max_puxar_dia) || 10); const total = lista.length ? (lista[0].total != null ? lista[0].total : lista.length) : 0;
+    return '<div class="linha"><div class="cresce" style="display:flex;flex-direction:column;gap:4px"><h1>Banco de leads</h1><div class="muted small">Contatos represados à disposição da equipe. Terminou os seus atendimentos e quer mandar mais mensagens? Clique em "Atribuir a mim": o cliente vai para o seu funil, na etapa inicial.</div></div>' +
+      '<div class="cartao pad" style="padding:10px 16px"><div class="small muted">Você puxou hoje</div><b style="font-size:20px;color:var(--ink)">' + ja + ' de ' + lim + '</b></div></div>' +
+      (pode('distribuir') ? '<div class="cartao pad linha" style="gap:12px;flex-wrap:wrap;align-items:flex-end"><label class="campo" style="flex:0 1 260px">Quantos cada corretor pode puxar por dia<input class="inp" type="number" min="0" max="1000" id="bc-max" value="' + ((S.cfg && S.cfg.max_puxar_dia) != null ? S.cfg.max_puxar_dia : 10) + '"></label><button type="button" class="btn" data-a="salvarMaxPuxar">Salvar</button><span class="small muted cresce">Os leads entram aqui pela aba Distribuir contatos (carregar planilha).</span></div>' : '') +
+      '<div class="cartao"><div class="linha" style="padding:12px 16px;border-bottom:1px solid var(--line);gap:10px;flex-wrap:wrap"><h2 class="cresce">' + total + ' disponíveis</h2><input class="inp" placeholder="Buscar por nome, telefone ou empreendimento" data-in="bancoBusca" value="' + esc(S.bancoBusca || '') + '" style="max-width:340px;height:40px"></div>' +
+      (lista.length ? '<div class="tab-wrap"><table class="t"><thead><tr><th scope="col">Nome</th><th scope="col">Telefone</th>' + (lista.some((x) => x.empreendimento) ? '<th scope="col">Empreendimento</th>' : '') + '<th scope="col"></th></tr></thead><tbody>' +
+        lista.map((x) => '<tr><td><b>' + esc(x.nome) + '</b></td><td style="white-space:nowrap">' + esc(fmtTel(x.telefone) || '—') + '</td>' + (lista.some((y) => y.empreendimento) ? '<td>' + esc(x.empreendimento || '—') + '</td>' : '') + '<td style="text-align:right"><button type="button" class="btn peq pri" data-a="puxarLead" data-id="' + x.id + '"' + (ja >= lim ? ' disabled title="Você chegou ao limite de hoje"' : '') + '>Atribuir a mim</button></td></tr>').join('') +
+        '</tbody></table></div>' + (total > 50 ? (() => { const pg = S.bancoPag || 1, tot = Math.ceil(total / 50); return '<div class="linha" style="padding:12px 16px;gap:10px;justify-content:flex-end;border-top:1px solid var(--line)"><span class="small muted cresce">Página ' + pg + ' de ' + tot + '</span><button type="button" class="btn peq" data-a="bancoPag" data-k="' + (pg - 1) + '"' + (pg <= 1 ? ' disabled' : '') + '>‹ Anterior</button><button type="button" class="btn peq" data-a="bancoPag" data-k="' + (pg + 1) + '"' + (pg >= tot ? ' disabled' : '') + '>Próxima ›</button></div>'; })() : '')
+        : '<div class="vazio">' + (S.bancoBusca ? 'Nenhum lead com essa busca.' : 'O banco está vazio no momento.') + '</div>') + '</div>';
+  }
+  const fmtTel = (t) => { const d = soDigitos(t).replace(/^55(?=\d{10,11}$)/, ''); if (d.length === 11) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7); if (d.length === 10) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6); return t || ''; };
+
+  // ---------- PONTUAÇÃO ----------
+  const stPt = (x) => x.status === 'aprovado' ? '<span class="chip" style="background:var(--okBg);color:var(--ok)">Aprovado</span>' : x.status === 'recusado' ? '<span class="chip" style="background:var(--redBg);color:var(--red)">Recusado</span>' : '<span class="chip" style="background:var(--warnBg);color:var(--warn)">Aguardando o gestor</span>';
+  const nomeTipo = (t) => (TPT[t] ? TPT[t][0] : t);
+  const nomeCli = (id) => { const c = id && S.clientes.find((x) => x.id === id); return c ? c.nome : ''; };
+  function pgPontos() {
+    const lista = S.pontos || []; const iv = intervalo('mes');
+    const doMes = (x) => noIntervalo(x.criado_em, iv);
+    const somaDe = (id) => lista.filter((x) => x.corretor_id === id && x.status === 'aprovado' && doMes(x)).reduce((t, x) => t + x.pontos, 0);
+    const optTipos = Object.keys(TPT).filter((k) => k !== 'ajuste').map((k) => '<option value="' + k + '">' + TPT[k][0] + ' (' + TPT[k][1] + ' pt' + (TPT[k][1] === 1 ? '' : 's') + ')</option>').join('');
+    const meusCli = S.clientes.filter((c) => c.corretor_id === S.eu.id).slice(0, 400);
+    const formComunicar = '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="comunicar"><h2>Comunicar ação ao gestor</h2><div class="small muted">Conte o que você fez. Quando o gestor aprovar, os pontos entram no ranking.</div>' +
+      '<div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="flex:1 1 220px">O que você fez<select class="inp" id="pt-tipo">' + optTipos + '</select></label>' +
+      '<label class="campo" style="flex:1 1 220px">Cliente (opcional)<select class="inp" id="pt-cli"><option value="">Nenhum</option>' + meusCli.map((c) => '<option value="' + c.id + '"' + (S.ptCliente === c.id ? ' selected' : '') + '>' + esc(c.nome) + '</option>').join('') + '</select></label></div>' +
+      '<label class="campo">Detalhes<input class="inp" id="pt-desc" maxlength="300" placeholder="Ex.: visita marcada para sábado às 10h no Ilha de Safira"></label><button type="submit" class="btn pri" style="align-self:flex-start">Enviar para aprovação</button></form>';
+    const linhaHist = (x, gest) => '<tr><td style="white-space:nowrap">' + fmtDH(x.criado_em) + '</td>' + (gest ? '<td>' + esc(nomeDe(x.corretor_id)) + '</td>' : '') + '<td>' + esc(nomeTipo(x.tipo)) + (x.descricao ? '<div class="small muted">' + esc(x.descricao) + '</div>' : '') + (nomeCli(x.cliente_id) ? '<div class="small muted">Cliente: ' + esc(nomeCli(x.cliente_id)) + '</div>' : '') + '</td><td class="num" style="font-weight:700;color:' + (x.pontos < 0 ? 'var(--red)' : 'var(--ink)') + '">' + (x.pontos > 0 ? '+' : '') + x.pontos + '</td><td>' + stPt(x) + (x.motivo ? '<div class="small muted">' + esc(x.motivo) + '</div>' : '') + '</td>' +
+      (gest ? '<td>' + (x.status === 'aprovado' && (x.corretor_id !== S.eu.id || ehMestre()) ? '<button type="button" class="btn peq perigo" data-a="ptRetirar" data-id="' + x.id + '">Retirar pontos</button>' : x.status === 'recusado' && (x.corretor_id !== S.eu.id || ehMestre()) ? '<button type="button" class="btn peq" data-a="ptAprovar" data-id="' + x.id + '">Aprovar</button>' : '') + '</td>' : '') + '</tr>';
+    if (!pode('pontos')) {
+      const meus = lista.filter((x) => x.corretor_id === S.eu.id);
+      return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Pontuação</h1><div class="muted small">Seus pontos do mês: <b style="color:var(--ink);font-size:16px">' + somaDe(S.eu.id) + '</b>. Só contam as ações aprovadas pelo gestor.</div></div>' + formComunicar +
+        '<div class="cartao"><div class="pad" style="padding:14px 18px;border-bottom:1px solid var(--line)"><h2>Minhas comunicações</h2></div><div class="tab-wrap"><table class="t"><thead><tr><th scope="col">Quando</th><th scope="col">Ação</th><th scope="col" class="num">Pontos</th><th scope="col">Situação</th></tr></thead><tbody>' +
+        (meus.length ? meus.map((x) => linhaHist(x, false)).join('') : '<tr><td colspan="4" class="muted">Você ainda não comunicou nenhuma ação.</td></tr>') + '</tbody></table></div></div>' +
+        '<div class="cartao pad"><h2>Quanto vale cada ação</h2><div class="dados" style="margin-top:8px">' + Object.keys(TPT).filter((k) => k !== 'ajuste').map((k) => '<div><span>' + TPT[k][0] + '</span><b>' + TPT[k][1] + ' pt' + (TPT[k][1] === 1 ? '' : 's') + '</b></div>').join('') + '</div><div class="small muted" style="margin-top:8px">O gestor pode ajustar o valor na aprovação.</div></div>';
+    }
+    const pend = lista.filter((x) => x.status === 'pendente');
+    const cors = S.perfis.filter((p) => p.ativo && (p.id !== S.eu.id || ehMestre()));
+    const f = S.ptFiltro || '';
+    const hist = lista.filter((x) => x.status !== 'pendente' && (!f || x.corretor_id === f)).slice(0, 300);
+    return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Pontuação</h1><div class="muted small">Os corretores comunicam o que fizeram; você aprova e os pontos entram no ranking na hora. Você também pode dar ou retirar pontos.</div></div>' +
+      '<div class="cartao"><div class="pad" style="padding:14px 18px;border-bottom:1px solid var(--line)"><h2>Aguardando aprovação' + (pend.length ? ' (' + pend.length + ')' : '') + '</h2></div><div class="lista">' +
+      (pend.length ? pend.map((x) => { const meu = x.corretor_id === S.eu.id && !ehMestre(); return '<div class="item" style="flex-wrap:wrap;gap:10px;align-items:center"><div class="cresce" style="min-width:220px"><b>' + esc(nomeDe(x.corretor_id)) + '</b> · ' + esc(nomeTipo(x.tipo)) + '<div class="small muted">' + fmtDH(x.criado_em) + (nomeCli(x.cliente_id) ? ' · Cliente: ' + esc(nomeCli(x.cliente_id)) : '') + (x.descricao ? ' · ' + esc(x.descricao) : '') + '</div></div>' +
+        (meu ? '<span class="small muted">Outro gestor aprova as suas.</span>' : '<label class="linha small muted" style="gap:6px">Pontos<input class="inp" type="number" min="-1000" max="1000" value="' + x.pontos + '" id="pt-val-' + x.id + '" style="width:80px;height:38px"></label><input class="inp" id="pt-mot-' + x.id + '" placeholder="Motivo (se recusar)" style="width:200px;height:38px"><button type="button" class="btn peq pri" data-a="ptAprovar" data-id="' + x.id + '">Aprovar</button><button type="button" class="btn peq perigo" data-a="ptRecusar" data-id="' + x.id + '">Recusar</button>') + '</div>'; }).join('')
+        : '<div class="vazio">Nenhuma comunicação aguardando. Tudo em dia.</div>') + '</div></div>' +
+      '<div class="dupla"><form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="ajustarPontos"><h2>Dar ou retirar pontos</h2><div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="flex:1 1 200px">Corretor<select class="inp" id="aj-cor">' + cors.map((p) => '<option value="' + p.id + '">' + esc(p.nome) + '</option>').join('') + '</select></label><label class="campo" style="flex:0 1 130px">Pontos<input class="inp" type="number" id="aj-pts" min="-1000" max="1000" placeholder="Ex.: 5 ou -3" required></label></div><label class="campo">Motivo<input class="inp" id="aj-mot" maxlength="300" placeholder="Ex.: bônus pela venda em equipe" required></label><div class="small muted">Use número negativo para retirar pontos.</div><button type="submit" class="btn pri" style="align-self:flex-start">Lançar</button></form>' +
+      '<div class="cartao"><div class="pad" style="padding:14px 18px;border-bottom:1px solid var(--line)"><h2>Pontos do mês</h2></div><div class="lista">' + S.perfis.filter((p) => p.ativo).map((p) => ({ p, t: somaDe(p.id) })).sort((a, b) => b.t - a.t).map((o) => '<div class="item">' + avatar(o.p, 30) + '<span class="cresce">' + esc(o.p.nome) + selo() + '</span><b>' + o.t + ' pts</b></div>').join('') + '</div></div></div>' +
+      '<div class="cartao"><div class="linha" style="padding:12px 16px;border-bottom:1px solid var(--line);gap:10px"><h2 class="cresce">Histórico</h2><label class="linha small muted" style="gap:8px">Corretor<select class="inp" data-ch="ptFiltro" style="width:auto;height:38px"><option value="">Todos</option>' + S.perfis.map((p) => '<option value="' + p.id + '"' + (f === p.id ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label></div><div class="tab-wrap"><table class="t" style="min-width:720px"><thead><tr><th scope="col">Quando</th><th scope="col">Corretor</th><th scope="col">Ação</th><th scope="col" class="num">Pontos</th><th scope="col">Situação</th><th scope="col"></th></tr></thead><tbody>' +
+      (hist.length ? hist.map((x) => linhaHist(x, true)).join('') : '<tr><td colspan="6" class="muted">Nada ainda.</td></tr>') + '</tbody></table></div></div>' +
+      (ehGestorReal() ? formComunicar.replace('Comunicar ação ao gestor', 'Comunicar uma ação sua').replace('Quando o gestor aprovar', 'Outro gestor aprova') : '');
+  }
+  function janelaPoderes(p) {
+    const tem = (k) => (p.permissoes || []).indexOf(k) >= 0;
+    return () => '<form class="janela" role="dialog" aria-label="Perfil e poderes" data-sub="salvarPoderes" data-id="' + p.id + '"><h2>' + esc(p.nome) + '</h2>' +
+      '<fieldset style="border:0;padding:0;margin:0;display:flex;gap:16px"><legend class="small muted" style="margin-bottom:6px">Perfil</legend><label class="linha" style="gap:6px"><input type="radio" name="pd-papel" value="corretor"' + (p.papel !== 'gestor' ? ' checked' : '') + ' data-ch="pdPapel"> Corretor</label><label class="linha" style="gap:6px"><input type="radio" name="pd-papel" value="gestor"' + (p.papel === 'gestor' ? ' checked' : '') + ' data-ch="pdPapel"> Gestor</label></fieldset>' +
+      '<div id="pd-lista" style="display:' + (p.papel === 'gestor' ? 'flex' : 'none') + ';flex-direction:column;gap:8px"><div class="small muted">O que esse gestor pode fazer:</div>' +
+      PODERES.map((k) => '<label class="linha" style="gap:10px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:8px"><input type="checkbox" class="pd-perm" value="' + k[0] + '"' + (tem(k[0]) ? ' checked' : '') + ' style="margin-top:3px"><span><b>' + k[1] + '</b><div class="small muted">' + k[2] + '</div></span></label>').join('') + '</div>' +
+      '<div class="small muted">Só a conta mestre muda perfis e poderes. Um gestor nunca aprova os próprios pontos.</div>' +
+      '<div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn pri">Salvar</button></div></form>';
+  }
+
+  function cartaoReset() {
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:10px;border-color:#E5B4AE"><h2>Resetar o sistema</h2><div class="small muted">Só a conta mestre vê esta área. O reset apaga dados de verdade e não pode ser desfeito.</div>' +
+      '<div class="linha" style="gap:10px;flex-wrap:wrap"><button type="button" class="btn" data-a="abrirReset" data-k="operacao">Zerar a operação e manter a equipe</button><button type="button" class="btn perigo" data-a="abrirReset" data-k="tudo">Zerar tudo do zero</button></div></div>';
+  }
+  function janelaReset(modo) {
+    const tudo = modo === 'tudo';
+    return () => '<form class="janela" role="dialog" aria-label="Resetar o sistema" data-sub="resetar" data-k="' + modo + '"><h2>' + (tudo ? 'Zerar tudo do zero' : 'Zerar a operação') + '</h2>' +
+      '<div class="aviso erro" style="margin:0">' + (tudo ? 'Apaga todos os clientes, anotações, agenda, tarefas, registros, análises, pontos e o banco de leads, <b>exclui os acessos de todos os corretores e gestores</b> (fica só a sua conta mestre) e volta as etapas e metas ao padrão.' : 'Apaga todos os clientes, anotações, agenda, tarefas, registros, análises, pontos e o banco de leads. <b>Os acessos da equipe continuam</b>: todos entram com o mesmo usuário e senha.') + '</div>' +
+      '<div class="small">Isso não pode ser desfeito. Se tiver dúvida, faça antes uma cópia das informações importantes.</div>' +
+      '<label class="campo">Para confirmar, digite RESETAR<input class="inp" id="rs-conf" autocomplete="off" placeholder="RESETAR"></label>' +
+      '<div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn perigo">' + (tudo ? 'Zerar tudo' : 'Zerar a operação') + '</button></div></form>';
+  }
+
+  // ---------- CONFIG ----------
+  function pgConfig() {
+    const p = lerTema();
+    const op = (v, t, d) => '<button type="button" role="radio" aria-checked="' + (p === v) + '" data-a="setTema" data-k="' + v + '" class="cartao" style="flex:1 1 180px;text-align:left;padding:16px;border:' + (p === v ? '2px solid var(--accent)' : '1px solid var(--line2)') + ';display:flex;flex-direction:column;gap:4px;color:var(--txt)"><b>' + t + '</b><span class="small muted">' + d + '</span></button>';
+    return '<h1>Configurações</h1><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Foto de perfil</h2><div class="linha" style="gap:16px">' + avatar(S.eu, 84) + '<div style="display:flex;flex-direction:column;gap:8px"><label class="btn pri" style="align-self:flex-start">Escolher foto<input type="file" accept="image/*" class="sr" data-ch="foto" data-id="' + S.eu.id + '"></label>' + (S.eu.foto ? '<button type="button" class="btn lnk perigo" data-a="tirarFoto" data-id="' + S.eu.id + '" style="align-self:flex-start;padding:0">Tirar foto</button>' : '') + '<span class="small muted">A foto aparece no menu, no painel e no ranking.</span></div></div></div><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2 id="t-ap">Aparência</h2><div class="small muted">A escolha fica salva neste aparelho.</div><div role="radiogroup" aria-labelledby="t-ap" class="linha">' + op('light', 'Claro', 'Fundo branco-gelo e letras azuis.') + op('dark', 'Escuro', 'Fundo azul-marinho, bom para a noite.') + op('auto', 'Automático', 'Segue o modo do aparelho.') + '</div></div>' +
+      '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;max-width:560px" data-sub="minhaSenha"><h2>Trocar minha senha</h2><label class="campo">Nova senha (mínimo 8 caracteres)<input class="inp" type="password" id="c-senha" autocomplete="new-password" minlength="8" required></label><label class="campo">Repita a nova senha<input class="inp" type="password" id="c-senha2" autocomplete="new-password" minlength="8" required></label><button type="submit" class="btn pri" style="align-self:flex-start">Salvar nova senha</button></form>' +
+      (pode('integracao') ? cartaoBot() : '') + (ehMestre() && ehGestor() ? cartaoReset() : '') +
+      '<div class="cartao pad"><h2>Conta</h2><div class="muted" style="margin-top:6px">' + esc(S.eu.nome) + ' · usuário <span class="mono">' + esc(S.eu.usuario) + '</span> · ' + (ehGestor() ? 'Gestor' : 'Corretor') + '</div><button type="button" class="btn" data-a="sair" style="margin-top:12px">Sair do sistema</button></div>';
+  }
+
+  // ---------- integração BotConversa ----------
+  const urlBot = () => CFG.url + '/rest/v1/rpc/receber_botconversa?apikey=' + encodeURIComponent(CFG.chave);
+  const corpoBot = (nomeAt) => JSON.stringify({ token: S.chaveBot || '', nome: '{{nome}}', telefone: '{{telefone}}', atendente: nomeAt || 'Nome do corretor' }, null, 2);
+  function cartaoBot() {
+    const lin = (t, v, a) => '<div style="display:flex;flex-direction:column;gap:4px"><span class="small muted">' + t + '</span><div class="linha" style="gap:8px;flex-wrap:nowrap"><code class="mono small" style="flex:1;min-width:0;overflow-wrap:anywhere;background:var(--soft2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;white-space:pre-wrap">' + esc(v) + '</code>' + (a ? '<button type="button" class="btn" data-a="copiarBot" data-k="' + a + '">Copiar</button>' : '') + '</div></div>';
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Integração com o BotConversa</h2>' +
+      '<div class="small muted">Quando o BotConversa vincular um cliente a um atendente, o cliente aparece aqui no funil desse corretor, na etapa inicial, com origem BotConversa. Não passa pela roleta. Se o mesmo telefone já existir, o sistema não duplica: só troca o corretor quando o atendente mudar.</div>' +
+      (S.chaveBot ? lin('Endereço (método POST)', urlBot(), 'url') + lin('Corpo da requisição (JSON) — o atendente é o nome do corretor como está na Equipe', corpoBot(), 'corpo') +
+        '<div class="small muted">Nomes aceitos no campo atendente: ' + esc(S.perfis.filter((p) => p.ativo).map((p) => p.nome).join(', ')) + '. Também serve o usuário de login ou só o primeiro nome, se não houver outro igual.</div><div class="small muted">A chave é secreta: use só dentro do BotConversa.</div>'
+        : '<button type="button" class="btn" data-a="verBot" style="align-self:flex-start">Mostrar dados da integração</button>') + '</div>';
+  }
+
+  // ---------- recorte da foto ----------
+  const RC = 300;
+  function desenharRecorte(cv, final) {
+    const r = S.recorte; cv = cv || document.getElementById('rc-canvas'); if (!r || !cv) return;
+    const W = cv.width, k = W / RC, ctx = cv.getContext('2d');
+    const s0 = Math.max(RC / r.img.width, RC / r.img.height), s = s0 * r.z;
+    const w = r.img.width * s, h = r.img.height * s;
+    const mx = Math.max(0, (w - RC) / 2), my = Math.max(0, (h - RC) / 2);
+    r.x = Math.max(-mx, Math.min(mx, r.x)); r.y = Math.max(-my, Math.min(my, r.y));
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, W);
+    ctx.drawImage(r.img, (RC / 2 - w / 2 + r.x) * k, (RC / 2 - h / 2 + r.y) * k, w * k, h * k);
+    if (!final) { ctx.fillStyle = 'rgba(10,16,40,.55)'; ctx.beginPath(); ctx.rect(0, 0, W, W); ctx.arc(W / 2, W / 2, W / 2 - 2, 0, Math.PI * 2, true); ctx.fill('evenodd'); ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(W / 2, W / 2, W / 2 - 2, 0, Math.PI * 2); ctx.stroke(); }
+  }
+  const janelaRecorte = () => '<div class="janela" role="dialog" aria-label="Ajustar a foto de perfil" style="width:min(400px,calc(100% - 32px))"><h2>Ajustar a foto</h2><div class="small muted">Arraste a foto para enquadrar dentro do círculo e use o controle para aproximar ou afastar.</div>' +
+    '<canvas id="rc-canvas" width="600" height="600" style="width:300px;height:300px;max-width:100%;align-self:center;border-radius:12px;touch-action:none;cursor:grab;background:#fff;border:1px solid var(--line)" aria-label="Área de recorte"></canvas>' +
+    '<label class="campo">Aproximar<input type="range" id="rc-zoom" min="1" max="4" step="0.01" value="' + (S.recorte ? S.recorte.z : 1) + '" data-in="rcZoom"></label>' +
+    '<div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="button" class="btn pri" data-a="salvarRecorte">Salvar foto</button></div></div>';
+  document.addEventListener('pointerdown', (ev) => {
+    if (!ev.target || ev.target.id !== 'rc-canvas' || !S.recorte) return;
+    const cv = ev.target, esc2 = RC / cv.getBoundingClientRect().width; let px = ev.clientX, py = ev.clientY;
+    cv.setPointerCapture(ev.pointerId); cv.style.cursor = 'grabbing';
+    const mv = (e) => { S.recorte.x += (e.clientX - px) * esc2; S.recorte.y += (e.clientY - py) * esc2; px = e.clientX; py = e.clientY; desenharRecorte(); };
+    const up = () => { cv.style.cursor = 'grab'; cv.removeEventListener('pointermove', mv); cv.removeEventListener('pointerup', up); cv.removeEventListener('pointercancel', up); };
+    cv.addEventListener('pointermove', mv); cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  });
+  document.addEventListener('wheel', (ev) => {
+    if (!ev.target || ev.target.id !== 'rc-canvas' || !S.recorte) return;
+    ev.preventDefault(); S.recorte.z = Math.max(1, Math.min(4, S.recorte.z * (ev.deltaY < 0 ? 1.06 : 0.94))); const z = document.getElementById('rc-zoom'); if (z) z.value = S.recorte.z; desenharRecorte();
+  }, { passive: false });
+
+  // ---------- janelas ----------
+  function janelaNovoCliente() {
+    return () => '<form class="janela" role="dialog" aria-label="Novo cliente" data-sub="salvarCliente"><h2>Novo cliente</h2><label class="campo">Nome<input class="inp" id="c-nome" required maxlength="120"></label><label class="campo">Telefone (com DDD)<input class="inp" id="c-tel" inputmode="tel" placeholder="82 99999-0000"></label>' +
+      '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">Origem<select class="inp" id="c-origem">' + ORIGENS.map((o) => '<option>' + o + '</option>').join('') + '</select></label><label class="campo cresce">Empreendimento<input class="inp" id="c-emp"></label></div>' +
+      (ehGestor() ? '<label class="campo">Corretor<select class="inp" id="c-cor">' + S.perfis.filter((p) => p.ativo).map((p) => '<option value="' + p.id + '">' + esc(p.nome) + '</option>').join('') + '</select></label>' : '') +
+      '<div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn pri">Salvar</button></div></form>';
+  }
+  function janelaEtapas() {
+    return () => { const ord = etapasOrd(); const meio = ord.filter((e) => e.tipo === 'normal');
+      return '<div class="janela larga" role="dialog" aria-label="Etapas do funil"><div class="linha"><h2 class="cresce">Etapas do funil</h2><button type="button" class="btn pri" data-a="fecharModal">Concluir</button></div><div class="small muted">Crie, renomeie, mude a cor, a ordem e o prazo de retorno. Novo, Concluído e Encerrado são fixas: o sistema usa essas três para contatos novos, vendas e a regra de encerramento.</div>' +
+        '<div class="dados">' + ord.map((e) => { const fixa = e.tipo !== 'normal'; const k = meio.indexOf(e); const n = S.clientes.filter((c) => c.etapa_id === e.id).length;
+          return '<div style="flex-wrap:wrap;align-items:center;border-left:5px solid ' + e.cor + '"><div class="linha" style="gap:6px;width:96px">' + (!fixa && k > 0 ? '<button type="button" class="btn peq" data-a="ordemEtapa" data-id="' + e.id + '" data-k="-1" aria-label="Mover ' + esc(e.nome) + ' para a esquerda">←</button>' : '') + (!fixa && k < meio.length - 1 ? '<button type="button" class="btn peq" data-a="ordemEtapa" data-id="' + e.id + '" data-k="1" aria-label="Mover ' + esc(e.nome) + ' para a direita">→</button>' : '') + (fixa ? '<span class="chip" style="background:var(--soft);color:var(--muted)">Fixa</span>' : '') + '</div>' +
+            '<input class="inp" style="flex:1 1 180px;height:40px" value="' + esc(e.nome) + '" maxlength="28" aria-label="Nome da etapa" data-ch="nomeEtapa" data-id="' + e.id + '">' +
+            '<select class="inp" style="width:140px;height:40px" aria-label="Cor" data-ch="corEtapa" data-id="' + e.id + '">' + PAL.map((p) => '<option value="' + p[1] + '"' + (p[1] === e.cor ? ' selected' : '') + '>' + p[0] + '</option>').join('') + (PAL.some((p) => p[1] === e.cor) ? '' : '<option value="' + e.cor + '" selected>Atual</option>') + '</select>' +
+            '<label class="linha small muted" style="gap:6px">Retorno em<input class="inp" type="number" min="0" max="60" style="width:70px;height:40px" value="' + (e.prazo_dias == null ? '' : e.prazo_dias) + '" placeholder="—" data-ch="prazoEtapa" data-id="' + e.id + '">dias</label>' +
+            '<span class="small muted" style="width:80px">' + n + ' cliente(s)</span>' + (!fixa ? '<button type="button" class="btn peq perigo" data-a="apagarEtapa" data-id="' + e.id + '">Excluir</button>' : '<span style="width:64px"></span>') + '</div>'; }).join('') + '</div>' +
+        '<form class="linha" style="gap:8px;background:var(--soft2);border:1px dashed var(--line2);border-radius:10px;padding:12px" data-sub="novaEtapa"><b>Nova etapa</b><label class="sr" for="ne-nome">Nome</label><input class="inp" id="ne-nome" maxlength="28" placeholder="Ex.: Proposta enviada" style="flex:1 1 200px"><label class="sr" for="ne-cor">Cor</label><select class="inp" id="ne-cor" style="width:140px">' + PAL.map((p) => '<option value="' + p[1] + '"' + (p[0] === 'Roxo' ? ' selected' : '') + '>' + p[0] + '</option>').join('') + '</select><button type="submit" class="btn pri">Adicionar etapa</button></form></div>'; };
+  }
+
+  // ---------- ações ----------
+  const A = {
+    tema: () => { aplicarTema(temaAtual() === 'dark' ? 'light' : 'dark'); render(); },
+    setTema: (el) => { aplicarTema(el.dataset.k); render(); },
+    verSenha: () => { S.login.ver = !S.login.ver; const u = document.getElementById('usuario'); const v = u ? u.value : ''; render(); const u2 = document.getElementById('usuario'); if (u2) u2.value = v; },
+    esqueci: () => { S.login.esqueci = !S.login.esqueci; render(); },
+    sair: async () => { clearTimeout(loteSalvaTimer); loteLimparLocal(); await sb.auth.signOut(); S.sel = null; S.modal = null; location.hash = ''; },
+    menu: () => { if (celular()) S.menu = !S.menu; else { S.recolhido = false; salvarRecolhido(); } render(); },
+    esconderMenu: () => { if (celular()) S.menu = false; else { S.recolhido = true; salvarRecolhido(); } render(); },
+    fecharMenu: (el) => { const estava = S.menu; S.menu = false; S.sel = null; if (estava && el && el.getAttribute('href') === location.hash) render(); },
+    sino: () => { S.sino = !S.sino; render(); },
+    sdHoras: (el) => { SD().horas = el.dataset.k.split(','); redesenharIntel(); },
+    sdHoraMais: () => { const hs = horasLote(); const ult = hs[hs.length - 1] || '09:00'; const h = Math.min(20, +ult.slice(0, 2) + 2); hs.push(two(h) + ':00'); redesenharIntel(); },
+    sdHoraTirar: (el) => { const hs = horasLote(); hs.splice(+el.dataset.k, 1); redesenharIntel(); },
+    sdPreset: (el) => { const sd = SD(); const P = planoDist(); sd.qtd = String(P.qtd || Math.min(P.vagas, P.pool.length)); sd.preset = el.dataset.k; sd.cotas = null; redesenharIntel(); },
+    novoLote: () => { loteGravar(null); S.nova.lista = ''; S.dist = null; render(); },
+    modo: () => { S.modoCor = !S.modoCor; try { localStorage.setItem('eleva-modo', S.modoCor ? 'corretor' : 'gestor'); } catch (e) { /* sem armazenamento */ } S.sino = false; S.menu = false; S.sel = null; const alvo = S.modoCor ? '#/inicio' : '#/painel'; if (location.hash === alvo) render(); else location.hash = alvo; toast(S.modoCor ? 'Você está no modo corretor.' : 'Você voltou ao modo gestor.'); },
+    fecharSino: () => { S.sino = false; S.menu = false; S.sel = null; },
+    atualizar: () => recarregar(false),
+    fecharModal: () => { if (S.recorte) { URL.revokeObjectURL(S.recorte.url); S.recorte = null; } S.modal = null; render(); },
+    salvarRecorte: async (el) => {
+      const r = S.recorte; if (!r) return; el.disabled = true; el.textContent = 'Salvando…';
+      const T = 256, cv = document.createElement('canvas'); cv.width = T; cv.height = T;
+      desenharRecorte(cv, true);
+      const dados = cv.toDataURL('image/jpeg', 0.85);
+      try { ok(await sb.rpc('definir_foto', { p_id: r.id, p_foto: dados })); const p = perfil(r.id); if (p) p.foto = dados; if (r.id === S.eu.id) S.eu.foto = dados; URL.revokeObjectURL(r.url); S.recorte = null; S.modal = null; render(); toast('Foto atualizada.'); }
+      catch (e) { el.disabled = false; el.textContent = 'Salvar foto'; toast(msgErro(e), true); }
+    },
+    receber: async () => { const v = !S.eu.recebe_contatos; try { ok(await sb.rpc('ajustar_corretor', { p_id: S.eu.id, p_recebe: v, p_limite: null })); S.eu.recebe_contatos = v; const p = perfil(S.eu.id); if (p) p.recebe_contatos = v; render(); toast(v ? 'Você voltou para a roleta.' : 'Você saiu da roleta.'); } catch (e) { toast(msgErro(e), true); } },
+    regMais: (el) => { S.reg[el.dataset.k]++; render(); },
+    regMenos: (el) => { S.reg[el.dataset.k] = Math.max(0, S.reg[el.dataset.k] - 1); render(); },
+    salvarReg: async () => { try { const r = await sb.from('registros').upsert({ corretor_id: S.eu.id, dia: hoje(), ligacoes: S.reg.ligacoes, whatsapp: S.reg.whatsapp, instagram: S.reg.instagram }, { onConflict: 'corretor_id,dia' }).select().single(); const d = ok(r); S.registros = S.registros.filter((x) => !(x.corretor_id === S.eu.id && x.dia === d.dia)).concat([d]); S.reg.salvo = true; render(); toast('Dia registrado.'); } catch (e) { toast(msgErro(e), true); } },
+    abrirCliente: (el) => { if (Date.now() - arrasto.fim < 400) return; const id = +el.dataset.cid; S.sel = id; S.modal = null; if (!S.notas[id]) carregarNotas(id); render(); if (location.hash.indexOf('funil') < 0) location.hash = '#/funil'; },
+    fecharCliente: () => { S.sel = null; render(); },
+    limparFiltros: () => { S.f.busca = ''; S.f.origem = ''; S.f.etiqueta = ''; S.f.corretor = ''; render(); },
+    fecharBloqueio: () => { S.bloqueio = ''; render(); },
+    novoCliente: () => { S.modal = janelaNovoCliente(); render(); const el = document.getElementById('c-nome'); if (el) el.focus(); },
+    etapas: () => { S.modal = janelaEtapas(); render(); },
+    mover: (el) => { if (el.getAttribute('aria-disabled') === 'true') { const c = S.clientes.find((x) => x.id === S.sel); moverCliente(c.id, +el.dataset.eid); return; } moverCliente(S.sel, +el.dataset.eid); },
+    tentar: async (el) => {
+      const c = S.clientes.find((x) => x.id === S.sel); if (!c) return;
+      const k = el.dataset.k; const campo = k === 'whatsapp' ? 'tentou_whatsapp' : 'tentou_ligacao';
+      const novo = etapaTipo('novo'); const campos = { [campo]: true };
+      let txt = k === 'whatsapp' ? 'Tentativa por WhatsApp.' : 'Tentativa por ligação.';
+      if (novo && c.etapa_id === novo.id) { const prox = etapasOrd().find((e) => e.tipo === 'normal'); if (prox) { campos.etapa_id = prox.id; campos.retorno_em = prox.prazo_dias == null ? null : addDias(hoje(), prox.prazo_dias); txt += ' Etapa: ' + novo.nome + ' para ' + prox.nome + '.'; } }
+      try { await atualizarCliente(c.id, campos, txt); render(); } catch (e) { toast(msgErro(e), true); }
+    },
+    adiar: async () => { const c = S.clientes.find((x) => x.id === S.sel); try { await atualizarCliente(c.id, { retorno_em: addDias(c.retorno_em < hoje() ? hoje() : c.retorno_em, 1) }, 'Retorno adiado em 1 dia.'); render(); } catch (e) { toast(msgErro(e), true); } },
+    semRetorno: async () => { try { await atualizarCliente(S.sel, { retorno_em: null }, 'Retorno retirado.'); render(); } catch (e) { toast(msgErro(e), true); } },
+    etiqueta: async (el) => { const c = S.clientes.find((x) => x.id === S.sel); const t = el.dataset.t; const on = (c.etiquetas || []).indexOf(t) >= 0; try { await atualizarCliente(c.id, { etiquetas: on ? c.etiquetas.filter((x) => x !== t) : (c.etiquetas || []).concat([t]) }); render(); } catch (e) { toast(msgErro(e), true); } },
+    excluirCliente: async () => { const c = S.clientes.find((x) => x.id === S.sel); if (!confirm('Excluir ' + c.nome + ' e todo o histórico? Não dá para desfazer.')) return; try { ok(await sb.from('clientes').delete().eq('id', c.id)); S.clientes = S.clientes.filter((x) => x.id !== c.id); S.sel = null; render(); toast('Cliente excluído.'); } catch (e) { toast(msgErro(e), true); } },
+    concluir: async (el) => {
+      const id = +el.dataset.id; const t = el.dataset.tipo;
+      try {
+        if (t === 'ret') { await atualizarCliente(id, { retorno_em: null }, 'Retorno feito.'); toast('Retorno marcado como feito. Defina o próximo no cliente, se precisar.'); }
+        else if (t === 'comp') { const c = S.compromissos.find((x) => x.id === id); const r = await sb.from('compromissos').update({ feito: !c.feito }).eq('id', id).select().single(); Object.assign(c, ok(r)); }
+        else { const x = S.tarefas.find((y) => y.id === id); const r = await sb.from('tarefas').update({ feito: !x.feito }).eq('id', id).select().single(); Object.assign(x, ok(r)); }
+        render();
+      } catch (e) { toast(msgErro(e), true); }
+    },
+    bancoPag: async (el) => { S.bancoPag = Math.max(1, +el.dataset.k || 1); await carregarBanco(); render(); window.scrollTo(0, 0); },
+    puxarLead: async (el) => {
+      el.disabled = true;
+      try { const r = await sb.rpc('puxar_lead', { p_id: +el.dataset.id }); ok(r); await recarregar(true); render(); toast(r.data ? 'Atribuído a você! O cliente já está no seu funil, na etapa inicial.' : 'Esse contato já era cliente de alguém da equipe. Ele foi retirado do banco para não duplicar.', !r.data); }
+      catch (e) { toast(msgErro(e), true); await recarregar(true); render(); }
+    },
+    salvarMaxPuxar: async () => {
+      const v = Math.max(0, parseInt(val('bc-max'), 10) || 0);
+      try { S.cfg = ok(await sb.from('config_eleva').update({ max_puxar_dia: v }).eq('id', 1).select().single()); render(); toast('Limite de puxadas salvo: ' + v + ' por dia.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    filaAgora: async () => {
+      if (!confirm('Soltar agora todos os contatos programados pela roleta?')) return;
+      try { ok(await sb.from('leads_fila').update({ liberar_em: new Date().toISOString() }).eq('status', 'aguardando').eq('destino', 'roleta')); const r = await sb.rpc('liberar_fila'); ok(r); await recarregar(true); await carregarFila(); render(); toast(r.data + ' contato(s) entregues agora.' + ((S.fila || []).some((f) => f.destino === 'roleta') ? ' O restante espera vaga no limite dos corretores.' : '')); } catch (e) { toast(msgErro(e), true); }
+    },
+    filaDevolver: async () => {
+      const itens = (S.fila || []).filter((f) => f.destino === 'roleta'); if (!itens.length) return;
+      if (!confirm('Devolver ' + itens.length + ' contato(s) programados para o banco de leads?')) return;
+      try { ok(await sb.from('leads_fila').update({ destino: 'banco', liberar_em: null }).eq('status', 'aguardando').eq('destino', 'roleta')); await carregarFila(); await carregarBanco(); render(); toast(itens.length + ' contato(s) voltaram para o banco.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    esvaziarBanco: async () => {
+      const n = contatosBanco().length; if (!n) return;
+      if (!confirm('Apagar os ' + n + ' contatos represados no banco de leads? Isso não pode ser desfeito.')) return;
+      try { ok(await sb.from('leads_fila').delete().eq('status', 'aguardando').eq('destino', 'banco')); await carregarFila(); await carregarBanco(); render(); toast('Banco de leads esvaziado.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    addColados: async () => {
+      const lista = lerListaCru(val('d-lista')); if (!lista.length) { toast('Cole pelo menos um contato: nome; telefone.', true); return; }
+      try { const r = await adicionarAoBanco(lista, val('d-origem') || 'Lista'); S.dist = { msg: r.novos + ' contato(s) entraram no banco de leads.' + (r.repetidos ? ' ' + r.repetidos + ' já estavam no banco.' : '') + (r.noSistema ? ' ' + r.noSistema + ' já são clientes.' : '') }; render(); } catch (e) { toast(msgErro(e), true); }
+    },
+
+    verLista: () => { S.verLista = true; render(); },
+    abrirReset: (el) => { S.modal = janelaReset(el.dataset.k); render(); },
+    poderes: (el) => { const p = perfil(el.dataset.id); if (p) { S.modal = janelaPoderes(p); render(); } },
+    comunicarCliente: (el) => { S.ptCliente = +el.dataset.id; S.sel = null; location.hash = '#/pontos'; render(); },
+    ptAprovar: async (el) => {
+      const id = +el.dataset.id; const x = S.pontos.find((y) => y.id === id); if (!x) return;
+      const inp = document.getElementById('pt-val-' + id); const v = inp ? parseInt(inp.value, 10) : x.pontos;
+      try { const r = ok(await sb.from('pontos').update({ status: 'aprovado', pontos: isNaN(v) ? x.pontos : v, motivo: null }).eq('id', id).select().single()); Object.assign(x, r); await carregarRanking(); render(); toast('Aprovado: ' + (r.pontos > 0 ? '+' : '') + r.pontos + ' para ' + nomeDe(r.corretor_id).split(' ')[0] + '.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    ptRecusar: async (el) => {
+      const id = +el.dataset.id; const x = S.pontos.find((y) => y.id === id); if (!x) return; const m = (document.getElementById('pt-mot-' + id) || {}).value || '';
+      try { const r = ok(await sb.from('pontos').update({ status: 'recusado', motivo: m.trim() || null }).eq('id', id).select().single()); Object.assign(x, r); render(); toast('Comunicação recusada.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    ptRetirar: async (el) => {
+      const id = +el.dataset.id; const x = S.pontos.find((y) => y.id === id); if (!x) return; if (!confirm('Retirar os ' + x.pontos + ' pontos de ' + nomeDe(x.corretor_id) + '?')) return;
+      try { const r = ok(await sb.from('pontos').update({ status: 'recusado', motivo: 'Pontos retirados pelo gestor' }).eq('id', id).select().single()); Object.assign(x, r); await carregarRanking(); render(); toast('Pontos retirados.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    editarMetas: () => { S.modal = janelaMetas(); render(); },
+    calMes: (el) => { const cal = CAL(); const [y, m] = cal.mes.split('-').map(Number); const d = new Date(y, m - 1 + (+el.dataset.k), 1); cal.mes = isoDe(d).slice(0, 7); cal.dia = cal.mes === hoje().slice(0, 7) ? hoje() : isoDe(d); render(); },
+    calHoje: () => { const cal = CAL(); cal.mes = hoje().slice(0, 7); cal.dia = hoje(); render(); },
+    calDia: (el, ev) => { if (ev && ev.target.closest('.cal-ev')) return; CAL().dia = el.dataset.k; render(); },
+    abrirComp: (el) => { const c = S.compromissos.find((x) => x.id === +el.dataset.id); if (!c) return; CAL().dia = isoDe(new Date(c.quando)); S.modal = janelaComp(c); render(); },
+    novoCompDia: (el) => { CAL().dia = el.dataset.k || CAL().dia; S.modal = janelaComp(null); render(); const t = document.getElementById('cp-tit'); if (t) t.focus(); },
+    apagarComp: async (el) => { const id = +el.dataset.id; if (!confirmarApagar()) return; try { ok(await sb.from('compromissos').delete().eq('id', id)); S.compromissos = S.compromissos.filter((x) => x.id !== id); S.modal = null; render(); toast('Compromisso apagado.'); } catch (e) { toast(msgErro(e), true); } },
+    anSit: (el) => { S.f.anSit = el.dataset.k; render(); },
+    novaAnalise: () => { S.modal = janelaAnalise(null); render(); const el = document.getElementById('a-nome'); if (el) el.focus(); },
+    editarAnalise: (el) => { const a = S.analises.find((x) => x.id === +el.dataset.id); if (a) { S.modal = janelaAnalise(a); render(); } },
+    apagarAnalise: async (el) => { const id = +el.dataset.id; if (!confirm('Apagar esta análise?')) return; try { ok(await sb.from('analises').delete().eq('id', id)); S.analises = S.analises.filter((x) => x.id !== id); S.modal = null; render(); } catch (e) { toast(msgErro(e), true); } },
+    roleta: async (el) => { const p = perfil(el.dataset.id); const v = !p.recebe_contatos; try { ok(await sb.rpc('ajustar_corretor', { p_id: p.id, p_recebe: v, p_limite: p.limite_dia })); p.recebe_contatos = v; render(); } catch (e) { toast(msgErro(e), true); } },
+    novaSenha: async (el) => { const p = perfil(el.dataset.id); if (!confirm('Gerar uma senha nova para ' + p.nome + '? A senha atual deixa de funcionar.')) return; const s = gerarSenha(); try { ok(await sb.rpc('redefinir_senha', { p_id: p.id, p_senha: s })); p.trocar_senha = true; S.emitido = { titulo: 'Nova senha gerada para ' + p.nome, usuario: p.usuario, senha: s, msg: msgAcesso(p.nome, p.usuario, s) }; render(); window.scrollTo(0, 0); } catch (e) { toast(msgErro(e), true); } },
+    excluirAcesso: async (el) => {
+      const p = perfil(el.dataset.id); if (!p || p.id === S.eu.id) return;
+      if (!confirm('Excluir o acesso de ' + p.nome + ' (' + p.usuario + ') de vez? Ele nunca mais entra e isso não pode ser desfeito. Se só quer impedir a entrada por um tempo, use Bloquear.')) return;
+      try { ok(await sb.rpc('excluir_acesso', { p_id: p.id })); S.perfis = S.perfis.filter((x) => x.id !== p.id); render(); toast('Acesso excluído.'); }
+      catch (e) { const m = String((e && e.message) || e); toast(/foreign key|violates|clientes|compromissos/i.test(m) ? 'Este usuário ainda tem clientes ou compromissos. Passe-os para outro corretor ou use Bloquear.' : /Could not find the function|excluir_acesso/i.test(m) ? 'Falta ativar a exclusão no banco de dados (rodar o arquivo SQL uma vez).' : msgErro(e), true); }
+    },
+    ativo: async (el) => { const p = perfil(el.dataset.id); const v = !p.ativo; if (!v && !confirm('Bloquear o acesso de ' + p.nome + '? O histórico continua guardado.')) return; try { ok(await sb.rpc('definir_ativo', { p_id: p.id, p_ativo: v })); p.ativo = v; render(); toast(v ? 'Acesso liberado.' : 'Acesso bloqueado.'); } catch (e) { toast(msgErro(e), true); } },
+    tirarFoto: async (el) => { const id = el.dataset.id; try { ok(await sb.rpc('definir_foto', { p_id: id, p_foto: null })); const p = perfil(id); if (p) p.foto = null; if (id === S.eu.id) S.eu.foto = null; render(); } catch (e) { toast(msgErro(e), true); } },
+    verBot: async () => { const r = await sb.rpc('chave_botconversa'); if (r.error) { toast('Não deu para carregar a integração. Rode a atualização do banco.', true); return; } S.chaveBot = r.data; render(); },
+    copiarBot: async (el) => { try { await navigator.clipboard.writeText(el.dataset.k === 'url' ? urlBot() : corpoBot()); toast('Copiado.'); } catch (e) { toast('Não deu para copiar. Selecione o texto e copie.', true); } },
+    copiarMsg: async () => { try { await navigator.clipboard.writeText(S.emitido.msg); toast('Mensagem copiada.'); } catch (e) { toast('Não deu para copiar. Selecione o texto e copie.', true); } },
+    fecharEmitido: () => { S.emitido = null; render(); },
+    ordemEtapa: async (el) => {
+      const meio = etapasOrd().filter((e) => e.tipo === 'normal'); const i = meio.findIndex((e) => e.id === +el.dataset.id); const j = i + (+el.dataset.k);
+      if (j < 0 || j >= meio.length) return; const a = meio[i], b = meio[j];
+      try { await Promise.all([sb.from('etapas').update({ ordem: b.ordem }).eq('id', a.id), sb.from('etapas').update({ ordem: a.ordem }).eq('id', b.id)]); const t = a.ordem; a.ordem = b.ordem; b.ordem = t; if (a.ordem === b.ordem) { b.ordem += (+el.dataset.k); await sb.from('etapas').update({ ordem: b.ordem }).eq('id', b.id); } render(); } catch (e) { toast(msgErro(e), true); }
+    },
+    apagarEtapa: async (el) => { const e = etapa(+el.dataset.id); const n = S.clientes.filter((c) => c.etapa_id === e.id).length; if (n) { toast('A etapa ' + e.nome + ' tem ' + n + ' cliente(s). Mova antes de excluir.', true); return; } if (!confirm('Excluir a etapa ' + e.nome + '?')) return; try { ok(await sb.from('etapas').delete().eq('id', e.id)); S.etapas = S.etapas.filter((x) => x.id !== e.id); render(); } catch (er) { toast(msgErro(er), true); } }
+  };
+
+  const CH = {
+    per: async (el) => { S.f.per = el.value; render(); await carregarRanking(); render(); },
+    anPer: (el) => { S.f.anPer = el.value; render(); },
+    anCorretor: (el) => { S.f.anCorretor = el.value; render(); },
+    agCorretor: (el) => { S.f.agCorretor = el.value; render(); },
+    origem: (el) => { S.f.origem = el.value; render(); },
+    etiqueta: (el) => { S.f.etiqueta = el.value; render(); },
+    corretor: (el) => { S.f.corretor = el.value; render(); },
+    moverPara: (el) => moverCliente(S.sel, +el.value),
+    trocarCorretor: async (el) => { const p = perfil(el.value); try { await atualizarCliente(S.sel, { corretor_id: el.value }, 'Cliente passado para ' + (p ? p.nome : '') + '.'); render(); } catch (e) { toast(msgErro(e), true); } },
+    retorno: async (el) => { try { await atualizarCliente(S.sel, { retorno_em: el.value || null }, el.value ? 'Retorno marcado para ' + fmtD(dataDe(el.value)) + '.' : 'Retorno retirado.'); render(); } catch (e) { toast(msgErro(e), true); } },
+    limite: async (el) => { const p = perfil(el.dataset.id); const v = Math.max(0, Math.min(500, parseInt(el.value, 10) || 0)); try { ok(await sb.rpc('ajustar_corretor', { p_id: p.id, p_recebe: p.recebe_contatos, p_limite: v })); p.limite_dia = v; toast('Limite de ' + p.nome.split(' ')[0] + ': ' + v + ' por dia.'); } catch (e) { toast(msgErro(e), true); } },
+    csvTrocar: (el) => { const f = el.files && el.files[0]; if (!f) return; const n = contatosBanco().length; if (!confirm('Substituir a lista? Os ' + n + ' contatos que ainda estão no banco serão apagados e entram os da planilha nova. Os já distribuídos continuam com os corretores.')) { el.value = ''; return; } S.trocarLista = true; CH.csv(el); },
+    csv: async (el) => {
+      const f = el.files && el.files[0]; el.value = ''; if (!f) return;
+      const nomeArq = f.name.toLowerCase();
+      const aplicar = (lista) => {
+        if (!lista.length) { toast('Não encontrei contatos nessa planilha. Confira se há colunas de nome e telefone.', true); return; }
+        const trocar = S.trocarLista; S.trocarLista = false;
+        toast((trocar ? 'Substituindo a lista: ' : 'Enviando ') + lista.length + ' contatos para o banco de leads…');
+        (trocar ? Promise.resolve().then(async () => { const rr = await sb.from('leads_fila').delete().eq('status', 'aguardando').eq('destino', 'banco'); if (rr.error) throw rr.error; }) : Promise.resolve()).then(() => adicionarAoBanco(lista, val('d-origem') || 'Lista')).then((r) => { S.sd = null; S.dist = { msg: (trocar ? 'Lista substituída. ' : '') + r.novos + ' contato(s) entraram no banco de leads.' + (r.repetidos ? ' ' + r.repetidos + ' estavam repetidos.' : '') + (r.noSistema ? ' ' + r.noSistema + ' já são clientes no sistema (ficaram de fora).' : '') }; render(); }).catch((e) => toast(/leads_fila|exist|relation/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para o banco de leads.' : msgErro(e), true));
+      };
+      try {
+        const buf = await f.arrayBuffer(); const b = new Uint8Array(buf.slice(0, 8));
+        const zip = b[0] === 0x50 && b[1] === 0x4B; const ole = b[0] === 0xD0 && b[1] === 0xCF && b[2] === 0x11 && b[3] === 0xE0;
+        if (ole) { toast('Esse é o formato antigo do Excel (.xls). Abra no Excel e use "Salvar como" > Pasta de Trabalho do Excel (.xlsx) ou CSV.', true); return; }
+        if (zip) {
+          if (/\.numbers$/.test(nomeArq)) { toast('Arquivo do Numbers: use Arquivo > Exportar para > Excel (.xlsx) ou CSV.', true); return; }
+          let lista = []; let falha = '';
+          try { lista = linhasParaContatos(await lerXlsxProprio(buf)); } catch (e1) { falha = String((e1 && e1.message) || e1); console.error('leitor proprio', e1); }
+          if (!lista.length) {
+            try {
+              if (!window.readXlsxFile) await new Promise((ok2, erro) => { const sc = document.createElement('script'); sc.src = 'ler-planilha.js?v=1'; sc.onload = ok2; sc.onerror = () => erro(new Error('leitor não carregou')); document.head.appendChild(sc); });
+              const res = await Promise.race([window.readXlsxFile(new Blob([buf])), new Promise((x, erro) => setTimeout(() => erro(new Error('tempo esgotado')), 20000))]);
+              const abas = Array.isArray(res) && res.length && res[0] && res[0].data ? res : [{ data: res }];
+              abas.forEach((a) => { if (!lista.length) lista = linhasParaContatos(a.data || []); });
+            } catch (e2) { falha += ' / ' + String((e2 && e2.message) || e2); console.error('leitor 2', e2); }
+          }
+          if (!lista.length && falha) { toast('Não consegui ler essa planilha (' + falha.slice(0, 120) + '). Tente salvar como CSV e carregar de novo.', true); return; }
+          aplicar(lista); return;
+        }
+        let txt = new TextDecoder('utf-8').decode(buf);
+        if (txt.indexOf('\uFFFD') >= 0) txt = new TextDecoder('windows-1252').decode(buf);
+        if (pareceBinario(txt)) { toast('Esse arquivo não é uma planilha que eu consiga ler. Salve como Excel (.xlsx) ou CSV e carregue de novo.', true); return; }
+        aplicar(lerLista(txt.replace(/^\uFEFF/, '')));
+      } catch (e) { toast('Não consegui abrir essa planilha. Tente salvar como .xlsx ou CSV e carregar de novo.', true); }
+    },
+    ptFiltro: (el) => { S.ptFiltro = el.value; render(); },
+    pdPapel: (el) => { const l = document.getElementById('pd-lista'); if (l) l.style.display = el.value === 'gestor' ? 'flex' : 'none'; },
+    sdEmp: (el) => { SD().emp = el.value; SD().cotas = null; redesenharIntel(); },
+    sdDe: (el) => { SD().de = el.value; SD().cotas = null; redesenharIntel(); },
+    sdAte: (el) => { SD().ate = el.value; SD().cotas = null; redesenharIntel(); },
+    sdQtd: (el) => { const sd = SD(); sd.qtd = el.value === '' ? '' : String(Math.max(0, parseInt(el.value, 10) || 0)); sd.cotas = null; redesenharIntel(); },
+    sdGran: (el) => { const sd = SD(); const P = planoDist(); sd.qtd = String(P.qtd); sd.gran = el.value; sd.cotas = null; redesenharIntel(); },
+    sdCota: (el) => { const sd = SD(); const P = planoDist(); if (!sd.cotas) sd.cotas = Object.assign({}, P.cot); sd.cotas[el.dataset.k] = Math.max(0, parseInt(el.value, 10) || 0); redesenharIntel(); },
+    sdModoHora: (el) => { SD().modoHora = el.value; redesenharIntel(); },
+    sdHora: (el) => { const hs = horasLote(); hs[+el.dataset.k] = el.value || hs[+el.dataset.k]; redesenharIntel(); },
+    sdHIni: (el) => { SD().hIni = el.value || '08:00'; redesenharIntel(); },
+    sdHFim: (el) => { SD().hFim = el.value || '18:00'; redesenharIntel(); },
+    sdDestino: (el) => { SD().destino = el.value; SD().qtd = ''; SD().cotas = null; render(); },
+    sdPular: (el) => { SD().pular = el.checked; SD().cotas = null; redesenharIntel(); },
+    foto: (el) => {
+      const f = el.files && el.files[0]; if (!f) return; const id = el.dataset.id;
+      if (!/^image\//.test(f.type) && !/\.(heic|heif)$/i.test(f.name)) { toast('Escolha um arquivo de imagem.', true); return; }
+      const img = new Image(); const url = URL.createObjectURL(f);
+      el.value = '';
+      img.onload = () => { S.recorte = { id, img, url, z: 1, x: 0, y: 0 }; S.modal = janelaRecorte; render(); };
+      img.onerror = () => { URL.revokeObjectURL(url); toast(/heic|heif/i.test(f.type + f.name) ? 'Essa foto está no formato HEIC (do iPhone), que o navegador não abre. Tire um print da foto ou salve como JPG e tente de novo.' : 'Não deu para abrir essa imagem. Tente uma foto em JPG ou PNG.', true); };
+      img.src = url;
+    },
+    nomeEtapa: async (el) => { const v = el.value.trim(); if (!v) return; try { ok(await sb.from('etapas').update({ nome: v }).eq('id', +el.dataset.id)); etapa(+el.dataset.id).nome = v; render(); } catch (e) { toast(msgErro(e), true); } },
+    corEtapa: async (el) => { try { ok(await sb.from('etapas').update({ cor: el.value }).eq('id', +el.dataset.id)); etapa(+el.dataset.id).cor = el.value; render(); } catch (e) { toast(msgErro(e), true); } },
+    prazoEtapa: async (el) => { const v = el.value === '' ? null : Math.max(0, Math.min(60, parseInt(el.value, 10) || 0)); try { ok(await sb.from('etapas').update({ prazo_dias: v }).eq('id', +el.dataset.id)); etapa(+el.dataset.id).prazo_dias = v; } catch (e) { toast(msgErro(e), true); } }
+  };
+  const IN = {
+    bancoBusca: (el) => { S.bancoBusca = el.value; S.bancoPag = 1; clearTimeout(intelTimer); intelTimer = setTimeout(async () => { await carregarBanco(); render(); const i = document.querySelector('[data-in=bancoBusca]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 300); },
+    lista: (el) => { S.nova.lista = el.value; const c = document.getElementById('d-cont'); if (c) c.textContent = contInfo(); loteRascunho(); clearTimeout(intelTimer); intelTimer = setTimeout(redesenharIntel, 400); },
+    rcZoom: (el) => { if (S.recorte) { S.recorte.z = +el.value; desenharRecorte(); } },
+    busca: (el) => { S.f.busca = el.value; render(); },
+    eNome: (el) => { S.nova.eNome = el.value; render(); },
+    eUsuario: (el) => { S.nova.eUsuario = el.value; }
+  };
+  const val = (id) => { const el = document.getElementById(id); return el ? el.value : ''; };
+
+  const SUB = {
+    entrar: async () => {
+      const u = val('usuario').trim().toLowerCase(); const s = val('senha');
+      const manter = !!(document.getElementById('manter') || {}).checked;
+      try { localStorage.setItem('eleva-manter', manter ? '1' : '0'); if (manter) localStorage.setItem('eleva-usuario', u); else localStorage.removeItem('eleva-usuario'); } catch (e) { /* sem armazenamento */ }
+      const b = document.getElementById('btn-entrar'); if (b) { b.disabled = true; b.textContent = 'Entrando…'; }
+      const r = await sb.auth.signInWithPassword({ email: u + DOMINIO, password: s });
+      if (r.error) { S.login.erro = msgErro(r.error); render(); const el = document.getElementById('usuario'); if (el) el.value = u; return; }
+      S.login.erro = '';
+    },
+    primeiro: async () => {
+      const nome = val('p-nome').trim(), u = val('p-usuario').trim().toLowerCase(), s = val('p-senha'), s2 = val('p-senha2');
+      if (s !== s2) { S.login.erro = 'As duas senhas não são iguais.'; render(); return; }
+      const r = await sb.rpc('criar_primeiro_gestor', { p_nome: nome, p_usuario: u, p_senha: s });
+      if (r.error) { S.login.erro = msgErro(r.error); render(); return; }
+      S.login.erro = ''; S.temGestor = true;
+      const l = await sb.auth.signInWithPassword({ email: u + DOMINIO, password: s });
+      if (l.error) { S.login.erro = msgErro(l.error); render(); }
+    },
+    trocarSenha: async () => {
+      const s = val('n-senha'), s2 = val('n-senha2');
+      if (s.length < 8) { S.login.erro = 'A senha precisa ter pelo menos 8 caracteres.'; render(); return; }
+      if (s !== s2) { S.login.erro = 'As duas senhas não são iguais.'; render(); return; }
+      const r = await sb.auth.updateUser({ password: s }); if (r.error) { S.login.erro = msgErro(r.error); render(); return; }
+      await sb.rpc('senha_trocada'); S.eu.trocar_senha = false; S.login.erro = '';
+      await carregarTudo(); render(); toast('Senha criada. Bem-vindo!');
+    },
+    minhaSenha: async () => {
+      const s = val('c-senha'), s2 = val('c-senha2');
+      if (s !== s2) { toast('As duas senhas não são iguais.', true); return; }
+      const r = await sb.auth.updateUser({ password: s }); if (r.error) { toast(msgErro(r.error), true); return; }
+      toast('Senha trocada.'); render();
+    },
+    salvarCliente: async () => {
+      const novo = etapaTipo('novo');
+      const reg = { nome: val('c-nome').trim(), telefone: val('c-tel').trim() || null, origem: val('c-origem'), empreendimento: val('c-emp').trim() || null, corretor_id: ehGestor() ? val('c-cor') : S.eu.id, etapa_id: novo ? novo.id : null, retorno_em: hoje() };
+      if (!reg.nome) return;
+      try { const r = await sb.from('clientes').insert(reg).select().single(); const c = ok(r); S.clientes.unshift(c); await nota(c.id, 'Cliente cadastrado por ' + S.eu.nome.split(' ')[0] + '.', true); S.modal = null; render(); toast('Cliente salvo.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    novaEtiqueta: async () => { const t = val('n-etq').trim(); if (!t) return; const c = S.clientes.find((x) => x.id === S.sel); if ((c.etiquetas || []).indexOf(t) >= 0) return; try { await atualizarCliente(c.id, { etiquetas: (c.etiquetas || []).concat([t]) }); render(); } catch (e) { toast(msgErro(e), true); } },
+    novaNota: async () => { const t = val('n-nota').trim(); if (!t) return; try { await nota(S.sel, t, false); const el = document.getElementById('n-nota'); if (el) el.value = ''; render(); } catch (e) { toast(msgErro(e), true); } },
+    novaTarefa: async () => { const t = val('n-tar').trim(); if (!t) return; try { const r = await sb.from('tarefas').insert({ titulo: t, dia: hoje(), corretor_id: S.eu.id }).select().single(); S.tarefas.push(ok(r)); document.getElementById('n-tar').value = ''; render(); } catch (e) { toast(msgErro(e), true); } },
+    novoComp: async () => {
+      const txt = val('n-comp').trim(); const dd = val('n-comp-d'), hh = val('n-comp-h');
+      let quando = null;
+      if (dd && hh) quando = new Date(dd + 'T' + hh);
+      else { const p = interpretar(txt); if (!p.d) { toast('Para qual dia é? Escreva, por exemplo: amanhã, sexta ou dia 22.', true); return; } if (p.hh == null) { toast('Que horas? Escreva, por exemplo: às 15h.', true); return; } quando = new Date(p.d); quando.setHours(p.hh, p.mm, 0, 0); }
+      if (!txt) { toast('Escreva o compromisso.', true); return; }
+      const titulo = txt.charAt(0).toUpperCase() + txt.slice(1);
+      try { const r = await sb.from('compromissos').insert({ titulo, quando: quando.toISOString(), corretor_id: ehGestor() && val('n-comp-cor') ? val('n-comp-cor') : S.eu.id }).select().single(); S.compromissos.push(ok(r)); S.compromissos.sort((a, b) => (a.quando < b.quando ? -1 : 1)); { const cal = CAL(); cal.dia = isoDe(quando); cal.mes = cal.dia.slice(0, 7); } render(); document.getElementById('n-comp').value = ''; toast('Anotado: ' + SEM[quando.getDay()] + ', ' + quando.getDate() + ' de ' + MES[quando.getMonth()] + ', às ' + fmtH(quando) + '.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    resetar: async (form) => {
+      if (val('rs-conf').trim() !== 'RESETAR') { toast('Digite RESETAR, em letras maiúsculas, para confirmar.', true); return; }
+      try { const r = await sb.rpc('resetar_sistema', { p_modo: form.dataset.k, p_confirmacao: 'RESETAR' }); ok(r); S.modal = null; S.fila = []; S.filaOk = false; await carregarTudo(); render(); toast(r.data); } catch (e) { toast(msgErro(e), true); }
+    },
+    comunicar: async () => {
+      const tipo = val('pt-tipo'); const cli = val('pt-cli'); const desc = val('pt-desc').trim();
+      if (tipo === 'outro' && !desc) { toast('Explique nos detalhes o que você fez.', true); return; }
+      try { const r = ok(await sb.from('pontos').insert({ corretor_id: S.eu.id, tipo, pontos: TPT[tipo][1], descricao: desc || null, cliente_id: cli ? +cli : null, status: 'pendente' }).select().single()); S.pontos.unshift(r); S.ptCliente = null; render(); toast('Enviado para o gestor aprovar.'); } catch (e) { toast(/pontos/i.test(String(e && e.message)) && /exist|relation/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para a pontuação.' : msgErro(e), true); }
+    },
+    ajustarPontos: async () => {
+      const cor = val('aj-cor'); const v = parseInt(val('aj-pts'), 10); const mot = val('aj-mot').trim();
+      if (!cor || isNaN(v) || !v) { toast('Escreva quantos pontos (pode ser negativo).', true); return; } if (!mot) { toast('Escreva o motivo.', true); return; }
+      try { const r = ok(await sb.from('pontos').insert({ corretor_id: cor, tipo: 'ajuste', pontos: v, descricao: mot, status: 'aprovado' }).select().single()); S.pontos.unshift(r); await carregarRanking(); render(); toast((v > 0 ? '+' : '') + v + ' pontos para ' + nomeDe(cor).split(' ')[0] + '.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    salvarPoderes: async (form) => {
+      const p = perfil(form.dataset.id); if (!p) return;
+      const papel = (form.querySelector('input[name=pd-papel]:checked') || {}).value || p.papel;
+      const perms = Array.from(form.querySelectorAll('.pd-perm:checked')).map((x) => x.value);
+      try {
+        if (papel !== p.papel) ok(await sb.rpc('definir_papel', { p_id: p.id, p_papel: papel }));
+        if (papel === 'gestor') ok(await sb.rpc('definir_permissoes', { p_id: p.id, p_perms: perms }));
+        await carregarTudo(); S.modal = null; render(); toast('Perfil de ' + p.nome.split(' ')[0] + ' atualizado.');
+      } catch (e) { toast(msgErro(e), true); }
+    },
+    salvarMetas: async () => {
+      const reg = { meta_docs_semana: Math.max(0, parseInt(val('mt-doc'), 10) || 0), meta_visitas_semana: Math.max(0, parseInt(val('mt-vis'), 10) || 0) };
+      try { const r = ok(await sb.from('config_eleva').update(reg).eq('id', 1).select().single()); S.cfg = r; S.modal = null; render(); toast('Metas salvas.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    salvarComp: async (form) => {
+      const id = form.dataset.id; const titulo = val('cp-tit').trim(); const dia = val('cp-dia'), hora = val('cp-hora');
+      if (!titulo || !dia || !hora) { toast('Preencha o que é, o dia e a hora.', true); return; }
+      const reg = { titulo, quando: new Date(dia + 'T' + hora).toISOString(), descricao: val('cp-desc').trim() || null };
+      if (ehGestor()) { const para = val('cp-para'); reg.geral = para === '__geral'; reg.corretor_id = reg.geral ? S.eu.id : para; } else if (!id) { reg.corretor_id = S.eu.id; reg.geral = false; }
+      const fe = document.getElementById('cp-feito'); if (fe) reg.feito = fe.checked;
+      try {
+        const q = id ? sb.from('compromissos').update(reg).eq('id', +id) : sb.from('compromissos').insert(reg);
+        const c = ok(await q.select().single());
+        S.compromissos = S.compromissos.filter((x) => x.id !== c.id).concat([c]).sort((a, b) => (a.quando < b.quando ? -1 : 1));
+        const cal = CAL(); cal.dia = dia; cal.mes = dia.slice(0, 7); S.modal = null; render(); toast(id ? 'Compromisso atualizado.' : 'Compromisso marcado.');
+      } catch (e) { toast(/geral|column/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para a agenda nova.' : msgErro(e), true); }
+    },
+    salvarAnalise: async (form) => {
+      const id = form.dataset.id;
+      const reg = { cliente_nome: val('a-nome').trim(), analista: val('a-analista').trim() || null, enviado_em: new Date(val('a-quando')).toISOString(), situacao: val('a-sit'), observacao: val('a-obs').trim() || null, atualizado_em: new Date().toISOString() };
+      if (ehGestor()) reg.corretor_id = val('a-cor'); else if (!id) reg.corretor_id = S.eu.id;
+      if (/\d{3}\.?\d{3}\.?\d{3}-?\d{2}/.test(reg.observacao || '') || /\d{3}\.?\d{3}\.?\d{3}-?\d{2}/.test(reg.cliente_nome)) { toast('Parece que tem um CPF no texto. Tire antes de salvar.', true); return; }
+      try { const q = id ? sb.from('analises').update(reg).eq('id', +id) : sb.from('analises').insert(reg); const r = await q.select().single(); const a = ok(r); S.analises = S.analises.filter((x) => x.id !== a.id); S.analises.unshift(a); S.analises.sort((x, y) => (x.enviado_em < y.enviado_em ? 1 : -1)); S.modal = null; render(); toast('Análise salva.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    distribuir: async () => {
+      const P = planoDist();
+      if (!P.todos.length) { S.dist = { erro: true, msg: 'O banco de leads está vazio. Carregue uma planilha primeiro.' }; render(); return; }
+      if (!P.sel.length) { S.dist = { erro: true, msg: 'Nenhum contato atende aos filtros escolhidos. Mude o empreendimento, o período ou a quantidade.' }; render(); return; }
+      if (SD().destino === '__dia') { await enfileirar(P); return; }
+      const h = hoje(); const dest = SD().destino ? perfil(SD().destino) : null;
+      const cors = dest ? [{ p: Object.assign({}, dest, { limite_dia: Infinity }), ja: 0 }] : S.perfis.filter((p) => atendeContatos(p) && p.ativo && p.recebe_contatos).map((p) => ({ p, ja: S.clientes.filter((c) => c.corretor_id === p.id && isoDe(new Date(c.criado_em)) === h).length }));
+      if (!cors.length) { S.dist = { erro: true, msg: 'Nenhum corretor está recebendo contatos agora. Ligue a roleta de alguém ao lado.' }; render(); return; }
+      const itens = []; let i = 0;
+      for (const ct of P.sel) {
+        let achou = null;
+        for (let k = 0; k < cors.length; k++) { const c = cors[(i + k) % cors.length]; if (c.ja < c.p.limite_dia) { achou = c; i = (i + k + 1) % cors.length; break; } }
+        if (!achou) break;
+        achou.ja++; itens.push({ id: ct.id, cor: achou.p.id });
+      }
+      if (!itens.length) { S.dist = { erro: true, msg: 'Todos os corretores já chegaram ao limite de hoje. Aumente o limite ao lado ou use a roleta ao longo do dia.' }; render(); return; }
+      try {
+        const r = await sb.rpc('distribuir_leads', { p_itens: itens, p_texto: dest ? 'Contato enviado manualmente pelo gestor.' : 'Contato recebido pela roleta.' }); ok(r);
+        const cont = {}; itens.forEach((x) => { cont[x.cor] = (cont[x.cor] || 0) + 1; });
+        SD().qtd = ''; SD().cotas = null;
+        await recarregar(true); await carregarFila();
+        S.dist = { msg: r.data + ' contato(s) distribuído(s).' + (r.data < itens.length ? ' ' + (itens.length - r.data) + ' já eram clientes de alguém e saíram da lista sem duplicar.' : '') + ' Ficam ' + contatosBanco().length + ' no banco de leads.', lista: Object.keys(cont).map((id) => [perfil(id).nome, cont[id] + ' contato(s)']) };
+        render();
+      } catch (e) { S.dist = { erro: true, msg: msgErro(e) }; render(); }
+    },
+    criarAcesso: async () => {
+      const nome = val('e-nome').trim().replace(/\s+/g, ' '); const u = (val('e-usuario').trim() || sugUsuario(nome)).toLowerCase(); const papel = val('e-papel');
+      if (!nome) return;
+      const s = gerarSenha();
+      try { const r = await sb.rpc('criar_acesso', { p_nome: nome, p_usuario: u, p_senha: s, p_papel: papel }); ok(r); S.emitido = { titulo: 'Acesso criado para ' + nome, usuario: u, senha: s, msg: msgAcesso(nome, u, s) }; S.nova.eNome = ''; S.nova.eUsuario = ''; await carregarTudo(); render(); window.scrollTo(0, 0); } catch (e) { toast(msgErro(e), true); }
+    },
+    novaEtapa: async () => {
+      const nome = val('ne-nome').trim(); if (!nome) return;
+      if (S.etapas.some((e) => e.nome.toLowerCase() === nome.toLowerCase())) { toast('Já existe uma etapa com esse nome.', true); return; }
+      const meio = etapasOrd().filter((e) => e.tipo === 'normal'); const ordem = meio.length ? meio[meio.length - 1].ordem + 1 : 1;
+      try { const r = await sb.from('etapas').insert({ nome, cor: val('ne-cor'), ordem: Math.min(ordem, 89), prazo_dias: 1, tipo: 'normal' }).select().single(); S.etapas.push(ok(r)); render(); toast('Etapa ' + nome + ' criada antes de Concluído.'); } catch (e) { toast(msgErro(e), true); }
+    }
+  };
+
+  // ---------- eventos ----------
+  document.addEventListener('click', (ev) => {
+    if (S.sino && !ev.target.closest('.sino-wrap')) { S.sino = false; render(); }
+    const el = ev.target.closest('[data-a]'); if (!el) return;
+    const fn = A[el.dataset.a]; if (!fn) return;
+    if (el.tagName === 'A' && (el.dataset.a === 'tentar' || el.dataset.a === 'fecharMenu' || el.dataset.a === 'fecharSino')) { fn(el, ev); return; }
+    if (el.tagName === 'A' && el.getAttribute('href') && el.getAttribute('href').charAt(0) === '#') { fn(el, ev); return; }
+    ev.preventDefault(); fn(el, ev);
+  });
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') { if (S.sino) { S.sino = false; render(); } else if (S.modal) { S.modal = null; render(); } else if (S.sel) { S.sel = null; render(); } else if (S.menu) { S.menu = false; render(); } }
+    if (ev.key === 'Enter' && ev.target.matches('tr[data-a]')) { ev.preventDefault(); A[ev.target.dataset.a](ev.target, ev); }
+  });
+  document.addEventListener('change', (ev) => { const el = ev.target.closest('[data-ch]'); if (el && CH[el.dataset.ch]) CH[el.dataset.ch](el, ev); });
+  document.addEventListener('input', (ev) => { const el = ev.target.closest('[data-in]'); if (el && IN[el.dataset.in]) IN[el.dataset.in](el, ev); });
+  document.addEventListener('submit', (ev) => {
+    const f = ev.target.closest('[data-sub]'); if (!f) return; ev.preventDefault();
+    const fn = SUB[f.dataset.sub]; if (!fn) return;
+    Promise.resolve(fn(f, ev)).catch((e) => toast(msgErro(e), true));
+  });
+
+  // arrastar cartões com o mouse
+  const arrasto = { fim: 0 };
+  document.addEventListener('pointerdown', (ev) => {
+    const card = ev.target.closest('.card'); if (!card || ev.button !== 0 || ev.pointerType === 'touch') return;
+    const sx = ev.clientX, sy = ev.clientY; let fant = null, sobre = null, ox = 0, oy = 0;
+    const marcar = (col) => { if (sobre === col) return; if (sobre) sobre.classList.remove('sobre'); sobre = col; if (sobre) sobre.classList.add('sobre'); };
+    const mv = (e) => {
+      if (!fant) {
+        if (Math.abs(e.clientX - sx) + Math.abs(e.clientY - sy) < 6) return;
+        const r = card.getBoundingClientRect(); ox = sx - r.left; oy = sy - r.top;
+        fant = card.cloneNode(true); fant.classList.add('fantasma'); fant.style.width = r.width + 'px'; document.body.appendChild(fant); card.style.opacity = '.35'; document.body.style.cursor = 'grabbing';
+      }
+      e.preventDefault(); fant.style.left = (e.clientX - ox) + 'px'; fant.style.top = (e.clientY - oy) + 'px';
+      const hit = document.elementFromPoint(e.clientX, e.clientY); marcar(hit ? hit.closest('.coluna') : null);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+      if (!fant) return;
+      fant.remove(); card.style.opacity = ''; document.body.style.cursor = ''; arrasto.fim = Date.now();
+      const col = sobre; marcar(null);
+      if (col) moverCliente(+card.dataset.cid, +col.dataset.eid);
+    };
+    window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+  });
+
+  // tempo real: quando alguém mexe em cliente, pontos ou agenda, a tela de todos atualiza
+  let tempoReal = null, recargaTimer = null, recargaPendente = false;
+  const podeRecarregar = () => document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel && !S.recorte && rota() !== 'distribuir' && !document.activeElement.matches('input,textarea,select') && !document.querySelector('.fantasma');
+  function agendarRecarga() { clearTimeout(recargaTimer); recargaTimer = setTimeout(() => { if (podeRecarregar()) { recargaPendente = false; recarregar(true).then(() => carregarRanking && carregarRanking().then(render).catch(() => {})); } else recargaPendente = true; }, 1200); }
+  function ligarTempoReal() {
+    try {
+      if (tempoReal) { sb.removeChannel(tempoReal); tempoReal = null; }
+      if (!S.sessao) return;
+      tempoReal = sb.channel('eleva-mudancas');
+      ['clientes', 'pontos', 'compromissos', 'leads_fila'].forEach((t) => tempoReal.on('postgres_changes', { event: '*', schema: 'public', table: t }, agendarRecarga));
+      tempoReal.subscribe();
+    } catch (e) { /* sem tempo real: a atualização a cada 30 segundos continua */ }
+  }
+  setInterval(() => { if (recargaPendente && podeRecarregar()) { recargaPendente = false; recarregar(true); } }, 3000);
+  window.addEventListener('hashchange', () => { if (rota() === 'distribuir' && pode('distribuir')) carregarFila().then(render); });
+  window.addEventListener('hashchange', () => { S.menu = false; if (rota() !== 'funil') S.sel = null; render(); window.scrollTo(0, 0); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel) recarregar(true); });
+  setInterval(() => { if (document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel && !S.recorte && rota() !== 'distribuir' && !document.activeElement.matches('input,textarea,select')) recarregar(true); }, 30000);
+
+  sb.auth.onAuthStateChange((evento, sessao) => {
+    if (evento === 'SIGNED_IN' && S.sessao && sessao && S.sessao.user.id === sessao.user.id) { S.sessao = sessao; return; }
+    if (evento === 'TOKEN_REFRESHED' || evento === 'USER_UPDATED') { S.sessao = sessao; return; }
+    setTimeout(() => iniciarSessao(sessao), 0);
+  });
+})();

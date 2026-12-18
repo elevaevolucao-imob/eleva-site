@@ -30,7 +30,7 @@
   const diasDesde = (s) => Math.floor((Date.now() - new Date(s).getTime()) / 86400000);
   const relDia = (iso) => { const n = Math.round((dataDe(hoje()) - dataDe(iso)) / 86400000); return n === 0 ? 'Hoje' : n === 1 ? 'Ontem' : n === -1 ? 'Amanhã' : n > 0 ? 'Há ' + n + ' dias' : 'Em ' + (-n) + ' dias'; };
   const iniciais = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join('');
-  const selo = () => '<svg class="selo" viewBox="0 0 24 24" width="16" height="16" role="img" aria-label="Verificado" style="flex-shrink:0;vertical-align:-3px;margin-left:4px"><title>Verificado</title><path fill="#1D9BF0" d="M12 1.5l2.6 1.9 3.2-.2 1 3.1 2.7 1.8-1 3.1 1 3.1-2.7 1.8-1 3.1-3.2-.2L12 22.5l-2.6-1.9-3.2.2-1-3.1L2.5 15.8l1-3.1-1-3.1 2.7-1.8 1-3.1 3.2.2z"/><path fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M7.8 12.3l2.8 2.8 5.6-5.8"/></svg>';
+  const selo = () => '';
   const avatar = (p, tam) => { tam = tam || 38; const st = 'width:' + tam + 'px;height:' + tam + 'px;border-radius:' + (tam / 2) + 'px;flex-shrink:0'; return p && p.foto ? '<img src="' + esc(p.foto) + '" alt="" style="' + st + ';object-fit:cover;border:1px solid var(--line)">' : '<div class="avatar" style="' + st + ';font-size:' + Math.round(tam / 2.9) + 'px">' + esc(iniciais(p ? p.nome : '?')) + '</div>'; };
   const soDigitos = (s) => String(s || '').replace(/\D/g, '');
   const fone55 = (s) => { let d = soDigitos(s); if (d.length === 10 || d.length === 11) d = '55' + d; return d; };

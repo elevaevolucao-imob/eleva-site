@@ -871,10 +871,10 @@
     const linhas = String(txt || '').split(/\r?\n/).filter((l) => l.trim());
     if (!linhas.length) return [];
     const sep = linhas.slice(0, 5).some((l) => l.indexOf(';') >= 0) ? ';' : linhas.slice(0, 5).some((l) => l.indexOf('\t') >= 0) ? '\t' : ',';
-    const cel = (l) => { const out = []; let cur = '', q = false; for (let k = 0; k < l.length; k++) { const ch = l[k]; if (ch === '"') { if (q && l[k + 1] === '"') { cur += '"'; k++; } else q = !q; } else if (ch === sep && !q) { out.push(cur.trim()); cur = ''; } else cur += ch; } out.push(cur.trim()); return out; };
+    const cel = (l) => { const out = []; let cur = '', q = false; for (let k = 0; k < l.length; k++) { const ch = l[k]; if (ch === '"' && (q || !cur.trim())) { if (q && l[k + 1] === '"') { cur += '"'; k++; } else q = !q; } else if (ch === sep && !q) { out.push(cur.trim()); cur = ''; } else cur += ch; } out.push(cur.trim()); return q ? l.split(sep).map((x) => x.replace(/"/g, '').trim()) : out; };
     return linhasParaContatos(linhas.map(cel));
   }
-  const contatosParaTexto = (l) => l.map((c) => [c.nome.replace(/;/g, ','), c.telefone, (c.emp || '').replace(/;/g, ','), c.data ? dataBR(c.data) : ''].join('; ').replace(/(; )+$/, '')).join('\n');
+  const contatosParaTexto = (l) => l.map((c) => [c.nome.replace(/;/g, ',').replace(/"/g, ''), c.telefone, (c.emp || '').replace(/;/g, ','), c.data ? dataBR(c.data) : ''].join('; ').replace(/(; )+$/, '')).join('\n');
 
   // ---------- EQUIPE (gestor) ----------
   function pgEquipe() {

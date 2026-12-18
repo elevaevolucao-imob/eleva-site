@@ -1292,7 +1292,7 @@
     sdCota: (el) => { const sd = SD(); const P = planoDist(); if (!sd.cotas) sd.cotas = Object.assign({}, P.cot); sd.cotas[el.dataset.k] = Math.max(0, parseInt(el.value, 10) || 0); redesenharIntel(); },
     sdHIni: (el) => { SD().hIni = el.value || '08:00'; redesenharIntel(); },
     sdHFim: (el) => { SD().hFim = el.value || '18:00'; redesenharIntel(); },
-    sdDestino: (el) => { SD().destino = el.value; SD().qtd = ''; SD().cotas = null; redesenharIntel(); },
+    sdDestino: (el) => { SD().destino = el.value; SD().qtd = ''; SD().cotas = null; render(); },
     sdPular: (el) => { SD().pular = el.checked; SD().cotas = null; redesenharIntel(); },
     foto: (el) => {
       const f = el.files && el.files[0]; if (!f) return; const id = el.dataset.id;

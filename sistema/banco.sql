@@ -295,4 +295,16 @@ grant execute on function public.criar_acesso(text,text,text,text), public.redef
   public.senha_trocada(), public.registrar_acesso() to authenticated;
 grant execute on function public.tem_gestor(), public.criar_primeiro_gestor(text,text,text) to anon, authenticated;
 
+-- Foto de perfil
+alter table public.perfis add column if not exists foto text;
+create or replace function public.definir_foto(p_id uuid, p_foto text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not (public.eh_gestor() or (p_id = auth.uid() and public.eh_ativo())) then raise exception 'Sem permissão.'; end if;
+  if p_foto is not null and (p_foto !~ '^data:image/(jpeg|png|webp);base64,' or length(p_foto) > 200000) then raise exception 'Foto inválida ou grande demais.'; end if;
+  update public.perfis set foto = p_foto where id = p_id;
+end $$;
+revoke all on function public.definir_foto(uuid,text) from public, anon;
+grant execute on function public.definir_foto(uuid,text) to authenticated;
+
 select 'Banco do sistema Eleva pronto' as resultado;

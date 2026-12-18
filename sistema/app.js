@@ -164,11 +164,17 @@
     S.tarefas = ok(ta) || []; S.registros = ok(re) || []; S.analises = ok(an) || [];
     const eu = S.perfis.find((p) => p.id === S.sessao.user.id);
     if (eu) S.eu = eu;
+    await carregarRanking();
     try {
       const rl = await sb.from('lote_pendente').select('*').eq('dono', S.sessao.user.id).maybeSingle();
       if (!rl.error && rl.data) { const primeira = !S.carregado || !S.lote; S.lote = { total: rl.data.total, enviados: rl.data.enviados, texto: rl.data.texto || '' }; if (primeira) S.nova.lista = S.lote.texto; try { localStorage.setItem('eleva-lote', JSON.stringify(S.lote)); } catch (e) { /* sem armazenamento */ } }
     } catch (e) { /* tabela ainda não criada: segue só com o navegador */ }
     S.carregado = true;
+  }
+  async function carregarRanking() {
+    const iv = intervalo(ehGestor() ? S.f.per : 'mes');
+    try { const r = await sb.rpc('ranking_equipe', { p_ini: iv[0], p_fim: iv[1] }); if (r.error) throw r.error; S.ranking = (r.data || []).map((x) => ({ p: { nome: x.nome, foto: x.foto }, nome: x.nome, pts: x.pts, id: x.id })); }
+    catch (e) { S.ranking = null; }
   }
   async function recarregar(silencioso) {
     try { await carregarTudo(); render(); if (!silencioso) toast('Dados atualizados.'); } catch (e) { if (!silencioso) toast(msgErro(e), true); }
@@ -196,6 +202,7 @@
     app.innerHTML = tela();
     if (fid) { const el = document.getElementById(fid); if (el) { el.focus({ preventScroll: true }); try { if (s0 != null) el.setSelectionRange(s0, s1); } catch (e) { /* tipo sem seleção */ } } }
     window.scrollTo(0, y);
+    if (S.recorte) desenharRecorte();
   }
   const rota = () => (location.hash.replace(/^#\/?/, '').split('?')[0] || '');
 
@@ -327,6 +334,7 @@
     return '<div style="display:flex;flex-direction:column;gap:4px"><h1>' + saud + ', ' + esc(S.eu.nome.split(' ')[0]) + '!</h1><div class="muted">' + SEM[d.getDay()][0].toUpperCase() + SEM[d.getDay()].slice(1) + ', ' + d.getDate() + ' de ' + MES[d.getMonth()] + '</div></div>' +
       '<div class="cartao pad linha"><button type="button" class="switch" role="switch" aria-checked="' + !!S.eu.recebe_contatos + '" data-a="receber"><span class="trilho"></span><span><b>Receber novos contatos</b><br><span class="small muted">' + (S.eu.recebe_contatos ? 'Você está na roleta de distribuição.' : 'Você está fora da roleta. Não recebe contatos novos.') + '</span></span></button></div>' +
       '<div class="kpis">' + kpi('Contatos novos', novos, '#/funil') + kpi('Em andamento', ab.length, '#/funil') + kpi('Retornos para hoje', retHoje.length, '#/tarefas') + kpi('Retornos atrasados', atras.length, '#/tarefas', atras.length > 0) + kpi('Compromissos hoje', comp.length, '#/agenda') + '</div>' +
+      '<div class="dupla">' + funilVendas(etapasOrd().map((e) => ({ e, n: S.clientes.filter((c) => c.corretor_id === S.eu.id && c.etapa_id === e.id).length })), 'Meu funil de vendas') + (S.ranking ? podio(S.ranking, Math.max(1, ...S.ranking.map((r) => r.pts)), 'Ranking do mês', S.eu.id) : '') + '</div>' +
       '<div class="dupla"><div class="cartao"><div class="pad" style="padding:16px 18px 6px"><h2>Avisos</h2></div><div class="lista">' + (avisos.length ? avisos.map((a) => '<a class="item" href="' + a[2] + '" style="color:var(--txt)"><span class="ponto" style="background:' + a[0] + '"></span><span class="cresce">' + esc(a[1]) + '</span><span class="muted">›</span></a>').join('') : '<div class="vazio">Nada pendente. Bom trabalho!</div>') + '</div></div>' +
       '<div class="cartao pad" style="display:flex;flex-direction:column;gap:4px"><h2>Registrar o dia</h2><div class="small muted" style="margin-bottom:6px">Quantos contatos você fez hoje?</div>' + contador('ligacoes', 'Ligações') + contador('whatsapp', 'WhatsApp') + contador('instagram', 'Instagram') +
       '<button type="button" class="btn pri" data-a="salvarReg" style="margin-top:12px">' + (reg.salvo ? 'Atualizar registro' : 'Salvar registro') + '</button></div></div>' +
@@ -358,7 +366,7 @@
       return { p, rec: recebidos.filter((c) => c.corretor_id === p.id).length, ab: cs.filter(aberto).length, at: atras.filter((c) => c.corretor_id === p.id).length, pa: parados.filter((c) => c.corretor_id === p.id).length, an: ans.filter((a) => a.corretor_id === p.id).length, ve: vendas.filter((c) => c.corretor_id === p.id).length, rg };
     });
     const pts = (l) => l.ve * 10 + l.an * 2 + S.clientes.filter((c) => c.corretor_id === l.p.id && aberto(c) && (etapa(c.etapa_id) || {}).nome === 'Visita agendada').length * 3;
-    const rank = linhas.filter((l) => l.p.ativo).map((l) => ({ p: l.p, nome: l.p.nome, pts: pts(l) })).sort((a, b) => b.pts - a.pts);
+    const rank = S.ranking || linhas.filter((l) => l.p.ativo).map((l) => ({ p: l.p, nome: l.p.nome, pts: pts(l) })).sort((a, b) => b.pts - a.pts);
     const top = Math.max(1, ...rank.map((r) => r.pts));
     const funil = etapasOrd().map((e) => ({ e, n: S.clientes.filter((c) => c.etapa_id === e.id).length }));
     const fmax = Math.max(1, ...funil.map((x) => x.n));
@@ -379,7 +387,7 @@
 
   const TROFEU = '<svg width="46" height="46" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10v5a5 5 0 01-10 0z" fill="#D9A92B" stroke="#8A6A12" stroke-width="1.2" stroke-linejoin="round"/><path d="M7 5H4v1.5A3.5 3.5 0 007.3 10M17 5h3v1.5A3.5 3.5 0 0116.7 10" fill="none" stroke="#8A6A12" stroke-width="1.4" stroke-linecap="round"/><path d="M12 13v4" stroke="#8A6A12" stroke-width="1.6"/><path d="M8 21h8l-1-4H9z" fill="#D9A92B" stroke="#8A6A12" stroke-width="1.2" stroke-linejoin="round"/></svg>';
   const medalha = (cor, borda) => '<svg width="38" height="38" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 2l3 7M16 2l-3 7" stroke="#1F3A8A" stroke-width="2.2" stroke-linecap="round"/><circle cx="12" cy="15" r="6.5" fill="' + cor + '" stroke="' + borda + '" stroke-width="1.4"/><circle cx="12" cy="15" r="3.8" fill="none" stroke="' + borda + '" stroke-width="1"/></svg>';
-  function podio(rank, top) {
+  function podio(rank, top, titulo, meuId) {
     if (!rank.length) return '<div class="cartao pad"><h2>Ranking</h2><div class="muted" style="margin-top:8px">Sem corretores ainda.</div></div>';
     const lugar = (r, pos) => {
       const cfg = { 1: ['1º', TROFEU, 120, 'linear-gradient(180deg,#F3E3B5,#E2C877)', '#6B4E00', 'Troféu'], 2: ['2º', medalha('#D9DDE4', '#7C8596'), 88, 'linear-gradient(180deg,#EEF0F4,#C9CED8)', '#3A4252', 'Medalha de prata'], 3: ['3º', medalha('#E3B48A', '#8A5226'), 64, 'linear-gradient(180deg,#F4DCC6,#D9A77E)', '#5E3315', 'Medalha de bronze'] }[pos];
@@ -387,19 +395,19 @@
       return '<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center"><span role="img" aria-label="' + cfg[5] + '">' + cfg[1] + '</span>' + avatar(r.p, pos === 1 ? 60 : 50) + '<b style="font-size:14px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%">' + esc(r.nome.split(' ')[0]) + '</b><span class="small muted">' + r.pts + ' pts · ' + cfg[5] + '</span><div style="width:100%;height:' + cfg[2] + 'px;border-radius:8px 8px 0 0;background:' + cfg[3] + ';color:' + cfg[4] + ';display:flex;align-items:flex-start;justify-content:center;padding-top:10px;font-weight:800;font-size:22px;border:1px solid rgba(0,0,0,.06)">' + cfg[0] + '</div></div>';
     };
     const resto = rank.slice(3);
-    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:14px"><div class="linha" style="justify-content:space-between"><h2>Ranking da equipe</h2><span class="small muted">Venda 10 pontos, análise 2, visita agendada 3</span></div>' +
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:14px"><div class="linha" style="justify-content:space-between"><h2>' + esc(titulo || 'Ranking da equipe') + '</h2><span class="small muted">Venda 10 pontos, análise 2, visita agendada 3</span></div>' +
       '<div style="display:flex;align-items:flex-end;gap:10px;padding:6px 4px 0;border-bottom:3px solid var(--line)">' + lugar(rank[1], 2) + lugar(rank[0], 1) + lugar(rank[2], 3) + '</div>' +
       (resto.length ? '<div class="lista">' + resto.map((r, i) => '<div class="linha" style="gap:10px;padding:8px 0"><b style="width:28px;text-align:center;color:var(--muted)">' + (i + 4) + 'º</b>' + avatar(r.p, 30) + '<span class="cresce">' + esc(r.nome) + '</span><b>' + r.pts + ' pts</b></div>').join('') + '</div>' : '') + '</div>';
   }
 
   const corTexto = (hex) => { const n = parseInt(hex.slice(1), 16); const r = n >> 16 & 255, g = n >> 8 & 255, b = n & 255; return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#1B2447' : '#FFFFFF'; };
-  function funilVendas(funil) {
+  function funilVendas(funil, titulo) {
     const abertas = funil.filter((x) => x.e.tipo !== 'encerrado');
     const enc = funil.find((x) => x.e.tipo === 'encerrado');
     const n = abertas.length; const total = abertas.filter((x) => x.e.tipo !== 'concluido').reduce((a, x) => a + x.n, 0);
     const faixas = abertas.map((x, i) => { const w = 100 - i * (55 / Math.max(1, n - 1)); const cor = corTexto(x.e.cor);
       return '<div style="width:' + w.toFixed(1) + '%;margin:0 auto;height:38px;background:' + x.e.cor + ';clip-path:polygon(0 0,100% 0,calc(100% - 14px) 100%,14px 100%);display:flex;align-items:center;justify-content:center;gap:8px;color:' + cor + ';font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;padding:0 18px"><span style="overflow:hidden;text-overflow:ellipsis">' + esc(x.e.nome) + '</span><b style="font-size:15px">' + x.n + '</b></div>'; }).join('');
-    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:14px"><div class="linha" style="justify-content:space-between"><h2>Funil de vendas</h2><span class="small muted">' + total + ' cliente(s) em andamento agora</span></div>' +
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:14px"><div class="linha" style="justify-content:space-between"><h2>' + esc(titulo || 'Funil de vendas') + '</h2><span class="small muted">' + total + ' cliente(s) em andamento agora</span></div>' +
       '<div role="img" aria-label="' + esc('Funil de vendas: ' + abertas.map((x) => x.e.nome + ' ' + x.n).join(', ')) + '" style="display:flex;flex-direction:column;gap:4px">' + faixas + '</div>' +
       (enc ? '<div class="small muted" style="text-align:center">Encerrados: ' + enc.n + '. Para mover os clientes, use o <a href="#/funil">Funil de clientes</a>.</div>' : '') + '</div>';
   }
@@ -643,6 +651,36 @@
       '<div class="cartao pad"><h2>Conta</h2><div class="muted" style="margin-top:6px">' + esc(S.eu.nome) + ' · usuário <span class="mono">' + esc(S.eu.usuario) + '</span> · ' + (ehGestor() ? 'Gestor' : 'Corretor') + '</div><button type="button" class="btn" data-a="sair" style="margin-top:12px">Sair do sistema</button></div>';
   }
 
+  // ---------- recorte da foto ----------
+  const RC = 300;
+  function desenharRecorte(cv, final) {
+    const r = S.recorte; cv = cv || document.getElementById('rc-canvas'); if (!r || !cv) return;
+    const W = cv.width, k = W / RC, ctx = cv.getContext('2d');
+    const s0 = Math.max(RC / r.img.width, RC / r.img.height), s = s0 * r.z;
+    const w = r.img.width * s, h = r.img.height * s;
+    const mx = Math.max(0, (w - RC) / 2), my = Math.max(0, (h - RC) / 2);
+    r.x = Math.max(-mx, Math.min(mx, r.x)); r.y = Math.max(-my, Math.min(my, r.y));
+    ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, W);
+    ctx.drawImage(r.img, (RC / 2 - w / 2 + r.x) * k, (RC / 2 - h / 2 + r.y) * k, w * k, h * k);
+    if (!final) { ctx.fillStyle = 'rgba(10,16,40,.55)'; ctx.beginPath(); ctx.rect(0, 0, W, W); ctx.arc(W / 2, W / 2, W / 2 - 2, 0, Math.PI * 2, true); ctx.fill('evenodd'); ctx.strokeStyle = 'rgba(255,255,255,.9)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(W / 2, W / 2, W / 2 - 2, 0, Math.PI * 2); ctx.stroke(); }
+  }
+  const janelaRecorte = () => '<div class="janela" role="dialog" aria-label="Ajustar a foto de perfil" style="width:min(400px,calc(100% - 32px))"><h2>Ajustar a foto</h2><div class="small muted">Arraste a foto para enquadrar dentro do círculo e use o controle para aproximar ou afastar.</div>' +
+    '<canvas id="rc-canvas" width="600" height="600" style="width:300px;height:300px;max-width:100%;align-self:center;border-radius:12px;touch-action:none;cursor:grab;background:#fff;border:1px solid var(--line)" aria-label="Área de recorte"></canvas>' +
+    '<label class="campo">Aproximar<input type="range" id="rc-zoom" min="1" max="4" step="0.01" value="' + (S.recorte ? S.recorte.z : 1) + '" data-in="rcZoom"></label>' +
+    '<div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="button" class="btn pri" data-a="salvarRecorte">Salvar foto</button></div></div>';
+  document.addEventListener('pointerdown', (ev) => {
+    if (!ev.target || ev.target.id !== 'rc-canvas' || !S.recorte) return;
+    const cv = ev.target, esc2 = RC / cv.getBoundingClientRect().width; let px = ev.clientX, py = ev.clientY;
+    cv.setPointerCapture(ev.pointerId); cv.style.cursor = 'grabbing';
+    const mv = (e) => { S.recorte.x += (e.clientX - px) * esc2; S.recorte.y += (e.clientY - py) * esc2; px = e.clientX; py = e.clientY; desenharRecorte(); };
+    const up = () => { cv.style.cursor = 'grab'; cv.removeEventListener('pointermove', mv); cv.removeEventListener('pointerup', up); cv.removeEventListener('pointercancel', up); };
+    cv.addEventListener('pointermove', mv); cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  });
+  document.addEventListener('wheel', (ev) => {
+    if (!ev.target || ev.target.id !== 'rc-canvas' || !S.recorte) return;
+    ev.preventDefault(); S.recorte.z = Math.max(1, Math.min(4, S.recorte.z * (ev.deltaY < 0 ? 1.06 : 0.94))); const z = document.getElementById('rc-zoom'); if (z) z.value = S.recorte.z; desenharRecorte();
+  }, { passive: false });
+
   // ---------- janelas ----------
   function janelaNovoCliente() {
     return () => '<form class="janela" role="dialog" aria-label="Novo cliente" data-sub="salvarCliente"><h2>Novo cliente</h2><label class="campo">Nome<input class="inp" id="c-nome" required maxlength="120"></label><label class="campo">Telefone (com DDD)<input class="inp" id="c-tel" inputmode="tel" placeholder="82 99999-0000"></label>' +
@@ -677,7 +715,15 @@
     modo: () => { S.modoCor = !S.modoCor; try { localStorage.setItem('eleva-modo', S.modoCor ? 'corretor' : 'gestor'); } catch (e) { /* sem armazenamento */ } S.sino = false; S.menu = false; S.sel = null; const alvo = S.modoCor ? '#/inicio' : '#/painel'; if (location.hash === alvo) render(); else location.hash = alvo; toast(S.modoCor ? 'Você está no modo corretor.' : 'Você voltou ao modo gestor.'); },
     fecharSino: () => { S.sino = false; S.menu = false; S.sel = null; },
     atualizar: () => recarregar(false),
-    fecharModal: () => { S.modal = null; render(); },
+    fecharModal: () => { if (S.recorte) { URL.revokeObjectURL(S.recorte.url); S.recorte = null; } S.modal = null; render(); },
+    salvarRecorte: async (el) => {
+      const r = S.recorte; if (!r) return; el.disabled = true; el.textContent = 'Salvando…';
+      const T = 256, cv = document.createElement('canvas'); cv.width = T; cv.height = T;
+      desenharRecorte(cv, true);
+      const dados = cv.toDataURL('image/jpeg', 0.85);
+      try { ok(await sb.rpc('definir_foto', { p_id: r.id, p_foto: dados })); const p = perfil(r.id); if (p) p.foto = dados; if (r.id === S.eu.id) S.eu.foto = dados; URL.revokeObjectURL(r.url); S.recorte = null; S.modal = null; render(); toast('Foto atualizada.'); }
+      catch (e) { el.disabled = false; el.textContent = 'Salvar foto'; toast(msgErro(e), true); }
+    },
     receber: async () => { const v = !S.eu.recebe_contatos; try { ok(await sb.rpc('ajustar_corretor', { p_id: S.eu.id, p_recebe: v, p_limite: null })); S.eu.recebe_contatos = v; const p = perfil(S.eu.id); if (p) p.recebe_contatos = v; render(); toast(v ? 'Você voltou para a roleta.' : 'Você saiu da roleta.'); } catch (e) { toast(msgErro(e), true); } },
     regMais: (el) => { S.reg[el.dataset.k]++; render(); },
     regMenos: (el) => { S.reg[el.dataset.k] = Math.max(0, S.reg[el.dataset.k] - 1); render(); },
@@ -736,7 +782,7 @@
   };
 
   const CH = {
-    per: (el) => { S.f.per = el.value; render(); },
+    per: async (el) => { S.f.per = el.value; render(); await carregarRanking(); render(); },
     anPer: (el) => { S.f.anPer = el.value; render(); },
     anCorretor: (el) => { S.f.anCorretor = el.value; render(); },
     agCorretor: (el) => { S.f.agCorretor = el.value; render(); },
@@ -752,13 +798,8 @@
       const f = el.files && el.files[0]; if (!f) return; const id = el.dataset.id;
       if (!/^image\//.test(f.type) && !/\.(heic|heif)$/i.test(f.name)) { toast('Escolha um arquivo de imagem.', true); return; }
       const img = new Image(); const url = URL.createObjectURL(f);
-      img.onload = async () => {
-        const T = 256, cv = document.createElement('canvas'); cv.width = T; cv.height = T;
-        const lado = Math.min(img.width, img.height), sx = (img.width - lado) / 2, sy = (img.height - lado) / 2;
-        cv.getContext('2d').drawImage(img, sx, sy, lado, lado, 0, 0, T, T); URL.revokeObjectURL(url);
-        const dados = cv.toDataURL('image/jpeg', 0.82);
-        try { ok(await sb.rpc('definir_foto', { p_id: id, p_foto: dados })); const p = perfil(id); if (p) p.foto = dados; if (id === S.eu.id) S.eu.foto = dados; render(); toast('Foto atualizada.'); } catch (e) { toast(msgErro(e), true); }
-      };
+      el.value = '';
+      img.onload = () => { S.recorte = { id, img, url, z: 1, x: 0, y: 0 }; S.modal = janelaRecorte; render(); };
       img.onerror = () => { URL.revokeObjectURL(url); toast(/heic|heif/i.test(f.type + f.name) ? 'Essa foto está no formato HEIC (do iPhone), que o navegador não abre. Tire um print da foto ou salve como JPG e tente de novo.' : 'Não deu para abrir essa imagem. Tente uma foto em JPG ou PNG.', true); };
       img.src = url;
     },
@@ -768,6 +809,7 @@
   };
   const IN = {
     lista: (el) => { S.nova.lista = el.value; const c = document.getElementById('d-cont'); if (c) c.textContent = contInfo(); loteRascunho(); },
+    rcZoom: (el) => { if (S.recorte) { S.recorte.z = +el.value; desenharRecorte(); } },
     busca: (el) => { S.f.busca = el.value; render(); },
     eNome: (el) => { S.nova.eNome = el.value; render(); },
     eUsuario: (el) => { S.nova.eUsuario = el.value; }

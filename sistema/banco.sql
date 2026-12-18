@@ -335,4 +335,23 @@ create policy lote_proprio on public.lote_pendente for all to authenticated
   with check (dono = auth.uid() and exists (select 1 from public.perfis where id = auth.uid() and papel = 'gestor' and ativo));
 grant select, insert, update, delete on public.lote_pendente to authenticated;
 
+-- Ranking da equipe (pontos sem expor os clientes de ninguém)
+create or replace function public.ranking_equipe(p_ini date, p_fim date)
+returns table(id uuid, nome text, foto text, pts int)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.nome, p.foto,
+    (10 * (select count(*) from public.clientes c join public.etapas e on e.id = c.etapa_id
+            where c.corretor_id = p.id and e.tipo = 'concluido'
+              and (c.etapa_desde at time zone 'America/Maceio')::date between p_ini and p_fim)
+     + 2 * (select count(*) from public.analises a
+            where a.corretor_id = p.id and (a.enviado_em at time zone 'America/Maceio')::date between p_ini and p_fim)
+     + 3 * (select count(*) from public.clientes c join public.etapas e on e.id = c.etapa_id
+            where c.corretor_id = p.id and e.nome = 'Visita agendada'))::int as pts
+  from public.perfis p
+  where p.ativo and public.eh_ativo()
+  order by pts desc, p.nome;
+$$;
+revoke all on function public.ranking_equipe(date, date) from public, anon;
+grant execute on function public.ranking_equipe(date, date) to authenticated;
+
 select 'Banco do sistema Eleva pronto' as resultado;

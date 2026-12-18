@@ -73,7 +73,9 @@
   const ic = (k, s) => '<svg width="' + (s || 20) + '" height="' + (s || 20) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + IC[k] + '"/></svg>';
   const L = window.ELEVA_LOGO;
   const logoParte = (k, h) => '<svg viewBox="0 0 ' + L[k].w + ' ' + L[k].h + '" height="' + h + '" fill="currentColor" aria-hidden="true" style="display:block;flex-shrink:0"><path fill-rule="evenodd" d="' + L[k].d + '"/></svg>';
-  const logoH = () => '<div role="img" aria-label="Eleva Evolução Imobiliária" style="display:flex;align-items:center;gap:10px">' + logoParte('symbol', 30) + '<div style="display:flex;flex-direction:column;align-items:flex-start;gap:3px">' + logoParte('word', 17) + logoParte('tag', 12) + '</div></div>';
+  // logo na horizontal, igual à identidade: símbolo, "eleva" e "evolução imobiliária" ao lado
+  const logoH = () => { const g = (k, x, y, h) => { const e = h / L[k].h; return '<path fill-rule="evenodd" transform="translate(' + x + ' ' + y + ') scale(' + e.toFixed(5) + ')" d="' + L[k].d + '"/>'; };
+    return '<svg role="img" aria-label="Eleva Evolução Imobiliária" viewBox="0 0 1340 332" height="32" fill="currentColor" style="display:block;flex-shrink:0">' + g('symbol', 0, 0, 332) + g('word', 320, 63, 187) + g('tag', 1032, 128, 118) + '</svg>'; };
   const logoV = () => '<div role="img" aria-label="Eleva Evolução Imobiliária" class="marca">' + logoParte('symbol', 70) + logoParte('word', 36) + logoParte('tag', 18) + '</div>';
 
   // ---------- tema ----------

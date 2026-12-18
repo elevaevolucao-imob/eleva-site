@@ -135,8 +135,9 @@
   const ehGestorReal = () => !!(S.eu && S.eu.papel === 'gestor');
   const ehGestor = () => ehGestorReal() && !S.modoCor;
   const ehMestre = () => !!(S.eu && S.eu.mestre);
+  const podeModoCor = () => ehGestorReal() && !!(S.eu.mestre || (S.eu.permissoes || []).indexOf('corretor') >= 0);
   const pode = (k) => ehGestor() && !!(S.eu.mestre || (S.eu.permissoes || []).indexOf(k) >= 0);
-  const PODERES = [['painel', 'Painel da equipe', 'Vê os números e a tabela da equipe na tela principal'], ['clientes', 'Clientes de todos', 'Vê e mexe nos clientes de todos os corretores, passa para outro, exclui'], ['distribuir', 'Distribuir contatos', 'Carrega listas e distribui pela roleta ou manualmente'], ['analises', 'Análises de todos', 'Vê as análises de crédito da equipe inteira'], ['agenda', 'Agenda da equipe', 'Vê a agenda de todos e cria compromissos gerais'], ['etapas', 'Etapas do funil', 'Cria, muda e apaga etapas'], ['pontos', 'Pontuação', 'Aprova comunicações e dá ou retira pontos do ranking'], ['acessos', 'Acessos dos corretores', 'Cria acessos, gera senha, bloqueia e exclui corretores'], ['integracao', 'Integração BotConversa', 'Vê a chave e os dados da integração']];
+  const PODERES = [['painel', 'Painel da equipe', 'Vê os números e a tabela da equipe na tela principal'], ['clientes', 'Clientes de todos', 'Vê e mexe nos clientes de todos os corretores, passa para outro, exclui'], ['distribuir', 'Distribuir contatos', 'Carrega listas e distribui pela roleta ou manualmente'], ['analises', 'Análises de todos', 'Vê as análises de crédito da equipe inteira'], ['agenda', 'Agenda da equipe', 'Vê a agenda de todos e cria compromissos gerais'], ['etapas', 'Etapas do funil', 'Cria, muda e apaga etapas'], ['pontos', 'Pontuação', 'Aprova comunicações e dá ou retira pontos do ranking'], ['acessos', 'Acessos dos corretores', 'Cria acessos, gera senha, bloqueia e exclui corretores'], ['integracao', 'Integração BotConversa', 'Vê a chave e os dados da integração'], ['corretor', 'Modo corretor', 'Pode alternar para a visão de corretor e atender os próprios clientes']];
   const TPT = { visita_agendada: ['Agendou visita', 3], visita_realizada: ['Realizou visita', 5], analise: ['Enviou análise de crédito', 2], documentos: ['Completou a documentação', 3], venda: ['Fechou venda', 10], outro: ['Outra ação', 1], ajuste: ['Ajuste do gestor', 0] };
   const atendeContatos = (p) => p.papel === 'corretor' || p.papel === 'gestor';
   const etapasOrd = () => S.etapas.slice().sort((a, b) => a.ordem - b.ordem || a.id - b.id);
@@ -200,6 +201,7 @@
       const eu = ok(r);
       if (!eu || !eu.ativo) { await sb.auth.signOut(); S.login.erro = 'Este acesso está bloqueado ou não existe. Fale com o gestor.'; S.sessao = null; render(); return; }
       S.eu = eu;
+      if (!podeModoCor()) S.modoCor = false;
       sb.rpc('registrar_acesso').then(() => {}, () => {});
       if (!eu.trocar_senha) { await carregarTudo(); ligarTempoReal(); }
       if (!location.hash || location.hash === '#/') location.hash = ehGestor() ? '#/painel' : '#/inicio';
@@ -315,7 +317,7 @@
       nav.map((n) => '<a href="#/' + n[0] + '" class="' + (n[0] === atual ? 'ativo' : '') + '"' + (n[0] === atual ? ' aria-current="page"' : '') + ' data-a="fecharMenu">' + ic(n[2]) + n[1] + (n[0] === 'pontos' && pode('pontos') && pendPontos() ? '<span class="qtd">' + pendPontos() + '</span>' : '') + (n[0] === 'tarefas' && atrasados && !ehGestor() ? '<span class="qtd">' + atrasados + '</span>' : '') + '</a>').join('') +
       '</nav><div class="eu">' + avatar(S.eu, 38) + '<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:650;display:flex;align-items:center;min-width:0"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(S.eu.nome) + '</span>' + selo() + '</div><div class="small muted">' + (ehMestre() && ehGestor() ? 'Gestor · conta mestre' : ehGestor() ? 'Gestor' : 'Corretor') + '</div></div><button type="button" class="icone-btn" data-a="sair" aria-label="Sair" title="Sair">' + ic('sair') + '</button></div></aside>' +
       '<div class="principal"><header class="barra"><button type="button" class="icone-btn menu" data-a="menu" aria-label="Mostrar o menu" aria-controls="menu-lateral" aria-expanded="' + (celular() ? S.menu : !S.recolhido) + '">' + ic('menu') + '</button><div style="font-size:16px;font-weight:650;color:var(--ink)">' + esc(TIT[atual] || '') + '</div><div class="cresce"></div>' +
-      (ehGestorReal() ? '<button type="button" class="btn peq" data-a="modo" title="Alternar entre gestor e corretor">' + (S.modoCor ? 'Voltar ao modo gestor' : 'Modo corretor') + '</button>' : '') +
+      (podeModoCor() ? '<button type="button" class="btn peq" data-a="modo" title="Alternar entre gestor e corretor">' + (S.modoCor ? 'Voltar ao modo gestor' : 'Modo corretor') + '</button>' : '') +
       '<button type="button" class="icone-btn" data-a="atualizar" aria-label="Atualizar dados" title="Atualizar">' + ic('atualizar') + '</button>' + sinoHtml() + botaoTema() + '</header>' +
       '<main class="conteudo">' + corpo + '</main></div></div>' + camadas();
   }

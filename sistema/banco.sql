@@ -132,7 +132,7 @@ begin
     alter table public.perfis add column permissoes text[] not null default '{}';
     alter table public.perfis add column mestre boolean not null default false;
     -- na primeira vez, os gestores que já existem ficam com todos os poderes
-    update public.perfis set permissoes = array['painel','clientes','distribuir','analises','agenda','etapas','acessos','pontos','integracao'] where papel = 'gestor';
+    update public.perfis set permissoes = array['painel','clientes','distribuir','analises','agenda','etapas','acessos','pontos','integracao','corretor'] where papel = 'gestor';
   end if;
 end $$;
 update public.perfis set mestre = true
@@ -426,7 +426,7 @@ returns void language plpgsql security definer set search_path = public as $$
 begin
   if not public.eh_mestre() then raise exception 'Só a conta mestre define os poderes dos gestores.'; end if;
   if exists (select 1 from public.perfis where id = p_id and mestre) then raise exception 'A conta mestre já tem todos os poderes.'; end if;
-  if exists (select 1 from unnest(coalesce(p_perms, '{}')) x where x not in ('painel','clientes','distribuir','analises','agenda','etapas','acessos','pontos','integracao')) then raise exception 'Poder desconhecido.'; end if;
+  if exists (select 1 from unnest(coalesce(p_perms, '{}')) x where x not in ('painel','clientes','distribuir','analises','agenda','etapas','acessos','pontos','integracao','corretor')) then raise exception 'Poder desconhecido.'; end if;
   update public.perfis set permissoes = coalesce(p_perms, '{}') where id = p_id and papel = 'gestor';
 end $$;
 create or replace function public.definir_papel(p_id uuid, p_papel text)
@@ -435,7 +435,7 @@ begin
   if not public.eh_mestre() then raise exception 'Só a conta mestre muda o perfil de alguém.'; end if;
   if p_papel not in ('gestor','corretor') then raise exception 'Perfil inválido.'; end if;
   if exists (select 1 from public.perfis where id = p_id and mestre) then raise exception 'A conta mestre continua gestora.'; end if;
-  update public.perfis set papel = p_papel, permissoes = case when p_papel = 'gestor' then array['painel','clientes','agenda'] else '{}' end where id = p_id;
+  update public.perfis set papel = p_papel, permissoes = case when p_papel = 'gestor' then array['painel','clientes','agenda','corretor'] else '{}' end where id = p_id;
 end $$;
 revoke all on function public.definir_permissoes(uuid, text[]), public.definir_papel(uuid, text) from public, anon;
 grant execute on function public.definir_permissoes(uuid, text[]), public.definir_papel(uuid, text) to authenticated;

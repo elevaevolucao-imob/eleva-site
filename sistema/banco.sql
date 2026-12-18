@@ -354,4 +354,75 @@ $$;
 revoke all on function public.ranking_equipe(date, date) from public, anon;
 grant execute on function public.ranking_equipe(date, date) to authenticated;
 
+-- Integração com o BotConversa: cliente vinculado a um atendente aparece com o corretor certo
+create table if not exists public.integracoes (
+  id int primary key default 1 check (id = 1),
+  token text not null,
+  criado_em timestamptz not null default now()
+);
+alter table public.integracoes enable row level security;
+revoke all on public.integracoes from anon, authenticated;
+
+create or replace function public.chave_botconversa()
+returns text language plpgsql security definer set search_path = public, extensions as $$
+declare t text;
+begin
+  if not public.eh_gestor() then raise exception 'Somente o gestor vê a chave da integração.'; end if;
+  select token into t from public.integracoes where id = 1;
+  if t is null then
+    t := encode(gen_random_bytes(18), 'hex');
+    insert into public.integracoes(id, token) values (1, t);
+  end if;
+  return t;
+end $$;
+revoke all on function public.chave_botconversa() from public, anon;
+grant execute on function public.chave_botconversa() to authenticated;
+
+create or replace function public.receber_botconversa(token text, nome text, telefone text, atendente text, empreendimento text default null)
+returns text language plpgsql security definer set search_path = public as $$
+declare
+  v_tok text; v_cor uuid; v_cor_nome text; v_dig text; v_cli record; v_etapa bigint; v_n int; v_id bigint; v_nome text; v_at text;
+begin
+  select i.token into v_tok from public.integracoes i where i.id = 1;
+  if v_tok is null or token is null or token <> v_tok then raise exception 'Chave inválida.'; end if;
+  v_at := lower(trim(coalesce(atendente, '')));
+  v_nome := nullif(trim(coalesce(nome, '')), '');
+  v_dig := regexp_replace(coalesce(telefone, ''), '\D', '', 'g');
+  if length(v_dig) < 8 then raise exception 'Telefone ausente.'; end if;
+  if v_at = '' then raise exception 'Atendente ausente.'; end if;
+  -- acha o corretor: usuário, nome completo ou primeiro nome (se for único)
+  select p.id, p.nome into v_cor, v_cor_nome from public.perfis p
+    where p.ativo and (lower(p.usuario) = v_at or lower(p.nome) = v_at) limit 1;
+  if v_cor is null then
+    select count(*) into v_n from public.perfis p where p.ativo and lower(split_part(p.nome, ' ', 1)) = split_part(v_at, ' ', 1);
+    if v_n = 1 then
+      select p.id, p.nome into v_cor, v_cor_nome from public.perfis p where p.ativo and lower(split_part(p.nome, ' ', 1)) = split_part(v_at, ' ', 1);
+    end if;
+  end if;
+  if v_cor is null then raise exception 'Atendente % não encontrado no sistema.', atendente; end if;
+  -- mesmo cliente (últimos 8 dígitos do telefone)?
+  select c.id, c.corretor_id into v_cli from public.clientes c
+    where right(regexp_replace(coalesce(c.telefone, ''), '\D', '', 'g'), 8) = right(v_dig, 8)
+    order by c.criado_em desc limit 1;
+  if v_cli.id is not null then
+    if v_cli.corretor_id is distinct from v_cor then
+      update public.clientes set corretor_id = v_cor where id = v_cli.id;
+      insert into public.notas(cliente_id, autor_id, texto, auto)
+        values (v_cli.id, v_cor, 'BotConversa: atendimento passou para ' || v_cor_nome || '.', true);
+      return 'reatribuido';
+    end if;
+    return 'ja_existia';
+  end if;
+  select e.id into v_etapa from public.etapas e where e.tipo = 'novo' order by e.ordem limit 1;
+  insert into public.clientes(nome, telefone, origem, empreendimento, corretor_id, etapa_id, retorno_em, criado_por)
+    values (coalesce(v_nome, 'Contato ' || right(v_dig, 4)), v_dig, 'BotConversa', nullif(trim(coalesce(empreendimento, '')), ''),
+            v_cor, v_etapa, (now() at time zone 'America/Maceio')::date, v_cor)
+    returning id into v_id;
+  insert into public.notas(cliente_id, autor_id, texto, auto)
+    values (v_id, v_cor, 'Cliente vinculado pelo BotConversa a ' || v_cor_nome || '.', true);
+  return 'criado';
+end $$;
+revoke all on function public.receber_botconversa(text, text, text, text, text) from public;
+grant execute on function public.receber_botconversa(text, text, text, text, text) to anon, authenticated;
+
 select 'Banco do sistema Eleva pronto' as resultado;

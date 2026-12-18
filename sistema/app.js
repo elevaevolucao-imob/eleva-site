@@ -96,7 +96,7 @@
   };
   const TAGC = { Quente: ['#FAD9C4', '#7A3510'], Frio: ['#DCE9F7', '#17406F'], Investidor: ['#E5DDF5', '#45307A'], 'Primeiro imóvel': ['#D6EFEC', '#0F5A55'], MCMV: ['#DDEFD3', '#2D5E17'], Urgente: ['#F8E1DD', '#8A2A1F'], 'Retornar à noite': ['#FBEBC8', '#6B4600'] };
   const tagCor = (t) => TAGC[t] || ['#E7E9EE', '#3A4252'];
-  const ORIGENS = ['Instagram', 'Tráfego pago', 'Indicação', 'Lista', 'Site', 'Placa', 'Outro'];
+  const ORIGENS = ['BotConversa', 'Instagram', 'Tráfego pago', 'Indicação', 'Lista', 'Site', 'Placa', 'Outro'];
   const PAL = [['Cinza', '#8791A5'], ['Azul', '#4A86C5'], ['Verde-água', '#2FA39A'], ['Amarelo', '#D9A32B'], ['Verde-claro', '#6AAE3F'], ['Laranja', '#E27A3B'], ['Verde', '#1F8A52'], ['Vermelho', '#C0574B'], ['Roxo', '#7E5BC2'], ['Rosa', '#C2508A'], ['Azul-marinho', '#1F3A8A']];
 
   const celular = () => window.matchMedia('(max-width: 900px)').matches;
@@ -648,7 +648,20 @@
     const op = (v, t, d) => '<button type="button" role="radio" aria-checked="' + (p === v) + '" data-a="setTema" data-k="' + v + '" class="cartao" style="flex:1 1 180px;text-align:left;padding:16px;border:' + (p === v ? '2px solid var(--accent)' : '1px solid var(--line2)') + ';display:flex;flex-direction:column;gap:4px;color:var(--txt)"><b>' + t + '</b><span class="small muted">' + d + '</span></button>';
     return '<h1>Configurações</h1><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Foto de perfil</h2><div class="linha" style="gap:16px">' + avatar(S.eu, 84) + '<div style="display:flex;flex-direction:column;gap:8px"><label class="btn pri" style="align-self:flex-start">Escolher foto<input type="file" accept="image/*" class="sr" data-ch="foto" data-id="' + S.eu.id + '"></label>' + (S.eu.foto ? '<button type="button" class="btn lnk perigo" data-a="tirarFoto" data-id="' + S.eu.id + '" style="align-self:flex-start;padding:0">Tirar foto</button>' : '') + '<span class="small muted">A foto aparece no menu, no painel e no ranking.</span></div></div></div><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2 id="t-ap">Aparência</h2><div class="small muted">A escolha fica salva neste aparelho.</div><div role="radiogroup" aria-labelledby="t-ap" class="linha">' + op('light', 'Claro', 'Fundo branco-gelo e letras azuis.') + op('dark', 'Escuro', 'Fundo azul-marinho, bom para a noite.') + op('auto', 'Automático', 'Segue o modo do aparelho.') + '</div></div>' +
       '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;max-width:560px" data-sub="minhaSenha"><h2>Trocar minha senha</h2><label class="campo">Nova senha (mínimo 8 caracteres)<input class="inp" type="password" id="c-senha" autocomplete="new-password" minlength="8" required></label><label class="campo">Repita a nova senha<input class="inp" type="password" id="c-senha2" autocomplete="new-password" minlength="8" required></label><button type="submit" class="btn pri" style="align-self:flex-start">Salvar nova senha</button></form>' +
+      (ehGestor() ? cartaoBot() : '') +
       '<div class="cartao pad"><h2>Conta</h2><div class="muted" style="margin-top:6px">' + esc(S.eu.nome) + ' · usuário <span class="mono">' + esc(S.eu.usuario) + '</span> · ' + (ehGestor() ? 'Gestor' : 'Corretor') + '</div><button type="button" class="btn" data-a="sair" style="margin-top:12px">Sair do sistema</button></div>';
+  }
+
+  // ---------- integração BotConversa ----------
+  const urlBot = () => CFG.url + '/rest/v1/rpc/receber_botconversa?apikey=' + encodeURIComponent(CFG.chave);
+  const corpoBot = (nomeAt) => JSON.stringify({ token: S.chaveBot || '', nome: '{{nome}}', telefone: '{{telefone}}', atendente: nomeAt || 'Nome do corretor' }, null, 2);
+  function cartaoBot() {
+    const lin = (t, v, a) => '<div style="display:flex;flex-direction:column;gap:4px"><span class="small muted">' + t + '</span><div class="linha" style="gap:8px;flex-wrap:nowrap"><code class="mono small" style="flex:1;min-width:0;overflow-wrap:anywhere;background:var(--soft2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;white-space:pre-wrap">' + esc(v) + '</code>' + (a ? '<button type="button" class="btn" data-a="copiarBot" data-k="' + a + '">Copiar</button>' : '') + '</div></div>';
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Integração com o BotConversa</h2>' +
+      '<div class="small muted">Quando o BotConversa vincular um cliente a um atendente, o cliente aparece aqui no funil desse corretor, na etapa inicial, com origem BotConversa. Não passa pela roleta. Se o mesmo telefone já existir, o sistema não duplica: só troca o corretor quando o atendente mudar.</div>' +
+      (S.chaveBot ? lin('Endereço (método POST)', urlBot(), 'url') + lin('Corpo da requisição (JSON) — o atendente é o nome do corretor como está na Equipe', corpoBot(), 'corpo') +
+        '<div class="small muted">Nomes aceitos no campo atendente: ' + esc(S.perfis.filter((p) => p.ativo).map((p) => p.nome).join(', ')) + '. Também serve o usuário de login ou só o primeiro nome, se não houver outro igual.</div><div class="small muted">A chave é secreta: use só dentro do BotConversa.</div>'
+        : '<button type="button" class="btn" data-a="verBot" style="align-self:flex-start">Mostrar dados da integração</button>') + '</div>';
   }
 
   // ---------- recorte da foto ----------
@@ -771,6 +784,8 @@
     },
     ativo: async (el) => { const p = perfil(el.dataset.id); const v = !p.ativo; if (!v && !confirm('Bloquear o acesso de ' + p.nome + '? O histórico continua guardado.')) return; try { ok(await sb.rpc('definir_ativo', { p_id: p.id, p_ativo: v })); p.ativo = v; render(); toast(v ? 'Acesso liberado.' : 'Acesso bloqueado.'); } catch (e) { toast(msgErro(e), true); } },
     tirarFoto: async (el) => { const id = el.dataset.id; try { ok(await sb.rpc('definir_foto', { p_id: id, p_foto: null })); const p = perfil(id); if (p) p.foto = null; if (id === S.eu.id) S.eu.foto = null; render(); } catch (e) { toast(msgErro(e), true); } },
+    verBot: async () => { const r = await sb.rpc('chave_botconversa'); if (r.error) { toast('Não deu para carregar a integração. Rode a atualização do banco.', true); return; } S.chaveBot = r.data; render(); },
+    copiarBot: async (el) => { try { await navigator.clipboard.writeText(el.dataset.k === 'url' ? urlBot() : corpoBot()); toast('Copiado.'); } catch (e) { toast('Não deu para copiar. Selecione o texto e copie.', true); } },
     copiarMsg: async () => { try { await navigator.clipboard.writeText(S.emitido.msg); toast('Mensagem copiada.'); } catch (e) { toast('Não deu para copiar. Selecione o texto e copie.', true); } },
     fecharEmitido: () => { S.emitido = null; render(); },
     ordemEtapa: async (el) => {

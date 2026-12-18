@@ -168,3 +168,25 @@ table.t tr.clica:hover td,table.t tr.clica:hover th{background:var(--soft2)}
 .lote-barra{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
 .lote-barra>div{height:100%;background:var(--accent)}
 .lote.fim .lote-barra>div{background:var(--ok)}
+/* agenda em calendário */
+.cal-wrap{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
+.cal{overflow:hidden}
+.cal-topo{padding:12px 14px;gap:8px}
+.cal-sem{display:grid;grid-template-columns:repeat(7,1fr);border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--soft2)}
+.cal-sem span{padding:8px;font-size:12px;font-weight:650;color:var(--muted);text-align:center}
+.cal-grade{display:grid;grid-template-columns:repeat(7,1fr)}
+.cal-dia{min-height:104px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);padding:6px;display:flex;flex-direction:column;gap:4px;cursor:pointer;min-width:0;background:var(--card)}
+.cal-dia:nth-child(7n){border-right:0}
+.cal-dia:hover{background:var(--soft2)}
+.cal-dia.fora{background:var(--soft2)}
+.cal-dia.fora .cal-num{color:var(--line2)}
+.cal-dia.sel{box-shadow:inset 0 0 0 2px var(--accent)}
+.cal-num{font-size:13px;font-weight:650;color:var(--txt);width:26px;height:26px;display:flex;align-items:center;justify-content:center;border-radius:13px}
+.cal-dia.hoje .cal-num{background:var(--accent);color:var(--onAccent)}
+.cal-evs{display:flex;flex-direction:column;gap:3px;min-width:0}
+.cal-ev{display:block;width:100%;text-align:left;border:0;border-radius:4px;padding:2px 6px;font-size:12px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;font-family:inherit}
+.cal-pontos{display:none;gap:3px;justify-content:center}
+.cal-pontos i{width:6px;height:6px;border-radius:3px;display:block}
+.cal-leg{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+@media (max-width:1100px){.cal-wrap{grid-template-columns:1fr}}
+@media (max-width:700px){.cal-dia{min-height:56px;padding:4px;align-items:center}.cal-evs{display:none}.cal-pontos{display:flex}.cal-sem span{padding:6px 2px}}

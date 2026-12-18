@@ -273,7 +273,7 @@
     const atras = abertos.filter((c) => c.retorno_em && c.retorno_em < h).length;
     const retHoje = abertos.filter((c) => c.retorno_em === h).length;
     const parados = abertos.filter((c) => diasDesde(c.etapa_desde) >= 3).length;
-    const comp = S.compromissos.filter((c) => (g || c.corretor_id === S.eu.id) && !c.feito && isoDe(new Date(c.quando)) === h).length;
+    const comp = S.compromissos.filter((c) => (g || c.geral || c.corretor_id === S.eu.id) && !c.feito && isoDe(new Date(c.quando)) === h).length;
     const pend = S.analises.filter((a) => (g || a.corretor_id === S.eu.id) && (a.situacao === 'pendente' || a.situacao === 'scr'));
     const pl = (n, u, m) => n + ' ' + (n === 1 ? u : m);
     if (atras) L.push(['#D93A2B', pl(atras, 'retorno atrasado', 'retornos atrasados'), '#/tarefas']);
@@ -554,17 +554,61 @@
     }
     return { d, hh, mm };
   }
+  // ---------- AGENDA (calendário) ----------
+  const CAL = () => (S.cal = S.cal || { mes: hoje().slice(0, 7), dia: hoje() });
+  const confirmarApagar = () => confirm('Apagar este compromisso?');
+  const cap1 = (t) => t.charAt(0).toUpperCase() + t.slice(1);
+  const SEMC = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+  const podeEditarComp = (c) => ehGestor() || (!c.geral && c.corretor_id === S.eu.id);
+  function compsVisiveis() {
+    return S.compromissos.filter((c) => c.geral || (ehGestor() ? (!S.f.agCorretor || c.corretor_id === S.f.agCorretor) : c.corretor_id === S.eu.id));
+  }
+  function chipComp(c, curto) {
+    const cor = c.geral ? 'background:var(--warnBg);color:var(--warn);border-left:3px solid #C9A227' : 'background:var(--tint);color:var(--tintInk);border-left:3px solid var(--accent)';
+    return '<button type="button" class="cal-ev" data-a="abrirComp" data-id="' + c.id + '" style="' + cor + (c.feito ? ';opacity:.55;text-decoration:line-through' : '') + '" title="' + esc(fmtH(new Date(c.quando)) + ' ' + c.titulo) + '"><b>' + fmtH(new Date(c.quando)) + '</b> ' + esc(curto ? c.titulo.slice(0, 40) : c.titulo) + '</button>';
+  }
   function pgAgenda() {
-    const h = hoje();
-    let lista = S.compromissos.filter((c) => ehGestor() ? (!S.f.agCorretor || c.corretor_id === S.f.agCorretor) : c.corretor_id === S.eu.id);
-    lista = lista.filter((c) => isoDe(new Date(c.quando)) >= addDias(h, -7) || !c.feito);
-    const grupos = {}; lista.forEach((c) => { const d = isoDe(new Date(c.quando)); (grupos[d] = grupos[d] || []).push(c); });
-    const dias = Object.keys(grupos).sort();
-    return '<div style="display:flex;flex-direction:column;gap:4px"><h1>' + (ehGestor() ? 'Agenda da equipe' : 'Agenda') + '</h1><div class="muted">Escreva do seu jeito, por exemplo: "visita amanhã às 15h com Maria no Ilha de Safira".</div></div>' +
-      '<form class="cartao pad" style="display:flex;flex-direction:column;gap:10px" data-sub="novoComp"><label class="sr" for="n-comp">Novo compromisso</label><div class="linha" style="gap:8px"><input class="inp" id="n-comp" placeholder="Ex.: retorno sexta às 10:30 com João sobre documentos" style="flex:1 1 280px"><button type="submit" class="btn pri">Anotar</button></div>' +
-      '<details><summary class="small muted" style="cursor:pointer;min-height:32px">Prefere escolher o dia e a hora?</summary><div class="linha" style="gap:8px;margin-top:8px"><label class="campo">Dia<input class="inp" type="date" id="n-comp-d"></label><label class="campo">Hora<input class="inp" type="time" id="n-comp-h"></label>' + (ehGestor() ? '<label class="campo">Para quem<select class="inp" id="n-comp-cor">' + S.perfis.filter((p) => p.ativo).map((p) => '<option value="' + p.id + '"' + (p.id === S.eu.id ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label>' : '') + '</div></details></form>' +
-      (ehGestor() ? '<label class="linha small muted" style="gap:8px">Mostrar<select class="inp" id="f-ag" data-ch="agCorretor" style="width:auto;height:40px"><option value="">Toda a equipe</option>' + S.perfis.map((p) => '<option value="' + p.id + '"' + (p.id === S.f.agCorretor ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label>' : '') +
-      (dias.length ? dias.map((d) => { const dt = dataDe(d); return '<div class="cartao"><div class="pad" style="padding:14px 18px 4px"><div class="rotulo"' + (d < h ? ' style="color:var(--red)"' : '') + '>' + relDia(d) + ' · ' + SEM[dt.getDay()] + ', ' + dt.getDate() + ' de ' + MES[dt.getMonth()] + '</div></div><div class="lista">' + grupos[d].map((c) => '<div class="item"><button type="button" role="checkbox" aria-checked="' + c.feito + '" data-a="concluir" data-tipo="comp" data-id="' + c.id + '" aria-label="Marcar como feito: ' + esc(c.titulo) + '" style="width:44px;height:44px;border:0;background:transparent;margin-left:-10px;display:flex;align-items:center;justify-content:center"><span style="width:22px;height:22px;border-radius:6px;border:2px solid ' + (c.feito ? 'var(--accent)' : 'var(--line2)') + ';background:' + (c.feito ? 'var(--accent)' : 'transparent') + ';color:var(--onAccent);font-size:14px;display:flex;align-items:center;justify-content:center">' + (c.feito ? '✓' : '') + '</span></button><b style="width:52px;color:var(--ink)">' + fmtH(new Date(c.quando)) + '</b><span class="cresce" style="' + (c.feito ? 'text-decoration:line-through;color:var(--muted)' : '') + '">' + esc(c.titulo) + (ehGestor() ? ' <span class="small muted">· ' + esc(nomeDe(c.corretor_id)) + '</span>' : '') + '</span><button type="button" class="btn lnk peq perigo" data-a="apagarComp" data-id="' + c.id + '" aria-label="Apagar compromisso">Apagar</button></div>').join('') + '</div></div>'; }).join('') : '<div class="cartao vazio">Nenhum compromisso anotado.</div>');
+    const cal = CAL(); const h = hoje();
+    const [ay, am] = cal.mes.split('-').map(Number); const primeiro = new Date(ay, am - 1, 1);
+    const ini = addDias(isoDe(primeiro), -primeiro.getDay());
+    const vis = compsVisiveis(); const porDia = {}; vis.forEach((c) => { const d = isoDe(new Date(c.quando)); (porDia[d] = porDia[d] || []).push(c); });
+    Object.keys(porDia).forEach((d) => porDia[d].sort((a, b) => (a.quando < b.quando ? -1 : 1)));
+    let grade = '';
+    for (let k = 0; k < 42; k++) {
+      const d = addDias(ini, k); if (k >= 35 && d.slice(0, 7) !== cal.mes) break;
+      const evs = porDia[d] || []; const fora = d.slice(0, 7) !== cal.mes;
+      grade += '<div class="cal-dia' + (fora ? ' fora' : '') + (d === h ? ' hoje' : '') + (d === cal.dia ? ' sel' : '') + '" data-a="calDia" data-k="' + d + '" role="gridcell" tabindex="0" aria-label="' + dataDe(d).getDate() + ' de ' + MES[dataDe(d).getMonth()] + (evs.length ? ', ' + evs.length + ' compromisso(s)' : '') + '">' +
+        '<span class="cal-num">' + dataDe(d).getDate() + '</span>' +
+        '<div class="cal-evs">' + evs.slice(0, 3).map((c) => chipComp(c, true)).join('') + (evs.length > 3 ? '<span class="small muted">+' + (evs.length - 3) + ' mais</span>' : '') + '</div>' +
+        (evs.length ? '<span class="cal-pontos" aria-hidden="true">' + evs.slice(0, 4).map((c) => '<i style="background:' + (c.geral ? '#C9A227' : 'var(--accent)') + '"></i>').join('') + '</span>' : '') + '</div>';
+    }
+    const dsel = cal.dia; const dt = dataDe(dsel); const evsDia = porDia[dsel] || [];
+    return '<div class="linha"><div class="cresce" style="display:flex;flex-direction:column;gap:4px"><h1>' + (ehGestor() ? 'Agenda da equipe' : 'Agenda') + '</h1><div class="muted small">' + (ehGestor() ? 'Você vê os compromissos de todos. Os que você marcar como "Todos (agenda geral)" aparecem para a equipe inteira.' : 'Só você vê os seus compromissos. Os em dourado são avisos gerais do gestor.') + '</div></div><button type="button" class="btn pri" data-a="novoCompDia" data-k="' + dsel + '">+ Novo compromisso</button></div>' +
+      '<form class="cartao pad" style="display:flex;flex-direction:column;gap:8px" data-sub="novoComp"><label class="small muted" for="n-comp">Anotar rápido, do seu jeito</label><div class="linha" style="gap:8px"><input class="inp" id="n-comp" placeholder="Ex.: visita amanhã às 15h com Maria no Ilha de Safira" style="flex:1 1 280px"><button type="submit" class="btn">Anotar</button></div></form>' +
+      '<div class="cal-wrap"><div class="cartao cal">' +
+        '<div class="linha cal-topo"><button type="button" class="icone-btn" data-a="calMes" data-k="-1" aria-label="Mês anterior">‹</button><h2 class="cresce" style="text-align:center">' + cap1(MES[am - 1]) + ' de ' + ay + '</h2><button type="button" class="icone-btn" data-a="calMes" data-k="1" aria-label="Próximo mês">›</button><button type="button" class="btn peq" data-a="calHoje">Hoje</button></div>' +
+        (ehGestor() ? '<div class="linha" style="padding:0 14px 10px;gap:8px"><label class="linha small muted" style="gap:8px">Mostrar<select class="inp" id="f-ag" data-ch="agCorretor" style="width:auto;height:36px"><option value="">Toda a equipe</option>' + S.perfis.map((p) => '<option value="' + p.id + '"' + (p.id === S.f.agCorretor ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label><span class="small muted"><i class="cal-leg" style="background:var(--accent)"></i>Pessoal <i class="cal-leg" style="background:#C9A227;margin-left:10px"></i>Geral</span></div>' : '<div class="small muted" style="padding:0 14px 10px"><i class="cal-leg" style="background:var(--accent)"></i>Meus <i class="cal-leg" style="background:#C9A227;margin-left:10px"></i>Gerais do gestor</div>') +
+        '<div class="cal-sem">' + SEMC.map((x) => '<span>' + x + '</span>').join('') + '</div><div class="cal-grade" role="grid">' + grade + '</div></div>' +
+      '<div class="cartao cal-lado"><div class="pad" style="padding:14px 16px;border-bottom:1px solid var(--line)"><div class="rotulo">' + relDia(dsel) + '</div><h2>' + cap1(SEM[dt.getDay()]) + ', ' + dt.getDate() + ' de ' + MES[dt.getMonth()] + '</h2></div>' +
+        '<div class="lista">' + (evsDia.length ? evsDia.map((c) => '<div class="item" style="align-items:flex-start">' +
+          (podeEditarComp(c) ? '<button type="button" role="checkbox" aria-checked="' + c.feito + '" data-a="concluir" data-tipo="comp" data-id="' + c.id + '" aria-label="Marcar como feito: ' + esc(c.titulo) + '" style="width:36px;height:36px;border:0;background:transparent;margin-left:-8px;display:flex;align-items:center;justify-content:center;flex-shrink:0"><span style="width:20px;height:20px;border-radius:6px;border:2px solid ' + (c.feito ? 'var(--accent)' : 'var(--line2)') + ';background:' + (c.feito ? 'var(--accent)' : 'transparent') + ';color:var(--onAccent);font-size:13px;display:flex;align-items:center;justify-content:center">' + (c.feito ? '✓' : '') + '</span></button>' : '<span style="width:28px;flex-shrink:0"></span>') +
+          '<button type="button" class="cresce" data-a="abrirComp" data-id="' + c.id + '" style="text-align:left;border:0;background:transparent;color:var(--txt);padding:6px 0;display:flex;flex-direction:column;gap:2px;cursor:pointer"><span><b style="color:var(--ink)">' + fmtH(new Date(c.quando)) + '</b> <span style="' + (c.feito ? 'text-decoration:line-through;color:var(--muted)' : '') + '">' + esc(c.titulo) + '</span></span>' +
+          '<span class="small muted">' + (c.geral ? '<span class="chip" style="background:var(--warnBg);color:var(--warn)">Geral</span> ' : '') + (ehGestor() && !c.geral ? esc(nomeDe(c.corretor_id)) : '') + (c.descricao ? ' · ' + esc(c.descricao.slice(0, 80)) : '') + '</span></button></div>').join('')
+          : '<div class="vazio">Nada marcado neste dia.</div>') + '</div>' +
+        '<div class="pad" style="padding:12px 16px"><button type="button" class="btn" data-a="novoCompDia" data-k="' + dsel + '" style="width:100%">+ Marcar neste dia</button></div></div></div>';
+  }
+  function janelaComp(c) {
+    const n = !c; const cal = CAL();
+    c = c || { titulo: '', quando: new Date(cal.dia + 'T09:00').toISOString(), descricao: '', geral: false, corretor_id: S.eu.id, feito: false };
+    const d = new Date(c.quando); const pode = n || podeEditarComp(c); const dis = pode ? '' : ' disabled';
+    return () => '<form class="janela" role="dialog" aria-label="Compromisso" data-sub="salvarComp" data-id="' + (c.id || '') + '"><h2>' + (n ? 'Novo compromisso' : pode ? 'Editar compromisso' : 'Compromisso geral') + '</h2>' +
+      '<label class="campo">O que é<input class="inp" id="cp-tit" value="' + esc(c.titulo) + '" required maxlength="200"' + dis + '></label>' +
+      '<div class="linha" style="gap:12px"><label class="campo cresce">Dia<input class="inp" type="date" id="cp-dia" value="' + isoDe(d) + '" required' + dis + '></label><label class="campo cresce">Hora<input class="inp" type="time" id="cp-hora" value="' + fmtH(d) + '" required' + dis + '></label></div>' +
+      (ehGestor() ? '<label class="campo">Para quem<select class="inp" id="cp-para"><option value="__geral"' + (c.geral ? ' selected' : '') + '>Todos (agenda geral, a equipe inteira vê)</option>' + S.perfis.filter((p) => p.ativo).map((p) => '<option value="' + p.id + '"' + (!c.geral && c.corretor_id === p.id ? ' selected' : '') + '>' + esc(p.nome) + (p.id === S.eu.id ? ' (eu)' : '') + '</option>').join('') + '</select></label>' : '') +
+      '<label class="campo">Detalhes (opcional)<textarea class="inp" id="cp-desc" rows="3" maxlength="1000"' + dis + '>' + esc(c.descricao || '') + '</textarea></label>' +
+      (!n && pode ? '<label class="linha small" style="gap:8px"><input type="checkbox" id="cp-feito"' + (c.feito ? ' checked' : '') + '> Já foi feito</label>' : '') +
+      (!pode ? '<div class="small muted">Compromisso geral criado pelo gestor. Só o gestor pode mudar.</div>' : '') +
+      '<div class="linha" style="justify-content:flex-end;gap:8px">' + (!n && pode ? '<button type="button" class="btn perigo" data-a="apagarComp" data-id="' + c.id + '">Apagar</button><div class="cresce"></div>' : '') + '<button type="button" class="btn" data-a="fecharModal">' + (pode ? 'Cancelar' : 'Fechar') + '</button>' + (pode ? '<button type="submit" class="btn pri">Salvar</button>' : '') + '</div></form>';
   }
 
   // ---------- ANÁLISES ----------
@@ -959,7 +1003,12 @@
         render();
       } catch (e) { toast(msgErro(e), true); }
     },
-    apagarComp: async (el) => { const id = +el.dataset.id; try { ok(await sb.from('compromissos').delete().eq('id', id)); S.compromissos = S.compromissos.filter((x) => x.id !== id); render(); } catch (e) { toast(msgErro(e), true); } },
+    calMes: (el) => { const cal = CAL(); const [y, m] = cal.mes.split('-').map(Number); const d = new Date(y, m - 1 + (+el.dataset.k), 1); cal.mes = isoDe(d).slice(0, 7); cal.dia = cal.mes === hoje().slice(0, 7) ? hoje() : isoDe(d); render(); },
+    calHoje: () => { const cal = CAL(); cal.mes = hoje().slice(0, 7); cal.dia = hoje(); render(); },
+    calDia: (el, ev) => { if (ev && ev.target.closest('.cal-ev')) return; CAL().dia = el.dataset.k; render(); },
+    abrirComp: (el) => { const c = S.compromissos.find((x) => x.id === +el.dataset.id); if (!c) return; CAL().dia = isoDe(new Date(c.quando)); S.modal = janelaComp(c); render(); },
+    novoCompDia: (el) => { CAL().dia = el.dataset.k || CAL().dia; S.modal = janelaComp(null); render(); const t = document.getElementById('cp-tit'); if (t) t.focus(); },
+    apagarComp: async (el) => { const id = +el.dataset.id; if (!confirmarApagar()) return; try { ok(await sb.from('compromissos').delete().eq('id', id)); S.compromissos = S.compromissos.filter((x) => x.id !== id); S.modal = null; render(); toast('Compromisso apagado.'); } catch (e) { toast(msgErro(e), true); } },
     anSit: (el) => { S.f.anSit = el.dataset.k; render(); },
     novaAnalise: () => { S.modal = janelaAnalise(null); render(); const el = document.getElementById('a-nome'); if (el) el.focus(); },
     editarAnalise: (el) => { const a = S.analises.find((x) => x.id === +el.dataset.id); if (a) { S.modal = janelaAnalise(a); render(); } },
@@ -1110,7 +1159,20 @@
       else { const p = interpretar(txt); if (!p.d) { toast('Para qual dia é? Escreva, por exemplo: amanhã, sexta ou dia 22.', true); return; } if (p.hh == null) { toast('Que horas? Escreva, por exemplo: às 15h.', true); return; } quando = new Date(p.d); quando.setHours(p.hh, p.mm, 0, 0); }
       if (!txt) { toast('Escreva o compromisso.', true); return; }
       const titulo = txt.charAt(0).toUpperCase() + txt.slice(1);
-      try { const r = await sb.from('compromissos').insert({ titulo, quando: quando.toISOString(), corretor_id: ehGestor() && val('n-comp-cor') ? val('n-comp-cor') : S.eu.id }).select().single(); S.compromissos.push(ok(r)); S.compromissos.sort((a, b) => (a.quando < b.quando ? -1 : 1)); render(); document.getElementById('n-comp').value = ''; toast('Anotado: ' + SEM[quando.getDay()] + ', ' + quando.getDate() + ' de ' + MES[quando.getMonth()] + ', às ' + fmtH(quando) + '.'); } catch (e) { toast(msgErro(e), true); }
+      try { const r = await sb.from('compromissos').insert({ titulo, quando: quando.toISOString(), corretor_id: ehGestor() && val('n-comp-cor') ? val('n-comp-cor') : S.eu.id }).select().single(); S.compromissos.push(ok(r)); S.compromissos.sort((a, b) => (a.quando < b.quando ? -1 : 1)); { const cal = CAL(); cal.dia = isoDe(quando); cal.mes = cal.dia.slice(0, 7); } render(); document.getElementById('n-comp').value = ''; toast('Anotado: ' + SEM[quando.getDay()] + ', ' + quando.getDate() + ' de ' + MES[quando.getMonth()] + ', às ' + fmtH(quando) + '.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    salvarComp: async (form) => {
+      const id = form.dataset.id; const titulo = val('cp-tit').trim(); const dia = val('cp-dia'), hora = val('cp-hora');
+      if (!titulo || !dia || !hora) { toast('Preencha o que é, o dia e a hora.', true); return; }
+      const reg = { titulo, quando: new Date(dia + 'T' + hora).toISOString(), descricao: val('cp-desc').trim() || null };
+      if (ehGestor()) { const para = val('cp-para'); reg.geral = para === '__geral'; reg.corretor_id = reg.geral ? S.eu.id : para; } else if (!id) { reg.corretor_id = S.eu.id; reg.geral = false; }
+      const fe = document.getElementById('cp-feito'); if (fe) reg.feito = fe.checked;
+      try {
+        const q = id ? sb.from('compromissos').update(reg).eq('id', +id) : sb.from('compromissos').insert(reg);
+        const c = ok(await q.select().single());
+        S.compromissos = S.compromissos.filter((x) => x.id !== c.id).concat([c]).sort((a, b) => (a.quando < b.quando ? -1 : 1));
+        const cal = CAL(); cal.dia = dia; cal.mes = dia.slice(0, 7); S.modal = null; render(); toast(id ? 'Compromisso atualizado.' : 'Compromisso marcado.');
+      } catch (e) { toast(/geral|column/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para a agenda nova.' : msgErro(e), true); }
     },
     salvarAnalise: async (form) => {
       const id = form.dataset.id;

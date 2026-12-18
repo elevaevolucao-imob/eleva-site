@@ -184,7 +184,7 @@ create policy notas_inserir on public.notas for insert to authenticated
 do $$
 declare t text;
 begin
-  foreach t in array array['compromissos','tarefas','registros','analises'] loop
+  foreach t in array array['tarefas','registros','analises'] loop
     execute format('drop policy if exists %1$s_dono on public.%1$s', t);
     execute format('create policy %1$s_dono on public.%1$s for all to authenticated
       using (public.eh_ativo() and (corretor_id = auth.uid() or public.eh_gestor()))
@@ -424,5 +424,17 @@ begin
 end $$;
 revoke all on function public.receber_botconversa(text, text, text, text, text) from public;
 grant execute on function public.receber_botconversa(text, text, text, text, text) to anon, authenticated;
+
+-- Agenda: compromissos pessoais (cada um vê os seus) e gerais (o gestor cria, todos veem)
+alter table public.compromissos add column if not exists geral boolean not null default false;
+alter table public.compromissos add column if not exists descricao text;
+drop policy if exists compromissos_dono on public.compromissos;
+drop policy if exists compromissos_ver on public.compromissos;
+drop policy if exists compromissos_mudar on public.compromissos;
+create policy compromissos_ver on public.compromissos for select to authenticated
+  using (public.eh_ativo() and (corretor_id = auth.uid() or geral or public.eh_gestor()));
+create policy compromissos_mudar on public.compromissos for all to authenticated
+  using (public.eh_ativo() and ((corretor_id = auth.uid() and not geral) or public.eh_gestor()))
+  with check (public.eh_ativo() and ((corretor_id = auth.uid() and not geral) or public.eh_gestor()));
 
 select 'Banco do sistema Eleva pronto' as resultado;

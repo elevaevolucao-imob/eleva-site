@@ -307,4 +307,32 @@ end $$;
 revoke all on function public.definir_foto(uuid,text) from public, anon;
 grant execute on function public.definir_foto(uuid,text) to authenticated;
 
+-- Excluir acesso (gestor)
+create or replace function public.excluir_acesso(p_id uuid)
+returns void language plpgsql security definer set search_path = public, auth as $$
+begin
+  if not exists (select 1 from public.perfis where id = auth.uid() and papel = 'gestor' and ativo) then
+    raise exception 'Apenas o gestor pode excluir acessos.';
+  end if;
+  if p_id = auth.uid() then raise exception 'Você não pode excluir o seu próprio acesso.'; end if;
+  delete from auth.users where id = p_id;
+end $$;
+revoke all on function public.excluir_acesso(uuid) from public, anon;
+grant execute on function public.excluir_acesso(uuid) to authenticated;
+
+-- Lote de contatos em andamento (gestor), para continuar depois de sair
+create table if not exists public.lote_pendente (
+  dono uuid primary key default auth.uid() references auth.users(id) on delete cascade,
+  total integer not null default 0,
+  enviados integer not null default 0,
+  texto text not null default '',
+  atualizado_em timestamptz not null default now()
+);
+alter table public.lote_pendente enable row level security;
+drop policy if exists lote_proprio on public.lote_pendente;
+create policy lote_proprio on public.lote_pendente for all to authenticated
+  using (dono = auth.uid() and exists (select 1 from public.perfis where id = auth.uid() and papel = 'gestor' and ativo))
+  with check (dono = auth.uid() and exists (select 1 from public.perfis where id = auth.uid() and papel = 'gestor' and ativo));
+grant select, insert, update, delete on public.lote_pendente to authenticated;
+
 select 'Banco do sistema Eleva pronto' as resultado;

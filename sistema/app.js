@@ -5,7 +5,15 @@
   const DOMINIO = '@corretores.elevaevolucao.com.br';
   const app = document.getElementById('app');
   if (!CFG.url || CFG.url.indexOf('http') !== 0) { app.innerHTML = '<div class="carregando">Sistema ainda não configurado.</div>'; return; }
-  const sb = window.supabase.createClient(CFG.url, CFG.chave, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'eleva-sistema' } });
+  // "Manter conectado": marcado (padrão) guarda a sessão no aparelho; desmarcado, só até fechar a aba.
+  const manterOn = () => { try { return localStorage.getItem('eleva-manter') !== '0'; } catch (e) { return true; } };
+  const armaz = {
+    getItem: (k) => { try { return localStorage.getItem(k) || sessionStorage.getItem(k); } catch (e) { return null; } },
+    setItem: (k, v) => { try { if (manterOn()) { localStorage.setItem(k, v); sessionStorage.removeItem(k); } else { sessionStorage.setItem(k, v); localStorage.removeItem(k); } } catch (e) { /* sem armazenamento */ } },
+    removeItem: (k) => { try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch (e) { /* sem armazenamento */ } }
+  };
+  const sb = window.supabase.createClient(CFG.url, CFG.chave, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'eleva-sistema', storage: armaz } });
+  const usuarioSalvo = () => { try { return localStorage.getItem('eleva-usuario') || ''; } catch (e) { return ''; } };
 
   // ---------- utilidades ----------
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -57,7 +65,8 @@
     usuario: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 20.5c1.2-4 4.2-5.8 7.5-5.8s6.3 1.8 7.5 5.8',
     cadeado: 'M5 10.5h14v10H5zM8 10.5V8a4 4 0 018 0v2.5',
     olho: 'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12zM12 15a3 3 0 100-6 3 3 0 000 6z',
-    atualizar: 'M20 11a8 8 0 10-2.3 5.7M20 4v7h-7'
+    atualizar: 'M20 11a8 8 0 10-2.3 5.7M20 4v7h-7',
+    sino: 'M6 16.5V11a6 6 0 0112 0v5.5l1.5 2h-15zM10 20.5a2 2 0 004 0'
   };
   const ic = (k, s) => '<svg width="' + (s || 20) + '" height="' + (s || 20) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + IC[k] + '"/></svg>';
   const L = window.ELEVA_LOGO;
@@ -73,7 +82,7 @@
   // ---------- estado ----------
   const S = {
     sessao: null, eu: null, temGestor: true, perfis: [], etapas: [], clientes: [], compromissos: [], tarefas: [], registros: [], analises: [],
-    notas: {}, sel: null, modal: null, menu: false, carregado: false,
+    notas: {}, sel: null, modal: null, menu: false, sino: false, modoCor: false, carregado: false,
     f: { busca: '', origem: '', etiqueta: '', corretor: '', per: '30d', anPer: 'todos', anSit: '', anCorretor: '', agCorretor: '' },
     reg: null, login: { erro: '', modo: 'entrar', esqueci: false, ver: false }, emitido: null, bloqueio: '', dist: null, nova: {}
   };
@@ -93,14 +102,41 @@
   const celular = () => window.matchMedia('(max-width: 900px)').matches;
   const salvarRecolhido = () => { try { localStorage.setItem('eleva-menu-recolhido', S.recolhido ? '1' : '0'); } catch (e) { /* sem armazenamento */ } };
   try { S.recolhido = localStorage.getItem('eleva-menu-recolhido') === '1'; } catch (e) { S.recolhido = false; }
-  const ehGestor = () => S.eu && S.eu.papel === 'gestor';
+  const modoCorMem = () => { try { return localStorage.getItem('eleva-modo') === 'corretor'; } catch (e) { return false; } };
+  S.modoCor = modoCorMem();
+  const loteLer = () => { try { return JSON.parse(localStorage.getItem('eleva-lote') || 'null'); } catch (e) { return null; } };
+  const loteGravar = (l) => {
+    S.lote = l; try { if (l) localStorage.setItem('eleva-lote', JSON.stringify(l)); else localStorage.removeItem('eleva-lote'); } catch (e) { /* sem armazenamento */ }
+    // Cópia no banco de dados: o lote continua lá depois de sair e vale em qualquer aparelho.
+    if (!S.sessao) return;
+    const id = S.sessao.user.id;
+    try {
+        const req = l ? sb.from('lote_pendente').upsert({ dono: id, total: l.total, enviados: l.enviados, texto: l.texto || '', atualizado_em: new Date().toISOString() }) : sb.from('lote_pendente').delete().eq('dono', id);
+    Promise.resolve(req).then(() => {}, () => {});
+    } catch (e) { /* sem banco: fica só no navegador */ }
+  };
+  const loteLimparLocal = () => { S.lote = null; S.nova.lista = ''; try { localStorage.removeItem('eleva-lote'); } catch (e) { /* sem armazenamento */ } };
+  let loteSalvaTimer = null;
+  const loteRascunho = () => {
+    clearTimeout(loteSalvaTimer);
+    loteSalvaTimer = setTimeout(() => {
+      const t = S.nova.lista || ''; const n = lerLista(t).length; const env = S.lote && S.lote.texto ? S.lote.enviados : 0;
+      if (n) { if (!S.lote || S.lote.texto !== t) loteGravar({ total: env + n, enviados: env, texto: t }); }
+      else if (S.lote && S.lote.texto) loteGravar(S.lote.enviados ? { total: S.lote.enviados, enviados: S.lote.enviados, texto: '' } : null);
+      if (rota() === 'distribuir') render();
+    }, 1500);
+  };
+  S.lote = loteLer(); if (S.lote && S.lote.texto) S.nova.lista = S.lote.texto;
+  const ehGestorReal = () => !!(S.eu && S.eu.papel === 'gestor');
+  const ehGestor = () => ehGestorReal() && !S.modoCor;
+  const atendeContatos = (p) => p.papel === 'corretor' || p.papel === 'gestor';
   const etapasOrd = () => S.etapas.slice().sort((a, b) => a.ordem - b.ordem || a.id - b.id);
   const etapa = (id) => S.etapas.find((e) => e.id === id) || null;
   const etapaTipo = (t) => etapasOrd().find((e) => e.tipo === t) || null;
   const aberto = (c) => { const e = etapa(c.etapa_id); return !e || (e.tipo !== 'concluido' && e.tipo !== 'encerrado'); };
   const perfil = (id) => S.perfis.find((p) => p.id === id) || null;
   const nomeDe = (id) => { const p = perfil(id); return p ? p.nome.split(' ')[0] : '—'; };
-  const corretores = () => S.perfis.filter((p) => p.ativo && p.papel === 'corretor');
+  const corretores = () => S.perfis.filter((p) => p.ativo && atendeContatos(p));
 
   // ---------- avisos rápidos ----------
   let toastT = null;
@@ -128,6 +164,10 @@
     S.tarefas = ok(ta) || []; S.registros = ok(re) || []; S.analises = ok(an) || [];
     const eu = S.perfis.find((p) => p.id === S.sessao.user.id);
     if (eu) S.eu = eu;
+    try {
+      const rl = await sb.from('lote_pendente').select('*').eq('dono', S.sessao.user.id).maybeSingle();
+      if (!rl.error && rl.data) { const primeira = !S.carregado || !S.lote; S.lote = { total: rl.data.total, enviados: rl.data.enviados, texto: rl.data.texto || '' }; if (primeira) S.nova.lista = S.lote.texto; try { localStorage.setItem('eleva-lote', JSON.stringify(S.lote)); } catch (e) { /* sem armazenamento */ } }
+    } catch (e) { /* tabela ainda não criada: segue só com o navegador */ }
     S.carregado = true;
   }
   async function recarregar(silencioso) {
@@ -181,8 +221,9 @@
       '<form class="caixa" data-sub="entrar" autocomplete="on">' + logoV() +
       '<div class="tit"><h1>Acesso do corretor</h1><div class="muted">Entre com o usuário e a senha que você recebeu do gestor.</div></div>' +
       (l.erro ? '<div class="aviso erro" role="alert">' + esc(l.erro) + '</div>' : '') +
-      '<label class="campo" for="usuario">Usuário<span class="cx-in">' + ic('usuario', 22) + '<input id="usuario" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ex.: matheus.esdras" required></span></label>' +
+      '<label class="campo" for="usuario">Usuário<span class="cx-in">' + ic('usuario', 22) + '<input id="usuario" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ex.: matheus.esdras" value="' + esc(usuarioSalvo()) + '" required></span></label>' +
       '<label class="campo" for="senha">Senha<span class="cx-in">' + ic('cadeado', 22) + '<input id="senha" name="password" type="' + (l.ver ? 'text' : 'password') + '" autocomplete="current-password" placeholder="Sua senha" required><button type="button" class="olho" data-a="verSenha" aria-label="' + (l.ver ? 'Ocultar senha' : 'Mostrar senha') + '">' + ic('olho', 22) + '</button></span></label>' +
+      '<label class="manter"><input type="checkbox" id="manter"' + (manterOn() ? ' checked' : '') + '> Manter conectado neste aparelho</label>' +
       '<button type="submit" class="btn pri" id="btn-entrar">Entrar</button>' +
       '<button type="button" class="btn lnk" data-a="esqueci">Esqueci minha senha</button>' +
       (l.esqueci ? '<div class="aviso info" role="status">Fale com o gestor da Eleva. Ele gera uma senha nova e envia para você.</div>' : '') +
@@ -209,6 +250,35 @@
       '<button type="submit" class="btn pri">Salvar e entrar</button><button type="button" class="btn lnk" data-a="sair">Sair</button></form></div>';
   }
 
+  // ---------- sininho de notificações ----------
+  // Montadas a partir dos dados do sistema (atualizam sozinhas junto com a tela).
+  function avisosSino() {
+    const h = hoje(); const g = ehGestor(); const L = [];
+    const meus = (c) => g || c.corretor_id === S.eu.id;
+    const abertos = S.clientes.filter((c) => aberto(c) && meus(c));
+    const novo = etapaTipo('novo');
+    const novos = abertos.filter((c) => novo && c.etapa_id === novo.id).length;
+    const atras = abertos.filter((c) => c.retorno_em && c.retorno_em < h).length;
+    const retHoje = abertos.filter((c) => c.retorno_em === h).length;
+    const parados = abertos.filter((c) => diasDesde(c.etapa_desde) >= 3).length;
+    const comp = S.compromissos.filter((c) => (g || c.corretor_id === S.eu.id) && !c.feito && isoDe(new Date(c.quando)) === h).length;
+    const pend = S.analises.filter((a) => (g || a.corretor_id === S.eu.id) && (a.situacao === 'pendente' || a.situacao === 'scr'));
+    const pl = (n, u, m) => n + ' ' + (n === 1 ? u : m);
+    if (atras) L.push(['#D93A2B', pl(atras, 'retorno atrasado', 'retornos atrasados'), '#/tarefas']);
+    if (novos) L.push(['#4A86C5', pl(novos, 'contato novo sem mensagem', 'contatos novos sem mensagem'), '#/funil']);
+    if (retHoje) L.push(['#D9A32B', pl(retHoje, 'retorno marcado para hoje', 'retornos marcados para hoje'), '#/tarefas']);
+    if (comp) L.push(['#2FA39A', pl(comp, 'compromisso hoje na agenda', 'compromissos hoje na agenda'), '#/agenda']);
+    if (parados) L.push(['#E27A3B', pl(parados, 'cliente parado há 3 dias ou mais', 'clientes parados há 3 dias ou mais'), '#/funil']);
+    pend.forEach((a) => L.push(['#D9A32B', a.cliente_nome + ': ' + SIT[a.situacao][0].toLowerCase(), '#/analises']));
+    return L;
+  }
+  function sinoHtml() {
+    const L = avisosSino();
+    return '<div class="sino-wrap"><button type="button" class="icone-btn" data-a="sino" aria-label="Notificações' + (L.length ? ' (' + L.length + ')' : '') + '" aria-expanded="' + (S.sino ? 'true' : 'false') + '" title="Notificações">' + ic('sino') + (L.length ? '<span class="sino-qtd">' + (L.length > 9 ? '9+' : L.length) + '</span>' : '') + '</button>' +
+      (S.sino ? '<div class="sino-painel" role="region" aria-label="Notificações"><div class="sino-tit">Notificações</div>' +
+        (L.length ? L.map((n) => '<a class="sino-item" href="' + n[2] + '" data-a="fecharSino"><span class="sino-bola" style="background:' + n[0] + '"></span><span>' + esc(n[1]) + '</span></a>').join('') : '<div class="sino-vazio">Tudo em dia. Nenhum aviso agora.</div>') + '</div>' : '') + '</div>';
+  }
+
   // ---------- casca ----------
   function casca(atual, corpo) {
     const atrasados = S.clientes.filter((c) => aberto(c) && c.retorno_em && c.retorno_em < hoje() && (ehGestor() ? true : c.corretor_id === S.eu.id)).length;
@@ -221,7 +291,8 @@
       nav.map((n) => '<a href="#/' + n[0] + '" class="' + (n[0] === atual ? 'ativo' : '') + '"' + (n[0] === atual ? ' aria-current="page"' : '') + ' data-a="fecharMenu">' + ic(n[2]) + n[1] + (n[0] === 'tarefas' && atrasados && !ehGestor() ? '<span class="qtd">' + atrasados + '</span>' : '') + '</a>').join('') +
       '</nav><div class="eu">' + avatar(S.eu, 38) + '<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(S.eu.nome) + '</div><div class="small muted">' + (ehGestor() ? 'Gestor' : 'Corretor') + '</div></div><button type="button" class="icone-btn" data-a="sair" aria-label="Sair" title="Sair">' + ic('sair') + '</button></div></aside>' +
       '<div class="principal"><header class="barra"><button type="button" class="icone-btn menu" data-a="menu" aria-label="Mostrar o menu" aria-controls="menu-lateral" aria-expanded="' + (celular() ? S.menu : !S.recolhido) + '">' + ic('menu') + '</button><div style="font-size:16px;font-weight:650;color:var(--ink)">' + esc(TIT[atual] || '') + '</div><div class="cresce"></div>' +
-      '<button type="button" class="icone-btn" data-a="atualizar" aria-label="Atualizar dados" title="Atualizar">' + ic('atualizar') + '</button>' + botaoTema() + '</header>' +
+      (ehGestorReal() ? '<button type="button" class="btn peq" data-a="modo" title="Alternar entre gestor e corretor">' + (S.modoCor ? 'Voltar ao modo gestor' : 'Modo corretor') + '</button>' : '') +
+      '<button type="button" class="icone-btn" data-a="atualizar" aria-label="Atualizar dados" title="Atualizar">' + ic('atualizar') + '</button>' + sinoHtml() + botaoTema() + '</header>' +
       '<main class="conteudo">' + corpo + '</main></div></div>' + camadas();
   }
   function camadas() {
@@ -281,7 +352,7 @@
     const vendas = S.clientes.filter((c) => conc && c.etapa_id === conc.id && noIntervalo(c.etapa_desde, iv));
     const atras = S.clientes.filter((c) => aberto(c) && c.retorno_em && c.retorno_em < h);
     const parados = S.clientes.filter((c) => aberto(c) && diasDesde(c.etapa_desde) >= 3);
-    const linhas = S.perfis.filter((p) => p.papel === 'corretor').map((p) => {
+    const linhas = S.perfis.filter(atendeContatos).map((p) => {
       const cs = S.clientes.filter((c) => c.corretor_id === p.id);
       const rg = registroDe(p.id, h);
       return { p, rec: recebidos.filter((c) => c.corretor_id === p.id).length, ab: cs.filter(aberto).length, at: atras.filter((c) => c.corretor_id === p.id).length, pa: parados.filter((c) => c.corretor_id === p.id).length, an: ans.filter((a) => a.corretor_id === p.id).length, ve: vendas.filter((c) => c.corretor_id === p.id).length, rg };
@@ -301,7 +372,7 @@
       '<div class="cartao"><div class="pad" style="padding:16px 20px;border-bottom:1px solid var(--line)"><h2>Equipe</h2></div><div class="tab-wrap"><table class="t"><thead><tr><th scope="col">Corretor</th><th scope="col" class="num">Recebidos</th><th scope="col" class="num">Em andamento</th><th scope="col" class="num">Atrasados</th><th scope="col" class="num">Parados</th><th scope="col" class="num">Análises</th><th scope="col" class="num">Vendas</th><th scope="col">Registro de hoje</th><th scope="col">Roleta</th></tr></thead><tbody>' +
       (linhas.length ? linhas.map((l) => '<tr><th scope="row">' + esc(l.p.nome) + (l.p.ativo ? '' : ' <span class="chip" style="background:var(--redBg);color:var(--red)">Bloqueado</span>') + '</th><td class="num">' + l.rec + '</td><td class="num">' + l.ab + '</td><td class="num"' + (l.at ? ' style="color:var(--red);font-weight:700"' : '') + '>' + l.at + '</td><td class="num"' + (l.pa ? ' style="color:var(--red);font-weight:700"' : '') + '>' + l.pa + '</td><td class="num">' + l.an + '</td><td class="num">' + l.ve + '</td><td>' + (l.rg ? l.rg.ligacoes + ' lig. · ' + l.rg.whatsapp + ' WhatsApp · ' + l.rg.instagram + ' Insta' : '<span class="chip" style="background:var(--redBg);color:var(--red)">Sem registro</span>') + '</td><td>' + (l.p.recebe_contatos ? '<span class="chip" style="background:var(--okBg);color:var(--ok)">Recebendo</span>' : '<span class="chip" style="background:var(--soft);color:var(--muted)">Off</span>') + '</td></tr>').join('') : '<tr><td colspan="9" class="muted">Nenhum corretor cadastrado. Crie os acessos em <a href="#/equipe">Acessos da equipe</a>.</td></tr>') +
       '</tbody></table></div></div>' +
-      '<div class="dupla"><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Funil da equipe agora</h2>' + funil.map((x) => '<div style="display:flex;flex-direction:column;gap:5px"><div class="linha small" style="justify-content:space-between"><span style="font-weight:600">' + esc(x.e.nome) + '</span><span class="muted">' + x.n + '</span></div><div style="height:10px;border-radius:5px;background:var(--soft)"><div style="width:' + Math.round(100 * x.n / fmax) + '%;height:10px;border-radius:5px;background:' + x.e.cor + '"></div></div></div>').join('') + '</div>' +
+      '<div class="dupla">' + funilVendas(funil) +
       podio(rank, top) + '</div>' +
       '<div class="cartao"><div class="pad" style="padding:16px 20px 6px"><h2>Atividades recentes</h2></div><div class="lista">' + (ultimas.length ? ultimas.slice(0, 8).map((u) => '<div class="item"><span class="ponto" style="background:' + u[1] + '"></span><span class="cresce">' + esc(u[2]) + '</span><span class="small muted">' + relDia(isoDe(new Date(u[0]))) + '</span></div>').join('') : '<div class="vazio">Nenhuma atividade ainda.</div>') + '</div></div>';
   }
@@ -319,6 +390,18 @@
     return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:14px"><div class="linha" style="justify-content:space-between"><h2>Ranking da equipe</h2><span class="small muted">Venda 10 pontos, análise 2, visita agendada 3</span></div>' +
       '<div style="display:flex;align-items:flex-end;gap:10px;padding:6px 4px 0;border-bottom:3px solid var(--line)">' + lugar(rank[1], 2) + lugar(rank[0], 1) + lugar(rank[2], 3) + '</div>' +
       (resto.length ? '<div class="lista">' + resto.map((r, i) => '<div class="linha" style="gap:10px;padding:8px 0"><b style="width:28px;text-align:center;color:var(--muted)">' + (i + 4) + 'º</b>' + avatar(r.p, 30) + '<span class="cresce">' + esc(r.nome) + '</span><b>' + r.pts + ' pts</b></div>').join('') + '</div>' : '') + '</div>';
+  }
+
+  const corTexto = (hex) => { const n = parseInt(hex.slice(1), 16); const r = n >> 16 & 255, g = n >> 8 & 255, b = n & 255; return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#1B2447' : '#FFFFFF'; };
+  function funilVendas(funil) {
+    const abertas = funil.filter((x) => x.e.tipo !== 'encerrado');
+    const enc = funil.find((x) => x.e.tipo === 'encerrado');
+    const n = abertas.length; const total = abertas.filter((x) => x.e.tipo !== 'concluido').reduce((a, x) => a + x.n, 0);
+    const faixas = abertas.map((x, i) => { const w = 100 - i * (55 / Math.max(1, n - 1)); const cor = corTexto(x.e.cor);
+      return '<div style="width:' + w.toFixed(1) + '%;margin:0 auto;height:38px;background:' + x.e.cor + ';clip-path:polygon(0 0,100% 0,calc(100% - 14px) 100%,14px 100%);display:flex;align-items:center;justify-content:center;gap:8px;color:' + cor + ';font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;padding:0 18px"><span style="overflow:hidden;text-overflow:ellipsis">' + esc(x.e.nome) + '</span><b style="font-size:15px">' + x.n + '</b></div>'; }).join('');
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:14px"><div class="linha" style="justify-content:space-between"><h2>Funil de vendas</h2><span class="small muted">' + total + ' cliente(s) em andamento agora</span></div>' +
+      '<div role="img" aria-label="' + esc('Funil de vendas: ' + abertas.map((x) => x.e.nome + ' ' + x.n).join(', ')) + '" style="display:flex;flex-direction:column;gap:4px">' + faixas + '</div>' +
+      (enc ? '<div class="small muted" style="text-align:center">Encerrados: ' + enc.n + '. Para mover os clientes, use o <a href="#/funil">Funil de clientes</a>.</div>' : '') + '</div>';
   }
 
   // ---------- FUNIL ----------
@@ -501,14 +584,32 @@
   }
 
   // ---------- DISTRIBUIR (gestor) ----------
+  function vagasHoje() {
+    const h = hoje();
+    return S.perfis.filter((p) => atendeContatos(p) && p.ativo && p.recebe_contatos).reduce((t, p) => t + Math.max(0, (p.limite_dia || 0) - S.clientes.filter((c) => c.corretor_id === p.id && isoDe(new Date(c.criado_em)) === h).length), 0);
+  }
+  function contInfo() {
+    const n = lerLista(S.nova.lista).length; const v = vagasHoje();
+    if (!n) return 'Nenhum contato na lista ainda. Vagas na roleta hoje: ' + v + '.';
+    return n + (n === 1 ? ' contato na lista' : ' contatos na lista') + ' · vagas na roleta hoje: ' + v + (n > v ? ' · ' + (n - v) + ' ficam para outro dia (ou aumente o limite)' : ' · cabem todos hoje');
+  }
+  function loteHtml() {
+    const l = S.lote; if (!l || !l.total) return '';
+    const falta = Math.max(0, l.total - l.enviados); const pct = Math.round(l.enviados / l.total * 100);
+    return '<div class="lote' + (falta ? '' : ' fim') + '" role="status"><div class="linha" style="gap:16px;flex-wrap:wrap"><span>Total do lote: <b>' + l.total + '</b></span><span>Distribuídos: <b>' + l.enviados + '</b></span><span>Faltam: <b>' + falta + '</b></span></div>' +
+      '<div class="lote-barra" aria-hidden="true"><div style="width:' + pct + '%"></div></div>' +
+      '<div class="small">' + (falta ? 'Os ' + falta + ' que faltam já estão na caixa abaixo. Distribua de novo quando houver vagas.' : 'Lista concluída: todos os ' + l.total + ' contatos foram distribuídos.') + '</div>' +
+      '<button type="button" class="btn peq" data-a="novoLote" style="align-self:flex-start">Começar um novo lote</button></div>';
+  }
   function pgDistribuir() {
     const h = hoje();
-    const cors = S.perfis.filter((p) => p.papel === 'corretor' && p.ativo);
+    const cors = S.perfis.filter((p) => atendeContatos(p) && p.ativo);
     const hojeDe = (id) => S.clientes.filter((c) => c.corretor_id === id && isoDe(new Date(c.criado_em)) === h).length;
     const r = S.dist;
     return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Distribuir contatos</h1><div class="muted">Cole a lista ou carregue uma planilha. A roleta entrega um contato para cada corretor, em ordem, respeitando o limite do dia e quem está "off".</div></div>' +
-      '<div class="dupla"><form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="distribuir"><h2>Lista de contatos</h2>' +
-      '<label class="campo">Um contato por linha: nome, telefone<textarea class="inp" id="d-lista" rows="8" placeholder="Maria Souza, 82 99999-0000&#10;João Lima, 82 98888-1111">' + esc(S.nova.lista || '') + '</textarea></label>' +
+      '<div class="dupla"><form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="distribuir"><h2>Lista de contatos</h2>' + loteHtml() +
+      '<label class="campo">Um contato por linha: nome, telefone<textarea class="inp" id="d-lista" data-in="lista" rows="8" placeholder="Maria Souza, 82 99999-0000&#10;João Lima, 82 98888-1111">' + esc(S.nova.lista || '') + '</textarea></label>' +
+      '<div class="small muted" id="d-cont" aria-live="polite">' + esc(contInfo()) + '</div>' +
       '<label class="btn" style="align-self:flex-start">Carregar planilha (CSV)<input type="file" accept=".csv,.txt,text/csv" data-ch="csv" class="sr"></label>' +
       '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">Origem<select class="inp" id="d-origem">' + ORIGENS.map((o) => '<option>' + o + '</option>').join('') + '</select></label><label class="campo cresce">Empreendimento (opcional)<input class="inp" id="d-emp"></label></div>' +
       '<button type="submit" class="btn pri">Distribuir agora</button>' +
@@ -527,7 +628,7 @@
     return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Acessos da equipe</h1><div class="muted">Você cria o usuário e a senha de cada corretor e envia para ele. Ninguém se cadastra sozinho.</div></div>' +
       (em ? '<div class="cartao pad" role="status" style="border-color:#9FD3CD;display:flex;flex-direction:column;gap:10px"><b style="color:var(--ok)">' + esc(em.titulo) + '</b><div class="linha" style="gap:8px 24px"><span>Usuário: <b class="mono">' + esc(em.usuario) + '</b></span><span>Senha provisória: <b class="mono">' + esc(em.senha) + '</b></span></div><div class="small" style="background:var(--soft2);border:1px solid var(--line);border-radius:8px;padding:10px 12px">' + esc(em.msg) + '</div><div class="linha" style="gap:8px"><a class="btn pri" href="https://wa.me/?text=' + encodeURIComponent(em.msg) + '" target="_blank" rel="noopener">Enviar no WhatsApp</a><button type="button" class="btn" data-a="copiarMsg">Copiar mensagem</button><button type="button" class="btn lnk" data-a="fecharEmitido">Fechar</button></div><div class="small muted">A senha provisória só aparece agora. No primeiro acesso, o corretor cria uma senha própria.</div></div>' : '') +
       '<div class="cartao"><div class="tab-wrap"><table class="t" style="min-width:720px"><thead><tr><th scope="col">Nome</th><th scope="col">Usuário</th><th scope="col">Perfil</th><th scope="col">Último acesso</th><th scope="col">Situação</th><th scope="col">Ações</th></tr></thead><tbody>' +
-      S.perfis.map((p) => '<tr><th scope="row"><span class="linha" style="gap:10px;flex-wrap:nowrap">' + avatar(p, 32) + '<span>' + esc(p.nome) + (p.id === S.eu.id ? ' <span class="small muted">(você)</span>' : '') + '</span></span></th><td class="mono">' + esc(p.usuario) + '</td><td>' + (p.papel === 'gestor' ? 'Gestor' : 'Corretor') + '</td><td class="muted">' + (p.ultimo_acesso ? fmtDH(p.ultimo_acesso) : (p.trocar_senha ? 'Ainda não entrou' : '—')) + '</td><td><span class="chip" style="background:' + (p.ativo ? 'var(--okBg);color:var(--ok)' : 'var(--redBg);color:var(--red)') + '">' + (p.ativo ? 'Ativo' : 'Bloqueado') + '</span></td><td><div class="linha" style="gap:6px"><label class="btn peq">Foto<input type="file" accept="image/*" class="sr" data-ch="foto" data-id="' + p.id + '"></label>' + (p.id !== S.eu.id ? '<button type="button" class="btn peq" data-a="novaSenha" data-id="' + p.id + '">Nova senha</button><button type="button" class="btn peq ' + (p.ativo ? 'perigo' : '') + '" data-a="ativo" data-id="' + p.id + '">' + (p.ativo ? 'Bloquear' : 'Liberar') + '</button>' : '<a class="btn peq" href="#/config">Trocar minha senha</a>') + '</div></td></tr>').join('') +
+      S.perfis.map((p) => '<tr><th scope="row"><span class="linha" style="gap:10px;flex-wrap:nowrap">' + avatar(p, 32) + '<span>' + esc(p.nome) + (p.id === S.eu.id ? ' <span class="small muted">(você)</span>' : '') + '</span></span></th><td class="mono">' + esc(p.usuario) + '</td><td>' + (p.papel === 'gestor' ? 'Gestor' : 'Corretor') + '</td><td class="muted">' + (p.ultimo_acesso ? fmtDH(p.ultimo_acesso) : (p.trocar_senha ? 'Ainda não entrou' : '—')) + '</td><td><span class="chip" style="background:' + (p.ativo ? 'var(--okBg);color:var(--ok)' : 'var(--redBg);color:var(--red)') + '">' + (p.ativo ? 'Ativo' : 'Bloqueado') + '</span></td><td><div class="linha" style="gap:6px"><label class="btn peq">Foto<input type="file" accept="image/*" class="sr" data-ch="foto" data-id="' + p.id + '"></label>' + (p.id !== S.eu.id ? '<button type="button" class="btn peq" data-a="novaSenha" data-id="' + p.id + '">Nova senha</button><button type="button" class="btn peq ' + (p.ativo ? 'perigo' : '') + '" data-a="ativo" data-id="' + p.id + '">' + (p.ativo ? 'Bloquear' : 'Liberar') + '</button><button type="button" class="btn peq perigo" data-a="excluirAcesso" data-id="' + p.id + '">Excluir</button>' : '<a class="btn peq" href="#/config">Trocar minha senha</a>') + '</div></td></tr>').join('') +
       '</tbody></table></div></div>' +
       '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;border-style:dashed" data-sub="criarAcesso"><h2>Criar novo acesso</h2><div class="linha" style="gap:12px;align-items:flex-end"><label class="campo" style="flex:1 1 220px">Nome completo<input class="inp" id="e-nome" data-in="eNome" value="' + esc(nv.eNome || '') + '" placeholder="Ex.: Leonardo Santos" required></label><label class="campo" style="flex:1 1 180px">Usuário<input class="inp mono" id="e-usuario" data-in="eUsuario" value="' + esc(nv.eUsuario || '') + '" placeholder="' + esc(sugUsuario(nv.eNome || '') || 'Ex.: leonardo.santos') + '" autocapitalize="none" spellcheck="false"></label><label class="campo">Perfil<select class="inp" id="e-papel"><option value="corretor">Corretor</option><option value="gestor">Gestor</option></select></label><button type="submit" class="btn pri">Criar acesso</button></div><div class="small muted">Se deixar o usuário em branco, o sistema usa nome.sobrenome. A senha provisória é gerada sozinha.</div></form>';
   }
@@ -567,10 +668,14 @@
     setTema: (el) => { aplicarTema(el.dataset.k); render(); },
     verSenha: () => { S.login.ver = !S.login.ver; const u = document.getElementById('usuario'); const v = u ? u.value : ''; render(); const u2 = document.getElementById('usuario'); if (u2) u2.value = v; },
     esqueci: () => { S.login.esqueci = !S.login.esqueci; render(); },
-    sair: async () => { await sb.auth.signOut(); S.sel = null; S.modal = null; location.hash = ''; },
+    sair: async () => { clearTimeout(loteSalvaTimer); loteLimparLocal(); await sb.auth.signOut(); S.sel = null; S.modal = null; location.hash = ''; },
     menu: () => { if (celular()) S.menu = !S.menu; else { S.recolhido = false; salvarRecolhido(); } render(); },
     esconderMenu: () => { if (celular()) S.menu = false; else { S.recolhido = true; salvarRecolhido(); } render(); },
     fecharMenu: (el) => { const estava = S.menu; S.menu = false; S.sel = null; if (estava && el && el.getAttribute('href') === location.hash) render(); },
+    sino: () => { S.sino = !S.sino; render(); },
+    novoLote: () => { loteGravar(null); S.nova.lista = ''; S.dist = null; render(); },
+    modo: () => { S.modoCor = !S.modoCor; try { localStorage.setItem('eleva-modo', S.modoCor ? 'corretor' : 'gestor'); } catch (e) { /* sem armazenamento */ } S.sino = false; S.menu = false; S.sel = null; const alvo = S.modoCor ? '#/inicio' : '#/painel'; if (location.hash === alvo) render(); else location.hash = alvo; toast(S.modoCor ? 'Você está no modo corretor.' : 'Você voltou ao modo gestor.'); },
+    fecharSino: () => { S.sino = false; S.menu = false; S.sel = null; },
     atualizar: () => recarregar(false),
     fecharModal: () => { S.modal = null; render(); },
     receber: async () => { const v = !S.eu.recebe_contatos; try { ok(await sb.rpc('ajustar_corretor', { p_id: S.eu.id, p_recebe: v, p_limite: null })); S.eu.recebe_contatos = v; const p = perfil(S.eu.id); if (p) p.recebe_contatos = v; render(); toast(v ? 'Você voltou para a roleta.' : 'Você saiu da roleta.'); } catch (e) { toast(msgErro(e), true); } },
@@ -612,6 +717,12 @@
     apagarAnalise: async (el) => { const id = +el.dataset.id; if (!confirm('Apagar esta análise?')) return; try { ok(await sb.from('analises').delete().eq('id', id)); S.analises = S.analises.filter((x) => x.id !== id); S.modal = null; render(); } catch (e) { toast(msgErro(e), true); } },
     roleta: async (el) => { const p = perfil(el.dataset.id); const v = !p.recebe_contatos; try { ok(await sb.rpc('ajustar_corretor', { p_id: p.id, p_recebe: v, p_limite: p.limite_dia })); p.recebe_contatos = v; render(); } catch (e) { toast(msgErro(e), true); } },
     novaSenha: async (el) => { const p = perfil(el.dataset.id); if (!confirm('Gerar uma senha nova para ' + p.nome + '? A senha atual deixa de funcionar.')) return; const s = gerarSenha(); try { ok(await sb.rpc('redefinir_senha', { p_id: p.id, p_senha: s })); p.trocar_senha = true; S.emitido = { titulo: 'Nova senha gerada para ' + p.nome, usuario: p.usuario, senha: s, msg: msgAcesso(p.nome, p.usuario, s) }; render(); window.scrollTo(0, 0); } catch (e) { toast(msgErro(e), true); } },
+    excluirAcesso: async (el) => {
+      const p = perfil(el.dataset.id); if (!p || p.id === S.eu.id) return;
+      if (!confirm('Excluir o acesso de ' + p.nome + ' (' + p.usuario + ') de vez? Ele nunca mais entra e isso não pode ser desfeito. Se só quer impedir a entrada por um tempo, use Bloquear.')) return;
+      try { ok(await sb.rpc('excluir_acesso', { p_id: p.id })); S.perfis = S.perfis.filter((x) => x.id !== p.id); render(); toast('Acesso excluído.'); }
+      catch (e) { const m = String((e && e.message) || e); toast(/foreign key|violates|clientes|compromissos/i.test(m) ? 'Este usuário ainda tem clientes ou compromissos. Passe-os para outro corretor ou use Bloquear.' : /Could not find the function|excluir_acesso/i.test(m) ? 'Falta ativar a exclusão no banco de dados (rodar o arquivo SQL uma vez).' : msgErro(e), true); }
+    },
     ativo: async (el) => { const p = perfil(el.dataset.id); const v = !p.ativo; if (!v && !confirm('Bloquear o acesso de ' + p.nome + '? O histórico continua guardado.')) return; try { ok(await sb.rpc('definir_ativo', { p_id: p.id, p_ativo: v })); p.ativo = v; render(); toast(v ? 'Acesso liberado.' : 'Acesso bloqueado.'); } catch (e) { toast(msgErro(e), true); } },
     tirarFoto: async (el) => { const id = el.dataset.id; try { ok(await sb.rpc('definir_foto', { p_id: id, p_foto: null })); const p = perfil(id); if (p) p.foto = null; if (id === S.eu.id) S.eu.foto = null; render(); } catch (e) { toast(msgErro(e), true); } },
     copiarMsg: async () => { try { await navigator.clipboard.writeText(S.emitido.msg); toast('Mensagem copiada.'); } catch (e) { toast('Não deu para copiar. Selecione o texto e copie.', true); } },
@@ -655,6 +766,7 @@
     prazoEtapa: async (el) => { const v = el.value === '' ? null : Math.max(0, Math.min(60, parseInt(el.value, 10) || 0)); try { ok(await sb.from('etapas').update({ prazo_dias: v }).eq('id', +el.dataset.id)); etapa(+el.dataset.id).prazo_dias = v; } catch (e) { toast(msgErro(e), true); } }
   };
   const IN = {
+    lista: (el) => { S.nova.lista = el.value; const c = document.getElementById('d-cont'); if (c) c.textContent = contInfo(); loteRascunho(); },
     busca: (el) => { S.f.busca = el.value; render(); },
     eNome: (el) => { S.nova.eNome = el.value; render(); },
     eUsuario: (el) => { S.nova.eUsuario = el.value; }
@@ -664,6 +776,8 @@
   const SUB = {
     entrar: async () => {
       const u = val('usuario').trim().toLowerCase(); const s = val('senha');
+      const manter = !!(document.getElementById('manter') || {}).checked;
+      try { localStorage.setItem('eleva-manter', manter ? '1' : '0'); if (manter) localStorage.setItem('eleva-usuario', u); else localStorage.removeItem('eleva-usuario'); } catch (e) { /* sem armazenamento */ }
       const b = document.getElementById('btn-entrar'); if (b) { b.disabled = true; b.textContent = 'Entrando…'; }
       const r = await sb.auth.signInWithPassword({ email: u + DOMINIO, password: s });
       if (r.error) { S.login.erro = msgErro(r.error); render(); const el = document.getElementById('usuario'); if (el) el.value = u; return; }
@@ -721,7 +835,7 @@
       const lista = lerLista(val('d-lista')); S.nova.lista = val('d-lista');
       if (!lista.length) { S.dist = { erro: true, msg: 'Cole pelo menos um contato: nome, telefone.' }; render(); return; }
       const h = hoje(); const novo = etapaTipo('novo');
-      const cors = S.perfis.filter((p) => p.papel === 'corretor' && p.ativo && p.recebe_contatos).map((p) => ({ p, ja: S.clientes.filter((c) => c.corretor_id === p.id && isoDe(new Date(c.criado_em)) === h).length }));
+      const cors = S.perfis.filter((p) => atendeContatos(p) && p.ativo && p.recebe_contatos).map((p) => ({ p, ja: S.clientes.filter((c) => c.corretor_id === p.id && isoDe(new Date(c.criado_em)) === h).length }));
       if (!cors.length) { S.dist = { erro: true, msg: 'Nenhum corretor está recebendo contatos agora. Ligue a roleta de alguém ao lado.' }; render(); return; }
       const regs = []; let i = 0;
       for (const ct of lista) {
@@ -740,6 +854,8 @@
         const cont = {}; novos.forEach((c) => { cont[c.corretor_id] = (cont[c.corretor_id] || 0) + 1; });
         S.dist = { msg: regs.length + ' contato(s) distribuído(s).' + (sobra ? ' ' + sobra + ' ficaram de fora porque todos chegaram ao limite do dia.' : ''), lista: Object.keys(cont).map((id) => [perfil(id).nome, cont[id] + ' contato(s)']) };
         S.nova.lista = sobra ? lista.slice(regs.length).map((x) => x.nome + ', ' + x.telefone).join('\n') : '';
+        const ant = S.lote && S.lote.texto ? S.lote : null;
+        loteGravar({ total: (ant ? ant.enviados : 0) + lista.length, enviados: (ant ? ant.enviados : 0) + novos.length, texto: S.nova.lista });
         render();
       } catch (e) { S.dist = { erro: true, msg: msgErro(e) }; render(); }
     },
@@ -759,14 +875,15 @@
 
   // ---------- eventos ----------
   document.addEventListener('click', (ev) => {
+    if (S.sino && !ev.target.closest('.sino-wrap')) { S.sino = false; render(); }
     const el = ev.target.closest('[data-a]'); if (!el) return;
     const fn = A[el.dataset.a]; if (!fn) return;
-    if (el.tagName === 'A' && (el.dataset.a === 'tentar' || el.dataset.a === 'fecharMenu')) { fn(el, ev); return; }
+    if (el.tagName === 'A' && (el.dataset.a === 'tentar' || el.dataset.a === 'fecharMenu' || el.dataset.a === 'fecharSino')) { fn(el, ev); return; }
     if (el.tagName === 'A' && el.getAttribute('href') && el.getAttribute('href').charAt(0) === '#') { fn(el, ev); return; }
     ev.preventDefault(); fn(el, ev);
   });
   document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape') { if (S.modal) { S.modal = null; render(); } else if (S.sel) { S.sel = null; render(); } else if (S.menu) { S.menu = false; render(); } }
+    if (ev.key === 'Escape') { if (S.sino) { S.sino = false; render(); } else if (S.modal) { S.modal = null; render(); } else if (S.sel) { S.sel = null; render(); } else if (S.menu) { S.menu = false; render(); } }
     if (ev.key === 'Enter' && ev.target.matches('tr[data-a]')) { ev.preventDefault(); A[ev.target.dataset.a](ev.target, ev); }
   });
   document.addEventListener('change', (ev) => { const el = ev.target.closest('[data-ch]'); if (el && CH[el.dataset.ch]) CH[el.dataset.ch](el, ev); });

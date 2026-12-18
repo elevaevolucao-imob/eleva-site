@@ -30,6 +30,7 @@
   const diasDesde = (s) => Math.floor((Date.now() - new Date(s).getTime()) / 86400000);
   const relDia = (iso) => { const n = Math.round((dataDe(hoje()) - dataDe(iso)) / 86400000); return n === 0 ? 'Hoje' : n === 1 ? 'Ontem' : n === -1 ? 'Amanhã' : n > 0 ? 'Há ' + n + ' dias' : 'Em ' + (-n) + ' dias'; };
   const iniciais = (n) => (n || '?').split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toUpperCase()).join('');
+  const selo = () => '<svg class="selo" viewBox="0 0 24 24" width="16" height="16" role="img" aria-label="Verificado" style="flex-shrink:0;vertical-align:-3px;margin-left:4px"><title>Verificado</title><path fill="#1D9BF0" d="M12 1.5l2.6 1.9 3.2-.2 1 3.1 2.7 1.8-1 3.1 1 3.1-2.7 1.8-1 3.1-3.2-.2L12 22.5l-2.6-1.9-3.2.2-1-3.1L2.5 15.8l1-3.1-1-3.1 2.7-1.8 1-3.1 3.2.2z"/><path fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" d="M7.8 12.3l2.8 2.8 5.6-5.8"/></svg>';
   const avatar = (p, tam) => { tam = tam || 38; const st = 'width:' + tam + 'px;height:' + tam + 'px;border-radius:' + (tam / 2) + 'px;flex-shrink:0'; return p && p.foto ? '<img src="' + esc(p.foto) + '" alt="" style="' + st + ';object-fit:cover;border:1px solid var(--line)">' : '<div class="avatar" style="' + st + ';font-size:' + Math.round(tam / 2.9) + 'px">' + esc(iniciais(p ? p.nome : '?')) + '</div>'; };
   const soDigitos = (s) => String(s || '').replace(/\D/g, '');
   const fone55 = (s) => { let d = soDigitos(s); if (d.length === 10 || d.length === 11) d = '55' + d; return d; };
@@ -300,7 +301,7 @@
     return '<div class="app' + (S.menu ? ' menu-aberto' : '') + (S.recolhido ? ' recolhido' : '') + '">' + '<div class="veu-menu" data-a="esconderMenu" aria-hidden="true"></div>' +
       '<aside class="lateral" id="menu-lateral"><div class="topo">' + logoH() + '<button type="button" class="icone-btn" data-a="esconderMenu" aria-label="Esconder o menu" title="Esconder o menu" style="margin-left:auto">' + ic('recolher') + '</button></div><nav aria-label="Menu principal">' +
       nav.map((n) => '<a href="#/' + n[0] + '" class="' + (n[0] === atual ? 'ativo' : '') + '"' + (n[0] === atual ? ' aria-current="page"' : '') + ' data-a="fecharMenu">' + ic(n[2]) + n[1] + (n[0] === 'tarefas' && atrasados && !ehGestor() ? '<span class="qtd">' + atrasados + '</span>' : '') + '</a>').join('') +
-      '</nav><div class="eu">' + avatar(S.eu, 38) + '<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(S.eu.nome) + '</div><div class="small muted">' + (ehGestor() ? 'Gestor' : 'Corretor') + '</div></div><button type="button" class="icone-btn" data-a="sair" aria-label="Sair" title="Sair">' + ic('sair') + '</button></div></aside>' +
+      '</nav><div class="eu">' + avatar(S.eu, 38) + '<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(S.eu.nome) + selo() + '</div><div class="small muted">' + (ehGestor() ? 'Gestor' : 'Corretor') + '</div></div><button type="button" class="icone-btn" data-a="sair" aria-label="Sair" title="Sair">' + ic('sair') + '</button></div></aside>' +
       '<div class="principal"><header class="barra"><button type="button" class="icone-btn menu" data-a="menu" aria-label="Mostrar o menu" aria-controls="menu-lateral" aria-expanded="' + (celular() ? S.menu : !S.recolhido) + '">' + ic('menu') + '</button><div style="font-size:16px;font-weight:650;color:var(--ink)">' + esc(TIT[atual] || '') + '</div><div class="cresce"></div>' +
       (ehGestorReal() ? '<button type="button" class="btn peq" data-a="modo" title="Alternar entre gestor e corretor">' + (S.modoCor ? 'Voltar ao modo gestor' : 'Modo corretor') + '</button>' : '') +
       '<button type="button" class="icone-btn" data-a="atualizar" aria-label="Atualizar dados" title="Atualizar">' + ic('atualizar') + '</button>' + sinoHtml() + botaoTema() + '</header>' +
@@ -382,7 +383,7 @@
     return '<div class="linha"><div style="display:flex;flex-direction:column;gap:4px" class="cresce"><h1>Olá, ' + esc(S.eu.nome.split(' ')[0]) + '!</h1><div class="muted">' + d.getDate() + ' de ' + MES[d.getMonth()] + ' de ' + d.getFullYear() + '. Resumo da equipe no período escolhido.</div></div>' + selectPeriodo('f-per', S.f.per, PERIODOS, 'per') + '</div>' +
       '<div class="kpis">' + kpi('Contatos recebidos', recebidos.length, '#/funil') + kpi('Análises enviadas', ans.length, '#/analises') + kpi('Vendas concluídas', vendas.length, '#/funil') + kpi('Retornos atrasados', atras.length, '#/funil', atras.length > 0, 'agora') + kpi('Parados há 3 dias ou mais', parados.length, '#/funil', parados.length > 0, 'agora') + '</div>' +
       '<div class="cartao"><div class="pad" style="padding:16px 20px;border-bottom:1px solid var(--line)"><h2>Equipe</h2></div><div class="tab-wrap"><table class="t"><thead><tr><th scope="col">Corretor</th><th scope="col" class="num">Recebidos</th><th scope="col" class="num">Em andamento</th><th scope="col" class="num">Atrasados</th><th scope="col" class="num">Parados</th><th scope="col" class="num">Análises</th><th scope="col" class="num">Vendas</th><th scope="col">Registro de hoje</th><th scope="col">Roleta</th></tr></thead><tbody>' +
-      (linhas.length ? linhas.map((l) => '<tr><th scope="row">' + esc(l.p.nome) + (l.p.ativo ? '' : ' <span class="chip" style="background:var(--redBg);color:var(--red)">Bloqueado</span>') + '</th><td class="num">' + l.rec + '</td><td class="num">' + l.ab + '</td><td class="num"' + (l.at ? ' style="color:var(--red);font-weight:700"' : '') + '>' + l.at + '</td><td class="num"' + (l.pa ? ' style="color:var(--red);font-weight:700"' : '') + '>' + l.pa + '</td><td class="num">' + l.an + '</td><td class="num">' + l.ve + '</td><td>' + (l.rg ? l.rg.ligacoes + ' lig. · ' + l.rg.whatsapp + ' WhatsApp · ' + l.rg.instagram + ' Insta' : '<span class="chip" style="background:var(--redBg);color:var(--red)">Sem registro</span>') + '</td><td>' + (l.p.recebe_contatos ? '<span class="chip" style="background:var(--okBg);color:var(--ok)">Recebendo</span>' : '<span class="chip" style="background:var(--soft);color:var(--muted)">Off</span>') + '</td></tr>').join('') : '<tr><td colspan="9" class="muted">Nenhum corretor cadastrado. Crie os acessos em <a href="#/equipe">Acessos da equipe</a>.</td></tr>') +
+      (linhas.length ? linhas.map((l) => '<tr><th scope="row">' + esc(l.p.nome) + selo() + (l.p.ativo ? '' : ' <span class="chip" style="background:var(--redBg);color:var(--red)">Bloqueado</span>') + '</th><td class="num">' + l.rec + '</td><td class="num">' + l.ab + '</td><td class="num"' + (l.at ? ' style="color:var(--red);font-weight:700"' : '') + '>' + l.at + '</td><td class="num"' + (l.pa ? ' style="color:var(--red);font-weight:700"' : '') + '>' + l.pa + '</td><td class="num">' + l.an + '</td><td class="num">' + l.ve + '</td><td>' + (l.rg ? l.rg.ligacoes + ' lig. · ' + l.rg.whatsapp + ' WhatsApp · ' + l.rg.instagram + ' Insta' : '<span class="chip" style="background:var(--redBg);color:var(--red)">Sem registro</span>') + '</td><td>' + (l.p.recebe_contatos ? '<span class="chip" style="background:var(--okBg);color:var(--ok)">Recebendo</span>' : '<span class="chip" style="background:var(--soft);color:var(--muted)">Off</span>') + '</td></tr>').join('') : '<tr><td colspan="9" class="muted">Nenhum corretor cadastrado. Crie os acessos em <a href="#/equipe">Acessos da equipe</a>.</td></tr>') +
       '</tbody></table></div></div>' +
       '<div class="dupla">' + funilVendas(funil) +
       podio(rank, top) + '</div>' +
@@ -396,12 +397,12 @@
     const lugar = (r, pos) => {
       const cfg = { 1: ['1º', TROFEU, 120, 'linear-gradient(180deg,#F3E3B5,#E2C877)', '#6B4E00', 'Troféu'], 2: ['2º', medalha('#D9DDE4', '#7C8596'), 88, 'linear-gradient(180deg,#EEF0F4,#C9CED8)', '#3A4252', 'Medalha de prata'], 3: ['3º', medalha('#E3B48A', '#8A5226'), 64, 'linear-gradient(180deg,#F4DCC6,#D9A77E)', '#5E3315', 'Medalha de bronze'] }[pos];
       if (!r) return '<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;opacity:.55"><span role="img" aria-label="' + cfg[5] + '">' + cfg[1] + '</span><span class="small muted">Vago</span><div style="width:100%;height:' + cfg[2] + 'px;border-radius:8px 8px 0 0;background:' + cfg[3] + ';color:' + cfg[4] + ';display:flex;align-items:flex-start;justify-content:center;padding-top:10px;font-weight:800;font-size:22px">' + cfg[0] + '</div></div>';
-      return '<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center"><span role="img" aria-label="' + cfg[5] + '">' + cfg[1] + '</span>' + avatar(r.p, pos === 1 ? 60 : 50) + '<b style="font-size:14px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%">' + esc(r.nome.split(' ')[0]) + '</b><span class="small muted">' + r.pts + ' pts · ' + cfg[5] + '</span><div style="width:100%;height:' + cfg[2] + 'px;border-radius:8px 8px 0 0;background:' + cfg[3] + ';color:' + cfg[4] + ';display:flex;align-items:flex-start;justify-content:center;padding-top:10px;font-weight:800;font-size:22px;border:1px solid rgba(0,0,0,.06)">' + cfg[0] + '</div></div>';
+      return '<div style="flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center"><span role="img" aria-label="' + cfg[5] + '">' + cfg[1] + '</span>' + avatar(r.p, pos === 1 ? 60 : 50) + '<b style="font-size:14px;line-height:18px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%">' + esc(r.nome.split(' ')[0]) + selo() + '</b><span class="small muted">' + r.pts + ' pts · ' + cfg[5] + '</span><div style="width:100%;height:' + cfg[2] + 'px;border-radius:8px 8px 0 0;background:' + cfg[3] + ';color:' + cfg[4] + ';display:flex;align-items:flex-start;justify-content:center;padding-top:10px;font-weight:800;font-size:22px;border:1px solid rgba(0,0,0,.06)">' + cfg[0] + '</div></div>';
     };
     const resto = rank.slice(3);
     return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:14px"><div class="linha" style="justify-content:space-between"><h2>' + esc(titulo || 'Ranking da equipe') + '</h2><span class="small muted">Venda 10 pontos, análise 2, visita agendada 3</span></div>' +
       '<div style="display:flex;align-items:flex-end;gap:10px;padding:6px 4px 0;border-bottom:3px solid var(--line)">' + lugar(rank[1], 2) + lugar(rank[0], 1) + lugar(rank[2], 3) + '</div>' +
-      (resto.length ? '<div class="lista">' + resto.map((r, i) => '<div class="linha" style="gap:10px;padding:8px 0"><b style="width:28px;text-align:center;color:var(--muted)">' + (i + 4) + 'º</b>' + avatar(r.p, 30) + '<span class="cresce">' + esc(r.nome) + '</span><b>' + r.pts + ' pts</b></div>').join('') + '</div>' : '') + '</div>';
+      (resto.length ? '<div class="lista">' + resto.map((r, i) => '<div class="linha" style="gap:10px;padding:8px 0"><b style="width:28px;text-align:center;color:var(--muted)">' + (i + 4) + 'º</b>' + avatar(r.p, 30) + '<span class="cresce">' + esc(r.nome) + selo() + '</span><b>' + r.pts + ' pts</b></div>').join('') + '</div>' : '') + '</div>';
   }
 
   const corTexto = (hex) => { const n = parseInt(hex.slice(1), 16); const r = n >> 16 & 255, g = n >> 8 & 255, b = n & 255; return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#1B2447' : '#FFFFFF'; };
@@ -470,7 +471,7 @@
       '<div class="linha" style="align-items:flex-start"><div class="cresce" style="display:flex;flex-direction:column;gap:8px"><div style="font-size:20px;font-weight:650;line-height:26px">' + esc(c.nome) + '</div><div class="linha" style="gap:6px"><span class="chip" style="background:color-mix(in srgb,' + e.cor + ' 18%,var(--card));color:var(--txt);border-left:3px solid ' + e.cor + '">' + esc(e.nome) + '</span>' +
       (aberto(c) ? '<span class="chip" style="background:var(--soft);color:var(--muted)">' + (diasDesde(c.etapa_desde) === 0 ? 'Entrou hoje na etapa' : 'Há ' + diasDesde(c.etapa_desde) + ' dia(s) na etapa') + '</span>' : '') +
       (late ? '<span class="chip" style="background:var(--redBg);color:var(--red)">Retorno atrasado</span>' : '') + '</div></div><button type="button" class="icone-btn" data-a="fecharCliente" aria-label="Fechar detalhes" style="font-size:22px">×</button></div>' +
-      '<div class="dados"><div><span class="muted">Telefone</span><b>' + esc(c.telefone || '—') + '</b></div><div><span class="muted">Empreendimento</span><b style="text-align:right">' + esc(c.empreendimento || '—') + '</b></div><div><span class="muted">Origem</span><b>' + esc(c.origem || '—') + '</b></div><div><span class="muted">Corretor</span><b>' + esc(perfil(c.corretor_id) ? perfil(c.corretor_id).nome : '—') + '</b></div><div><span class="muted">Entrou em</span><b>' + fmtD(new Date(c.criado_em)) + '</b></div></div>' +
+      '<div class="dados"><div><span class="muted">Telefone</span><b>' + esc(c.telefone || '—') + '</b></div><div><span class="muted">Empreendimento</span><b style="text-align:right">' + esc(c.empreendimento || '—') + '</b></div><div><span class="muted">Origem</span><b>' + esc(c.origem || '—') + '</b></div><div><span class="muted">Corretor</span><b>' + (perfil(c.corretor_id) ? esc(perfil(c.corretor_id).nome) + selo() : '—') + '</b></div><div><span class="muted">Entrou em</span><b>' + fmtD(new Date(c.criado_em)) + '</b></div></div>' +
       (ehGestor() ? '<label class="campo">Passar para outro corretor<select class="inp" id="p-cor" data-ch="trocarCorretor">' + S.perfis.filter((p) => p.ativo).map((p) => '<option value="' + p.id + '"' + (p.id === c.corretor_id ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label>' : '') +
       '<div style="display:flex;flex-direction:column;gap:8px"><div class="rotulo">Tentativas de contato</div><div class="linha" style="gap:8px">' +
       (fone ? '<a class="btn cresce" href="https://wa.me/' + fone + '" target="_blank" rel="noopener" data-a="tentar" data-k="whatsapp" style="' + (c.tentou_whatsapp ? 'background:var(--okBg);color:var(--ok);border-color:var(--okBg)' : '') + '">' + (c.tentou_whatsapp ? '✓ WhatsApp' : 'WhatsApp') + '</a><a class="btn cresce" href="tel:+' + fone + '" data-a="tentar" data-k="ligacao" style="' + (c.tentou_ligacao ? 'background:var(--okBg);color:var(--ok);border-color:var(--okBg)' : '') + '">' + (c.tentou_ligacao ? '✓ Ligação' : 'Ligar') + '</a>' : '<span class="muted small">Sem telefone cadastrado.</span>') + '</div>' +
@@ -614,10 +615,40 @@
       '<button type="button" class="btn peq" data-a="novoLote" style="align-self:flex-start">Começar um novo lote</button></div>';
   }
   // Seleção inteligente: filtros, mistura de recentes e antigos e quantidade
-  const SD = () => (S.sd = S.sd || { emp: '', de: '', ate: '', mix: 70, qtd: '', pular: true });
+  const SD = () => (S.sd = S.sd || { emp: '', de: '', ate: '', qtd: '', pular: true, gran: 'ano', cotas: null, preset: 'recentes', destino: '' });
   const dataBR = (iso) => (iso ? iso.slice(8, 10) + '/' + iso.slice(5, 7) + '/' + iso.slice(0, 4) : '');
-  const diasAtras = (iso) => Math.floor((new Date(hoje() + 'T12:00:00') - new Date(iso + 'T12:00:00')) / 864e5);
+  const MESES = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
+  function chavePer(iso, gran) {
+    if (!iso) return 'sem';
+    const a = iso.slice(0, 4), m = +iso.slice(5, 7);
+    if (gran === 'mes') return a + '-' + two(m);
+    if (gran === 'trimestre') return a + '-T' + Math.ceil(m / 3);
+    if (gran === 'semestre') return a + '-S' + (m <= 6 ? 1 : 2);
+    return a;
+  }
+  function nomePer(k) {
+    if (k === 'sem') return 'Sem data';
+    let m = k.match(/^(\d{4})-(\d{2})$/); if (m) return MESES[+m[2] - 1] + '/' + m[1];
+    m = k.match(/^(\d{4})-T(\d)$/); if (m) return m[2] + 'º tri ' + m[1];
+    m = k.match(/^(\d{4})-S(\d)$/); if (m) return m[2] + 'º sem ' + m[1];
+    return k;
+  }
   function fonesSistema() { const m = new Set(); S.clientes.forEach((c) => { const d = soDigitos(c.telefone); if (d.length >= 8) m.add(d.slice(-8)); }); return m; }
+  // reparte um total entre os períodos (lista do mais novo ao mais antigo) conforme o modo escolhido
+  function repartir(pers, total, modo) {
+    const n = pers.length; const cot = {}; pers.forEach((p) => { cot[p.k] = 0; }); if (!n || !total) return cot;
+    let pesos = pers.map((p, i) => (modo === 'igual' ? 1 : modo === 'antigos' ? Math.pow(2, i) : modo === 'ultimo' ? (i === 0 ? 1 : 0) : Math.pow(0.5, i)));
+    let resto = total; let livres = pers.map((p, i) => i);
+    while (resto > 0 && livres.length) {
+      const soma = livres.reduce((t, i) => t + pesos[i], 0) || livres.length; let dado = 0;
+      livres.forEach((i) => { const q = Math.min(pers[i].n - cot[pers[i].k], Math.floor(resto * (pesos[i] || (soma === livres.length ? 1 : 0)) / soma)); cot[pers[i].k] += q; dado += q; });
+      if (!dado) { for (const i of livres) { if (resto - dado <= 0) break; if (cot[pers[i].k] < pers[i].n && (pesos[i] > 0 || modo !== 'ultimo')) { cot[pers[i].k]++; dado++; } } }
+      resto -= dado; livres = livres.filter((i) => cot[pers[i].k] < pers[i].n && (pesos[i] > 0 || modo !== 'ultimo'));
+      if (!dado) break;
+      if (modo === 'ultimo' && !livres.length) { pesos = pers.map((p, i) => Math.pow(0.5, i)); livres = pers.map((p, i) => i).filter((i) => cot[pers[i].k] < pers[i].n); modo = 'recentes'; }
+    }
+    return cot;
+  }
   function planoDist() {
     const sd = SD(); const todos = lerLista(S.nova.lista); const ja = sd.pular ? fonesSistema() : new Set();
     const vistos = new Set(); const pool = []; const repetidos = []; const noSistema = [];
@@ -632,46 +663,48 @@
       if (sd.ate && c.data > sd.ate) return;
       pool.push(c);
     });
-    const ord = pool.slice().sort((a, b) => (a.data === b.data ? a.i - b.i : !a.data ? 1 : !b.data ? -1 : a.data < b.data ? 1 : -1));
-    const comData = ord.filter((c) => c.data); const meio = Math.ceil(comData.length / 2);
-    const rec = comData.slice(0, meio); const ant = comData.slice(meio).concat(ord.filter((c) => !c.data));
-    const vagas = vagasHoje(); const max = pool.length;
-    let qtd = sd.qtd === '' ? Math.min(vagas, max) : Math.max(0, Math.min(max, parseInt(sd.qtd, 10) || 0));
-    let nR = Math.round(qtd * sd.mix / 100); let nA = qtd - nR;
-    if (nR > rec.length) { nA += nR - rec.length; nR = rec.length; }
-    if (nA > ant.length) { nR = Math.min(rec.length, nR + nA - ant.length); nA = ant.length; }
-    // recentes: os mais novos primeiro; antigos: espalhados por todo o período antigo
-    const pr = rec.slice(0, nR); const pa = []; for (let k = 0; k < nA; k++) pa.push(ant[Math.floor(k * ant.length / nA)]);
-    // intercala para cada corretor receber a mesma mistura
-    const sel = []; let r = 0, a = 0; const tot = pr.length + pa.length;
-    for (let k = 0; k < tot; k++) { const alvoR = Math.round((k + 1) * pr.length / tot); if (r < alvoR && r < pr.length) sel.push(pr[r++]); else if (a < pa.length) sel.push(pa[a++]); else sel.push(pr[r++]); }
-    const fx = { s7: 0, s30: 0, s90: 0, mais: 0, sem: 0 };
-    pool.forEach((c) => { if (!c.data) fx.sem++; else { const d = diasAtras(c.data); if (d <= 7) fx.s7++; else if (d <= 30) fx.s30++; else if (d <= 90) fx.s90++; else fx.mais++; } });
-    const faixa = (l) => { const ds = l.filter((c) => c.data).map((c) => c.data).sort(); return ds.length ? (ds[0] === ds[ds.length - 1] ? dataBR(ds[0]) : dataBR(ds[0]) + ' a ' + dataBR(ds[ds.length - 1])) : 'sem data'; };
+    // períodos, do mais novo ao mais antigo
+    const grupos = {}; pool.forEach((c) => { const k = chavePer(c.data, sd.gran); (grupos[k] = grupos[k] || []).push(c); });
+    const pers = Object.keys(grupos).sort((a, b) => (a === 'sem' ? 1 : b === 'sem' ? -1 : a < b ? 1 : -1)).map((k) => ({ k, n: grupos[k].length, l: grupos[k].sort((x, y) => (x.data < y.data ? 1 : x.data > y.data ? -1 : x.i - y.i)) }));
+    const vagas = vagasHoje();
+    let cot;
+    if (sd.cotas) { cot = {}; pers.forEach((p) => { cot[p.k] = Math.max(0, Math.min(p.n, sd.cotas[p.k] || 0)); }); }
+    else { const total = sd.qtd === '' ? Math.min(sd.destino ? 10 : vagas, pool.length) : Math.max(0, Math.min(pool.length, parseInt(sd.qtd, 10) || 0)); cot = repartir(pers, total, sd.preset); }
+    // dentro de cada período, espalha a escolha por todo o período; depois intercala os períodos
+    const marcados = [];
+    pers.forEach((p) => { const q = cot[p.k] || 0; for (let k = 0; k < q; k++) marcados.push({ c: p.l[Math.floor(k * p.n / q)], pos: (k + 0.5) / q }); });
+    marcados.sort((a, b) => a.pos - b.pos);
+    const sel = marcados.map((x) => x.c);
     const emps = {}; todos.forEach((c) => { if (c.emp) emps[c.emp] = (emps[c.emp] || 0) + 1; });
-    return { todos, pool, sel, pr, pa, rec, ant, fx, faixa, emps, repetidos, noSistema, vagas, qtd: sel.length };
+    const ds = pool.filter((c) => c.data).map((c) => c.data).sort();
+    return { todos, pool, sel, pers, cot, emps, repetidos, noSistema, vagas, qtd: sel.length, min: ds[0] || '', max: ds[ds.length - 1] || '' };
   }
   function intelHtml() {
     const sd = SD(); const P = planoDist();
     if (!P.todos.length) return '<div class="small muted">Carregue a planilha ou cole a lista para ver as opções de seleção.</div>';
-    const temData = P.todos.some((c) => c.data);
-    const chip = (t, n) => '<span class="chip" style="background:var(--soft2);color:var(--txt)">' + t + ': <b>' + n + '</b></span>';
-    const preset = (v, t) => '<button type="button" class="btn peq' + (+sd.mix === v ? ' pri' : '') + '" data-a="sdMix" data-k="' + v + '">' + t + '</button>';
+    const temData = P.pers.some((p) => p.k !== 'sem');
+    const preset = (v, t) => '<button type="button" class="btn peq' + (!sd.cotas && sd.preset === v ? ' pri' : '') + '" data-a="sdPreset" data-k="' + v + '">' + t + '</button>';
+    const gran = (v, t) => '<option value="' + v + '"' + (sd.gran === v ? ' selected' : '') + '>' + t + '</option>';
     const empOpts = Object.keys(P.emps).sort((a, b) => a.localeCompare(b, 'pt-BR'));
     return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:12px;background:var(--soft2)"><h3 style="margin:0">Seleção inteligente</h3>' +
-      '<div class="linha" style="gap:6px;flex-wrap:wrap">' + (temData ? chip('Últimos 7 dias', P.fx.s7) + chip('8 a 30 dias', P.fx.s30) + chip('31 a 90 dias', P.fx.s90) + chip('Mais de 90 dias', P.fx.mais) + (P.fx.sem ? chip('Sem data', P.fx.sem) : '') : '<span class="small muted">A lista não tem coluna de data de contato: a mistura por período fica desligada.</span>') + '</div>' +
+      '<div class="small muted">' + P.pool.length + ' contatos disponíveis' + (P.min ? ', com datas de ' + dataBR(P.min) + ' a ' + dataBR(P.max) : '') + '.</div>' +
       '<div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap">' +
         (empOpts.length ? '<label class="campo" style="flex:1 1 200px">Empreendimento<select class="inp" data-ch="sdEmp"><option value="">Todos (' + P.todos.length + ')</option>' + empOpts.map((e) => '<option' + (e === sd.emp ? ' selected' : '') + ' value="' + esc(e) + '">' + esc(e) + ' (' + P.emps[e] + ')</option>').join('') + '</select></label>' : '') +
         (temData ? '<label class="campo" style="flex:0 1 160px">Contato de<input class="inp" type="date" value="' + esc(sd.de) + '" data-ch="sdDe"></label><label class="campo" style="flex:0 1 160px">até<input class="inp" type="date" value="' + esc(sd.ate) + '" data-ch="sdAte"></label>' : '') +
-        '<label class="campo" style="flex:0 1 150px">Quantos agora<input class="inp" type="number" min="0" max="' + P.pool.length + '" value="' + (sd.qtd === '' ? Math.min(P.vagas, P.pool.length) : esc(sd.qtd)) + '" data-ch="sdQtd"></label>' +
       '</div>' +
-      (temData ? '<div style="display:flex;flex-direction:column;gap:8px"><span class="small"><b>Mistura:</b> ' + sd.mix + '% recentes e ' + (100 - sd.mix) + '% mais antigos</span>' +
-        '<input type="range" min="0" max="100" step="10" value="' + sd.mix + '" data-ch="sdMixR" aria-label="Porcentagem de contatos recentes">' +
-        '<div class="linha" style="gap:6px;flex-wrap:wrap">' + preset(100, 'Só recentes') + preset(70, 'Mais recentes') + preset(50, 'Metade a metade') + preset(30, 'Mais antigos') + preset(0, 'Só antigos') + '</div>' +
-        '<div class="small muted">Recentes são a metade mais nova da lista filtrada (contatos de ' + P.faixa(P.rec) + '); antigos, a outra metade (' + P.faixa(P.ant) + ').</div></div>' : '') +
+      (temData ? '<div style="display:flex;flex-direction:column;gap:8px">' +
+        '<div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="flex:0 1 170px">Separar por<select class="inp" data-ch="sdGran">' + gran('ano', 'Ano') + gran('semestre', 'Semestre') + gran('trimestre', 'Trimestre') + gran('mes', 'Mês') + '</select></label>' +
+        '<label class="campo" style="flex:0 1 150px">Total agora<input class="inp" type="number" min="0" max="' + P.pool.length + '" value="' + P.qtd + '" data-ch="sdQtd"></label></div>' +
+        '<div class="linha" style="gap:6px;flex-wrap:wrap"><span class="small" style="align-self:center"><b>Dosar:</b></span>' + preset('ultimo', 'Só o período mais novo') + preset('recentes', 'Mais recentes') + preset('igual', 'Igual entre períodos') + preset('antigos', 'Mais antigos') + '</div>' +
+        '<div class="tab-wrap" style="max-height:320px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--bg)"><table class="t"><thead><tr><th scope="col">Período</th><th scope="col">Disponíveis</th><th scope="col">Mandar agora</th></tr></thead><tbody>' +
+        P.pers.map((p) => '<tr><th scope="row">' + esc(nomePer(p.k)) + '</th><td class="muted">' + p.n + '</td><td><input class="inp" type="number" min="0" max="' + p.n + '" value="' + (P.cot[p.k] || 0) + '" data-ch="sdCota" data-k="' + esc(p.k) + '" style="width:96px;height:36px" aria-label="Quantos de ' + esc(nomePer(p.k)) + '"></td></tr>').join('') +
+        '</tbody></table></div>' +
+        '<div class="small muted">Escolha um jeito de dosar ou digite quantos quer de cada período. Dentro de cada período, os contatos são escolhidos espalhados pelas datas, e cada corretor recebe a mesma mistura.</div></div>'
+        : '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo" style="flex:0 1 150px">Quantos agora<input class="inp" type="number" min="0" max="' + P.pool.length + '" value="' + P.qtd + '" data-ch="sdQtd"></label><span class="small muted">A lista não tem coluna de data: os contatos saem na ordem da planilha.</span></div>') +
+      '<label class="campo" style="max-width:360px">Enviar para<select class="inp" data-ch="sdDestino"><option value="">Roleta (um para cada corretor, respeitando o limite do dia)</option>' + S.perfis.filter((p) => p.ativo && atendeContatos(p)).map((p) => '<option value="' + p.id + '"' + (sd.destino === p.id ? ' selected' : '') + '>Só para ' + esc(p.nome) + ' (manual, sem limite)</option>').join('') + '</select></label>' +
       '<label class="linha small" style="gap:8px"><input type="checkbox" data-ch="sdPular"' + (sd.pular ? ' checked' : '') + '> Pular telefones que já estão no sistema' + (P.noSistema.length ? ' (' + P.noSistema.length + ' encontrados)' : '') + '</label>' +
-      '<div class="aviso ok" role="status" aria-live="polite" style="margin:0"><b>Vão sair agora: ' + P.qtd + ' contato(s)</b>' + (temData && P.qtd ? ' — ' + P.pr.length + ' recentes (' + P.faixa(P.pr) + ') e ' + P.pa.length + ' antigos (' + P.faixa(P.pa) + ')' : '') + '. Vagas na roleta hoje: ' + P.vagas + '.' +
-        (P.qtd > P.vagas ? ' Só ' + P.vagas + ' cabem hoje; o resto volta para a lista.' : '') + (P.repetidos.length ? ' ' + P.repetidos.length + ' telefone(s) repetido(s) na lista serão ignorados.' : '') + '</div></div>';
+      '<div class="aviso ok" role="status" aria-live="polite" style="margin:0"><b>Vão sair agora: ' + P.qtd + ' contato(s)</b>' + (temData && P.qtd ? ' — ' + P.pers.filter((p) => P.cot[p.k]).map((p) => P.cot[p.k] + ' de ' + nomePer(p.k)).join(', ') : '') + (sd.destino && perfil(sd.destino) ? '. Todos vão para ' + esc(perfil(sd.destino).nome) + ', sem passar pela roleta.' : '. Vagas na roleta hoje: ' + P.vagas + '.' +
+        (P.qtd > P.vagas ? ' Só ' + P.vagas + ' cabem hoje; o resto volta para a lista.' : '')) + (P.repetidos.length ? ' ' + P.repetidos.length + ' telefone(s) repetido(s) na lista serão ignorados.' : '') + '</div></div>';
   }
   function pgDistribuir() {
     const h = hoje();
@@ -687,9 +720,58 @@
       '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">Origem<select class="inp" id="d-origem">' + ORIGENS.map((o) => '<option' + (o === 'Lista' ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></label><label class="campo cresce">Empreendimento (se a lista não tiver)<input class="inp" id="d-emp"></label></div>' +
       '<button type="submit" class="btn pri">Distribuir agora</button>' +
       (r ? '<div class="aviso ' + (r.erro ? 'erro' : 'ok') + '" role="status">' + esc(r.msg) + '</div>' + (r.lista ? '<div class="dados">' + r.lista.map((x) => '<div><span>' + esc(x[0]) + '</span><b>' + esc(x[1]) + '</b></div>').join('') + '</div>' : '') : '') + '</form>' +
-      '<div class="cartao"><div class="pad" style="padding:16px 18px;border-bottom:1px solid var(--line)"><h2>Corretores na roleta</h2></div><div class="lista">' + (cors.length ? cors.map((p) => '<div class="item" style="flex-wrap:wrap"><div class="cresce" style="min-width:140px"><b>' + esc(p.nome) + '</b><div class="small muted">' + hojeDe(p.id) + ' recebido(s) hoje</div></div><label class="linha small muted" style="gap:6px">Limite/dia<input class="inp" type="number" min="0" max="500" value="' + p.limite_dia + '" data-ch="limite" data-id="' + p.id + '" style="width:80px;height:40px"></label><button type="button" class="switch" role="switch" aria-checked="' + p.recebe_contatos + '" data-a="roleta" data-id="' + p.id + '" aria-label="Receber contatos: ' + esc(p.nome) + '"><span class="trilho"></span><span class="small">' + (p.recebe_contatos ? 'Recebendo' : 'Off') + '</span></button></div>').join('') : '<div class="vazio">Nenhum corretor ativo. Crie os acessos em <a href="#/equipe">Acessos da equipe</a>.</div>') + '</div></div></div>';
+      '<div class="cartao"><div class="pad" style="padding:16px 18px;border-bottom:1px solid var(--line)"><h2>Corretores na roleta</h2></div><div class="lista">' + (cors.length ? cors.map((p) => '<div class="item" style="flex-wrap:wrap"><div class="cresce" style="min-width:140px"><b>' + esc(p.nome) + selo() + '</b><div class="small muted">' + hojeDe(p.id) + ' recebido(s) hoje</div></div><label class="linha small muted" style="gap:6px">Limite/dia<input class="inp" type="number" min="0" max="500" value="' + p.limite_dia + '" data-ch="limite" data-id="' + p.id + '" style="width:80px;height:40px"></label><button type="button" class="switch" role="switch" aria-checked="' + p.recebe_contatos + '" data-a="roleta" data-id="' + p.id + '" aria-label="Receber contatos: ' + esc(p.nome) + '"><span class="trilho"></span><span class="small">' + (p.recebe_contatos ? 'Recebendo' : 'Off') + '</span></button></div>').join('') : '<div class="vazio">Nenhum corretor ativo. Crie os acessos em <a href="#/equipe">Acessos da equipe</a>.</div>') + '</div></div></div>';
   }
   // ---------- leitura da lista / planilha ----------
+  // Leitor próprio de .xlsx (reserva, caso a biblioteca não consiga): abre o zip e lê a primeira aba
+  async function lerXlsxProprio(buf) {
+    const u8 = new Uint8Array(buf); const dv = new DataView(buf);
+    let fimCd = -1; for (let i = u8.length - 22; i >= Math.max(0, u8.length - 70000); i--) { if (dv.getUint32(i, true) === 0x06054b50) { fimCd = i; break; } }
+    if (fimCd < 0) throw new Error('zip sem diretório');
+    const qtd = dv.getUint16(fimCd + 10, true); let off = dv.getUint32(fimCd + 16, true); const arqs = {};
+    const dec = new TextDecoder('utf-8');
+    for (let n = 0; n < qtd; n++) {
+      if (dv.getUint32(off, true) !== 0x02014b50) break;
+      const met = dv.getUint16(off + 10, true), tam = dv.getUint32(off + 20, true), ln = dv.getUint16(off + 28, true), le = dv.getUint16(off + 30, true), lc = dv.getUint16(off + 32, true), loc = dv.getUint32(off + 42, true);
+      arqs[dec.decode(u8.subarray(off + 46, off + 46 + ln))] = { met, tam, loc }; off += 46 + ln + le + lc;
+    }
+    const abrir = async (nome) => {
+      const k = Object.keys(arqs).find((x) => x.toLowerCase() === nome.toLowerCase()); if (!k) return null; const a = arqs[k];
+      const ini = a.loc + 30 + dv.getUint16(a.loc + 26, true) + dv.getUint16(a.loc + 28, true); const dados = u8.subarray(ini, ini + a.tam);
+      if (a.met === 0) return dec.decode(dados);
+      const ds = new Blob([dados]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+      return dec.decode(await new Response(ds).arrayBuffer());
+    };
+    const xml = (t) => new DOMParser().parseFromString(t, 'application/xml');
+    const porTag = (doc, tag) => Array.from(doc.getElementsByTagNameNS('*', tag));
+    let caminho = 'xl/worksheets/sheet1.xml';
+    const wb = await abrir('xl/workbook.xml'); const rels = await abrir('xl/_rels/workbook.xml.rels');
+    if (wb && rels) {
+      const aba = porTag(xml(wb), 'sheet')[0]; const rid = aba && (aba.getAttribute('r:id') || aba.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'id'));
+      const rel = porTag(xml(rels), 'Relationship').find((r) => r.getAttribute('Id') === rid);
+      if (rel) { const alvo = rel.getAttribute('Target').replace(/^\//, ''); caminho = alvo.indexOf('xl/') === 0 ? alvo : 'xl/' + alvo; }
+    }
+    const ssT = await abrir('xl/sharedStrings.xml'); const ss = ssT ? porTag(xml(ssT), 'si').map((si) => porTag(si, 't').map((t) => t.textContent).join('')) : [];
+    const stT = await abrir('xl/styles.xml'); const ehData = [];
+    if (stT) {
+      const st = xml(stT); const fmts = {}; porTag(st, 'numFmt').forEach((f) => { fmts[f.getAttribute('numFmtId')] = f.getAttribute('formatCode') || ''; });
+      const xfs = porTag(st, 'cellXfs')[0]; if (xfs) Array.from(xfs.children).forEach((x, i) => { const id = +x.getAttribute('numFmtId'); const cod = fmts[id] || ''; ehData[i] = (id >= 14 && id <= 22) || (id >= 45 && id <= 47) || (!!cod && /[dy]/i.test(cod.replace(/\[[^\]]*\]|"[^"]*"/g, ''))); });
+    }
+    const sh = await abrir(caminho); if (!sh) throw new Error('aba não encontrada');
+    const col = (r) => { const m = /^[A-Z]+/.exec(r || ''); if (!m) return -1; let n = 0; for (const ch of m[0]) n = n * 26 + ch.charCodeAt(0) - 64; return n - 1; };
+    return porTag(xml(sh), 'row').map((row) => {
+      const out = []; let pos = 0;
+      porTag(row, 'c').forEach((c) => {
+        const ci = col(c.getAttribute('r')); if (ci >= 0) pos = ci; const t = c.getAttribute('t'); const vEl = porTag(c, 'v')[0]; const v = vEl ? vEl.textContent : '';
+        let val;
+        if (t === 's') val = ss[+v] || ''; else if (t === 'inlineStr') val = porTag(c, 't').map((x) => x.textContent).join(''); else if (t === 'str' || t === 'b' || t === 'e') val = v;
+        else if (v === '') val = ''; else { const num = +v; val = ehData[+c.getAttribute('s') || 0] && num > 0 ? new Date(Math.round((num - 25569) * 864e5)) : (String(Math.round(num)) === v ? v : num); }
+        out[pos++] = val;
+      });
+      return out;
+    });
+  }
+
   function lerDataCel(v) {
     if (v == null || v === '') return '';
     if (v instanceof Date && !isNaN(v)) return isoDe(new Date(v.getTime() + v.getTimezoneOffset() * 60000));
@@ -743,7 +825,7 @@
     return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Acessos da equipe</h1><div class="muted">Você cria o usuário e a senha de cada corretor e envia para ele. Ninguém se cadastra sozinho.</div></div>' +
       (em ? '<div class="cartao pad" role="status" style="border-color:#9FD3CD;display:flex;flex-direction:column;gap:10px"><b style="color:var(--ok)">' + esc(em.titulo) + '</b><div class="linha" style="gap:8px 24px"><span>Usuário: <b class="mono">' + esc(em.usuario) + '</b></span><span>Senha provisória: <b class="mono">' + esc(em.senha) + '</b></span></div><div class="small" style="background:var(--soft2);border:1px solid var(--line);border-radius:8px;padding:10px 12px">' + esc(em.msg) + '</div><div class="linha" style="gap:8px"><a class="btn pri" href="https://wa.me/?text=' + encodeURIComponent(em.msg) + '" target="_blank" rel="noopener">Enviar no WhatsApp</a><button type="button" class="btn" data-a="copiarMsg">Copiar mensagem</button><button type="button" class="btn lnk" data-a="fecharEmitido">Fechar</button></div><div class="small muted">A senha provisória só aparece agora. No primeiro acesso, o corretor cria uma senha própria.</div></div>' : '') +
       '<div class="cartao"><div class="tab-wrap"><table class="t" style="min-width:720px"><thead><tr><th scope="col">Nome</th><th scope="col">Usuário</th><th scope="col">Perfil</th><th scope="col">Último acesso</th><th scope="col">Situação</th><th scope="col">Ações</th></tr></thead><tbody>' +
-      S.perfis.map((p) => '<tr><th scope="row"><span class="linha" style="gap:10px;flex-wrap:nowrap">' + avatar(p, 32) + '<span>' + esc(p.nome) + (p.id === S.eu.id ? ' <span class="small muted">(você)</span>' : '') + '</span></span></th><td class="mono">' + esc(p.usuario) + '</td><td>' + (p.papel === 'gestor' ? 'Gestor' : 'Corretor') + '</td><td class="muted">' + (p.ultimo_acesso ? fmtDH(p.ultimo_acesso) : (p.trocar_senha ? 'Ainda não entrou' : '—')) + '</td><td><span class="chip" style="background:' + (p.ativo ? 'var(--okBg);color:var(--ok)' : 'var(--redBg);color:var(--red)') + '">' + (p.ativo ? 'Ativo' : 'Bloqueado') + '</span></td><td><div class="linha" style="gap:6px"><label class="btn peq">Foto<input type="file" accept="image/*" class="sr" data-ch="foto" data-id="' + p.id + '"></label>' + (p.id !== S.eu.id ? '<button type="button" class="btn peq" data-a="novaSenha" data-id="' + p.id + '">Nova senha</button><button type="button" class="btn peq ' + (p.ativo ? 'perigo' : '') + '" data-a="ativo" data-id="' + p.id + '">' + (p.ativo ? 'Bloquear' : 'Liberar') + '</button><button type="button" class="btn peq perigo" data-a="excluirAcesso" data-id="' + p.id + '">Excluir</button>' : '<a class="btn peq" href="#/config">Trocar minha senha</a>') + '</div></td></tr>').join('') +
+      S.perfis.map((p) => '<tr><th scope="row"><span class="linha" style="gap:10px;flex-wrap:nowrap">' + avatar(p, 32) + '<span>' + esc(p.nome) + selo() + (p.id === S.eu.id ? ' <span class="small muted">(você)</span>' : '') + '</span></span></th><td class="mono">' + esc(p.usuario) + '</td><td>' + (p.papel === 'gestor' ? 'Gestor' : 'Corretor') + '</td><td class="muted">' + (p.ultimo_acesso ? fmtDH(p.ultimo_acesso) : (p.trocar_senha ? 'Ainda não entrou' : '—')) + '</td><td><span class="chip" style="background:' + (p.ativo ? 'var(--okBg);color:var(--ok)' : 'var(--redBg);color:var(--red)') + '">' + (p.ativo ? 'Ativo' : 'Bloqueado') + '</span></td><td><div class="linha" style="gap:6px"><label class="btn peq">Foto<input type="file" accept="image/*" class="sr" data-ch="foto" data-id="' + p.id + '"></label>' + (p.id !== S.eu.id ? '<button type="button" class="btn peq" data-a="novaSenha" data-id="' + p.id + '">Nova senha</button><button type="button" class="btn peq ' + (p.ativo ? 'perigo' : '') + '" data-a="ativo" data-id="' + p.id + '">' + (p.ativo ? 'Bloquear' : 'Liberar') + '</button><button type="button" class="btn peq perigo" data-a="excluirAcesso" data-id="' + p.id + '">Excluir</button>' : '<a class="btn peq" href="#/config">Trocar minha senha</a>') + '</div></td></tr>').join('') +
       '</tbody></table></div></div>' +
       '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;border-style:dashed" data-sub="criarAcesso"><h2>Criar novo acesso</h2><div class="linha" style="gap:12px;align-items:flex-end"><label class="campo" style="flex:1 1 220px">Nome completo<input class="inp" id="e-nome" data-in="eNome" value="' + esc(nv.eNome || '') + '" placeholder="Ex.: Leonardo Santos" required></label><label class="campo" style="flex:1 1 180px">Usuário<input class="inp mono" id="e-usuario" data-in="eUsuario" value="' + esc(nv.eUsuario || '') + '" placeholder="' + esc(sugUsuario(nv.eNome || '') || 'Ex.: leonardo.santos') + '" autocapitalize="none" spellcheck="false"></label><label class="campo">Perfil<select class="inp" id="e-papel"><option value="corretor">Corretor</option><option value="gestor">Gestor</option></select></label><button type="submit" class="btn pri">Criar acesso</button></div><div class="small muted">Se deixar o usuário em branco, o sistema usa nome.sobrenome. A senha provisória é gerada sozinha.</div></form>';
   }
@@ -831,7 +913,7 @@
     esconderMenu: () => { if (celular()) S.menu = false; else { S.recolhido = true; salvarRecolhido(); } render(); },
     fecharMenu: (el) => { const estava = S.menu; S.menu = false; S.sel = null; if (estava && el && el.getAttribute('href') === location.hash) render(); },
     sino: () => { S.sino = !S.sino; render(); },
-    sdMix: (el) => { SD().mix = +el.dataset.k; redesenharIntel(); },
+    sdPreset: (el) => { const sd = SD(); const P = planoDist(); sd.qtd = String(P.qtd || Math.min(P.vagas, P.pool.length)); sd.preset = el.dataset.k; sd.cotas = null; redesenharIntel(); },
     novoLote: () => { loteGravar(null); S.nova.lista = ''; S.dist = null; render(); },
     modo: () => { S.modoCor = !S.modoCor; try { localStorage.setItem('eleva-modo', S.modoCor ? 'corretor' : 'gestor'); } catch (e) { /* sem armazenamento */ } S.sino = false; S.menu = false; S.sel = null; const alvo = S.modoCor ? '#/inicio' : '#/painel'; if (location.hash === alvo) render(); else location.hash = alvo; toast(S.modoCor ? 'Você está no modo corretor.' : 'Você voltou ao modo gestor.'); },
     fecharSino: () => { S.sino = false; S.menu = false; S.sel = null; },
@@ -930,10 +1012,17 @@
         if (ole) { toast('Esse é o formato antigo do Excel (.xls). Abra no Excel e use "Salvar como" > Pasta de Trabalho do Excel (.xlsx) ou CSV.', true); return; }
         if (zip) {
           if (/\.numbers$/.test(nomeArq)) { toast('Arquivo do Numbers: use Arquivo > Exportar para > Excel (.xlsx) ou CSV.', true); return; }
-          if (!window.readXlsxFile) await new Promise((ok2, erro) => { const sc = document.createElement('script'); sc.src = 'ler-planilha.js?v=1'; sc.onload = ok2; sc.onerror = () => erro(new Error('leitor')); document.head.appendChild(sc); });
-          const res = await window.readXlsxFile(new Blob([buf]));
-          const abas = Array.isArray(res) && res.length && res[0] && res[0].data ? res : [{ data: res }];
-          let lista = []; abas.forEach((a) => { if (!lista.length) lista = linhasParaContatos(a.data || []); });
+          let lista = []; let falha = '';
+          try { lista = linhasParaContatos(await lerXlsxProprio(buf)); } catch (e1) { falha = String((e1 && e1.message) || e1); console.error('leitor proprio', e1); }
+          if (!lista.length) {
+            try {
+              if (!window.readXlsxFile) await new Promise((ok2, erro) => { const sc = document.createElement('script'); sc.src = 'ler-planilha.js?v=1'; sc.onload = ok2; sc.onerror = () => erro(new Error('leitor não carregou')); document.head.appendChild(sc); });
+              const res = await Promise.race([window.readXlsxFile(new Blob([buf])), new Promise((x, erro) => setTimeout(() => erro(new Error('tempo esgotado')), 20000))]);
+              const abas = Array.isArray(res) && res.length && res[0] && res[0].data ? res : [{ data: res }];
+              abas.forEach((a) => { if (!lista.length) lista = linhasParaContatos(a.data || []); });
+            } catch (e2) { falha += ' / ' + String((e2 && e2.message) || e2); console.error('leitor 2', e2); }
+          }
+          if (!lista.length && falha) { toast('Não consegui ler essa planilha (' + falha.slice(0, 120) + '). Tente salvar como CSV e carregar de novo.', true); return; }
           aplicar(lista); return;
         }
         let txt = new TextDecoder('utf-8').decode(buf);
@@ -942,12 +1031,14 @@
         aplicar(lerLista(txt.replace(/^\uFEFF/, '')));
       } catch (e) { toast('Não consegui abrir essa planilha. Tente salvar como .xlsx ou CSV e carregar de novo.', true); }
     },
-    sdEmp: (el) => { SD().emp = el.value; redesenharIntel(); },
-    sdDe: (el) => { SD().de = el.value; redesenharIntel(); },
-    sdAte: (el) => { SD().ate = el.value; redesenharIntel(); },
-    sdQtd: (el) => { SD().qtd = el.value === '' ? '' : String(Math.max(0, parseInt(el.value, 10) || 0)); redesenharIntel(); },
-    sdMixR: (el) => { SD().mix = +el.value; redesenharIntel(); },
-    sdPular: (el) => { SD().pular = el.checked; redesenharIntel(); },
+    sdEmp: (el) => { SD().emp = el.value; SD().cotas = null; redesenharIntel(); },
+    sdDe: (el) => { SD().de = el.value; SD().cotas = null; redesenharIntel(); },
+    sdAte: (el) => { SD().ate = el.value; SD().cotas = null; redesenharIntel(); },
+    sdQtd: (el) => { const sd = SD(); sd.qtd = el.value === '' ? '' : String(Math.max(0, parseInt(el.value, 10) || 0)); sd.cotas = null; redesenharIntel(); },
+    sdGran: (el) => { const sd = SD(); const P = planoDist(); sd.qtd = String(P.qtd); sd.gran = el.value; sd.cotas = null; redesenharIntel(); },
+    sdCota: (el) => { const sd = SD(); const P = planoDist(); if (!sd.cotas) sd.cotas = Object.assign({}, P.cot); sd.cotas[el.dataset.k] = Math.max(0, parseInt(el.value, 10) || 0); redesenharIntel(); },
+    sdDestino: (el) => { SD().destino = el.value; SD().qtd = ''; SD().cotas = null; redesenharIntel(); },
+    sdPular: (el) => { SD().pular = el.checked; SD().cotas = null; redesenharIntel(); },
     foto: (el) => {
       const f = el.files && el.files[0]; if (!f) return; const id = el.dataset.id;
       if (!/^image\//.test(f.type) && !/\.(heic|heif)$/i.test(f.name)) { toast('Escolha um arquivo de imagem.', true); return; }
@@ -1034,7 +1125,8 @@
       if (!P.todos.length) { S.dist = { erro: true, msg: 'Carregue a planilha ou cole pelo menos um contato: nome; telefone.' }; render(); return; }
       if (!P.sel.length) { S.dist = { erro: true, msg: 'Nenhum contato atende aos filtros escolhidos. Mude o empreendimento, o período ou a quantidade.' }; render(); return; }
       const h = hoje(); const novo = etapaTipo('novo'); const empForm = val('d-emp').trim(); const origem = val('d-origem');
-      const cors = S.perfis.filter((p) => atendeContatos(p) && p.ativo && p.recebe_contatos).map((p) => ({ p, ja: S.clientes.filter((c) => c.corretor_id === p.id && isoDe(new Date(c.criado_em)) === h).length }));
+      const dest = SD().destino ? perfil(SD().destino) : null;
+      const cors = dest ? [{ p: Object.assign({}, dest, { limite_dia: Infinity }), ja: 0 }] : S.perfis.filter((p) => atendeContatos(p) && p.ativo && p.recebe_contatos).map((p) => ({ p, ja: S.clientes.filter((c) => c.corretor_id === p.id && isoDe(new Date(c.criado_em)) === h).length }));
       if (!cors.length) { S.dist = { erro: true, msg: 'Nenhum corretor está recebendo contatos agora. Ligue a roleta de alguém ao lado.' }; render(); return; }
       const regs = []; const usados = []; let i = 0;
       for (const ct of P.sel) {
@@ -1048,13 +1140,13 @@
       try {
         const r = await sb.from('clientes').insert(regs).select(); const novos = ok(r);
         S.clientes = novos.concat(S.clientes);
-        await sb.from('notas').insert(novos.map((c, k) => ({ cliente_id: c.id, texto: 'Contato recebido pela roleta.' + (usados[k] && usados[k].data ? ' Data do contato na lista: ' + dataBR(usados[k].data) + '.' : ''), auto: true, autor_id: S.eu.id })));
+        await sb.from('notas').insert(novos.map((c, k) => ({ cliente_id: c.id, texto: (dest ? 'Contato enviado manualmente pelo gestor.' : 'Contato recebido pela roleta.') + (usados[k] && usados[k].data ? ' Data do contato na lista: ' + dataBR(usados[k].data) + '.' : ''), auto: true, autor_id: S.eu.id })));
         const tirar = new Set(usados.map((c) => c.i)); P.repetidos.forEach((c) => tirar.add(c.i)); if (SD().pular) P.noSistema.forEach((c) => tirar.add(c.i));
         const resto = P.todos.filter((c) => !tirar.has(c.i));
         const cont = {}; novos.forEach((c) => { cont[c.corretor_id] = (cont[c.corretor_id] || 0) + 1; });
         const fora = P.repetidos.length + (SD().pular ? P.noSistema.length : 0);
         S.dist = { msg: regs.length + ' contato(s) distribuído(s).' + (fora ? ' ' + fora + ' retirado(s) da lista por já estarem no sistema ou repetidos.' : '') + (resto.length ? ' Ficam ' + resto.length + ' na lista para as próximas distribuições.' : ' A lista acabou.'), lista: Object.keys(cont).map((id) => [perfil(id).nome, cont[id] + ' contato(s)']) };
-        S.nova.lista = contatosParaTexto(resto); SD().qtd = '';
+        S.nova.lista = contatosParaTexto(resto); SD().qtd = ''; SD().cotas = null;
         const ant = S.lote && S.lote.texto ? S.lote : null; const env = (ant ? ant.enviados : 0) + novos.length;
         loteGravar({ total: env + resto.length, enviados: env, texto: S.nova.lista });
         render();

@@ -210,7 +210,7 @@ table.t tr.clica:hover td,table.t tr.clica:hover th{background:var(--soft2)}
 /* menu escondido: o conteúdo ocupa a tela toda */
 .app.recolhido .conteudo{max-width:none}
 /* marca d'água da Eleva no fundo das páginas */
-.lateral{z-index:3}
+@media (min-width:901px){.lateral{z-index:3}}
 .principal{position:relative}
 .principal>.conteudo{position:relative;z-index:1}
 .dagua{position:fixed;color:var(--soft);pointer-events:none;z-index:0}
@@ -219,3 +219,6 @@ table.t tr.clica:hover td,table.t tr.clica:hover th{background:var(--soft2)}
 .app.recolhido .dagua.d2{left:-160px}
 :root[data-theme=dark] .dagua{opacity:.7}
 @media (max-width:900px){.dagua.d1{height:360px;right:-120px;bottom:-120px}.dagua.d2{display:none}}
+
+/* celular: com o menu aberto, só o menu rola */
+@media (max-width:900px){.app.menu-aberto .lateral{z-index:60}body.menu-travado{overflow:hidden}}

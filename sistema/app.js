@@ -213,6 +213,7 @@
 
   // ---------- render com foco preservado ----------
   function render() {
+    try { document.body.classList.toggle('menu-travado', !!(S.menu && celular())); } catch (e) { /* nada */ }
     const at = document.activeElement; const fid = at && at.id; let s0 = null, s1 = null;
     try { if (fid && at.selectionStart != null) { s0 = at.selectionStart; s1 = at.selectionEnd; } } catch (e) { /* sem seleção */ }
     const y = window.scrollY;

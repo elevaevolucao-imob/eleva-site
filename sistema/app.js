@@ -430,8 +430,11 @@
     const abertas = funil.filter((x) => x.e.tipo !== 'encerrado');
     const enc = funil.find((x) => x.e.tipo === 'encerrado');
     const n = abertas.length; const total = abertas.filter((x) => x.e.tipo !== 'concluido').reduce((a, x) => a + x.n, 0);
-    const faixas = abertas.map((x, i) => { const w = 100 - i * (55 / Math.max(1, n - 1)); const cor = corTexto(x.e.cor);
-      return '<div style="width:' + w.toFixed(1) + '%;margin:0 auto;height:38px;background:' + x.e.cor + ';clip-path:polygon(0 0,100% 0,calc(100% - 14px) 100%,14px 100%);display:flex;align-items:center;justify-content:center;gap:8px;color:' + cor + ';font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;padding:0 18px"><span style="overflow:hidden;text-overflow:ellipsis">' + esc(x.e.nome) + '</span><b style="font-size:15px">' + x.n + '</b></div>'; }).join('');
+    const AZ = ['#BFD3F2', '#9DB9E8', '#7B9FDC', '#5A85CF', '#3E6BBD', '#2C55A3', '#1F428A', '#173470'];
+    const semConc = abertas.filter((x) => x.e.tipo !== 'concluido').length;
+    const tom = (x, i) => (x.e.tipo === 'concluido' ? '#2E8B57' : AZ[Math.round(i * (AZ.length - 1) / Math.max(1, semConc - 1))]);
+    const faixas = abertas.map((x, i) => { const w = 100 - i * (55 / Math.max(1, n - 1)); const fundo = tom(x, i); const cor = corTexto(fundo);
+      return '<div style="width:' + w.toFixed(1) + '%;margin:0 auto;height:38px;background:' + fundo + ';clip-path:polygon(0 0,100% 0,calc(100% - 14px) 100%,14px 100%);display:flex;align-items:center;justify-content:center;gap:8px;color:' + cor + ';font-size:13px;font-weight:650;white-space:nowrap;overflow:hidden;padding:0 18px"><span style="overflow:hidden;text-overflow:ellipsis">' + esc(x.e.nome) + '</span><b style="font-size:15px">' + x.n + '</b></div>'; }).join('');
     return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:14px"><div class="linha" style="justify-content:space-between"><h2>' + esc(titulo || 'Funil de vendas') + '</h2><span class="small muted">' + total + ' cliente(s) em andamento agora</span></div>' +
       '<div role="img" aria-label="' + esc('Funil de vendas: ' + abertas.map((x) => x.e.nome + ' ' + x.n).join(', ')) + '" style="display:flex;flex-direction:column;gap:4px">' + faixas + '</div>' +
       (enc ? '<div class="small muted" style="text-align:center">Encerrados: ' + enc.n + '. Para mover os clientes, use o <a href="#/funil">Funil de clientes</a>.</div>' : '') + '</div>';

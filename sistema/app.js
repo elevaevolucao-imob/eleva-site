@@ -841,7 +841,7 @@
     return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Distribuir contatos</h1><div class="muted">Tudo o que você carrega fica no <b>Banco de leads</b>, represado. Daqui você escolhe quais saem pela roleta (agora ou ao longo do dia) ou para um corretor. Os corretores também podem puxar do banco quando quiserem, na aba Banco de leads.</div></div>' +
       '<div class="dupla"><form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="distribuir"><h2>Banco de leads</h2>' +
       '<div class="lote" role="status"><div class="linha" style="gap:16px;flex-wrap:wrap"><span>Represados no banco: <b>' + (S.filaOk ? nB : '…') + '</b></span><span>Programados na roleta: <b>' + (S.filaOk ? (S.fila || []).length - nB : '…') + '</b></span></div></div>' +
-      '<div class="linha" style="gap:10px;align-items:center;flex-wrap:wrap"><label class="btn pri" style="align-self:flex-start">Carregar planilha (Excel ou CSV)<input type="file" accept=".xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" data-ch="csv" class="sr"></label><span class="small muted">Colunas lidas: nome, telefone, empreendimento e data do contato. Repetidos e quem já é cliente ficam de fora.</span></div>' +
+      '<div class="linha" style="gap:10px;align-items:center;flex-wrap:wrap"><label class="btn pri" style="align-self:flex-start">Carregar planilha (Excel ou CSV)<input type="file" accept=".xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" data-ch="csv" class="sr"></label>' + (nB ? '<label class="btn" style="align-self:flex-start">Substituir a lista<input type="file" accept=".xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" data-ch="csvTrocar" class="sr"></label>' : '') + '<span class="small muted" style="flex:1 1 100%">Colunas lidas: nome, telefone, empreendimento e data do contato. Repetidos e quem já é cliente ficam de fora. "Substituir a lista" apaga só os contatos que ainda estão no banco; os já distribuídos continuam com os corretores.</span></div>' +
       '<details><summary class="small" style="cursor:pointer;color:var(--accent)">Ou colar contatos (um por linha)</summary><div style="display:flex;flex-direction:column;gap:8px;margin-top:8px"><textarea class="inp" id="d-lista" rows="5" placeholder="Maria Souza; 82 99999-0000; Ilha de Safira; 10/12/2026&#10;João Lima; 82 98888-1111"></textarea><button type="button" class="btn peq" data-a="addColados" style="align-self:flex-start">Adicionar ao banco</button></div></details>' +
       '<div id="d-intel">' + intelHtml() + '</div>' +
       '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">Origem<select class="inp" id="d-origem">' + ORIGENS.map((o) => '<option' + (o === 'Lista' ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></label><label class="campo cresce">Empreendimento (se o lead não tiver)<input class="inp" id="d-emp"></label></div>' +
@@ -1077,13 +1077,26 @@
       '<div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn pri">Salvar</button></div></form>';
   }
 
+  function cartaoReset() {
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:10px;border-color:#E5B4AE"><h2>Resetar o sistema</h2><div class="small muted">Só a conta mestre vê esta área. O reset apaga dados de verdade e não pode ser desfeito.</div>' +
+      '<div class="linha" style="gap:10px;flex-wrap:wrap"><button type="button" class="btn" data-a="abrirReset" data-k="operacao">Zerar a operação e manter a equipe</button><button type="button" class="btn perigo" data-a="abrirReset" data-k="tudo">Zerar tudo do zero</button></div></div>';
+  }
+  function janelaReset(modo) {
+    const tudo = modo === 'tudo';
+    return () => '<form class="janela" role="dialog" aria-label="Resetar o sistema" data-sub="resetar" data-k="' + modo + '"><h2>' + (tudo ? 'Zerar tudo do zero' : 'Zerar a operação') + '</h2>' +
+      '<div class="aviso erro" style="margin:0">' + (tudo ? 'Apaga todos os clientes, anotações, agenda, tarefas, registros, análises, pontos e o banco de leads, <b>exclui os acessos de todos os corretores e gestores</b> (fica só a sua conta mestre) e volta as etapas e metas ao padrão.' : 'Apaga todos os clientes, anotações, agenda, tarefas, registros, análises, pontos e o banco de leads. <b>Os acessos da equipe continuam</b>: todos entram com o mesmo usuário e senha.') + '</div>' +
+      '<div class="small">Isso não pode ser desfeito. Se tiver dúvida, faça antes uma cópia das informações importantes.</div>' +
+      '<label class="campo">Para confirmar, digite RESETAR<input class="inp" id="rs-conf" autocomplete="off" placeholder="RESETAR"></label>' +
+      '<div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn perigo">' + (tudo ? 'Zerar tudo' : 'Zerar a operação') + '</button></div></form>';
+  }
+
   // ---------- CONFIG ----------
   function pgConfig() {
     const p = lerTema();
     const op = (v, t, d) => '<button type="button" role="radio" aria-checked="' + (p === v) + '" data-a="setTema" data-k="' + v + '" class="cartao" style="flex:1 1 180px;text-align:left;padding:16px;border:' + (p === v ? '2px solid var(--accent)' : '1px solid var(--line2)') + ';display:flex;flex-direction:column;gap:4px;color:var(--txt)"><b>' + t + '</b><span class="small muted">' + d + '</span></button>';
     return '<h1>Configurações</h1><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Foto de perfil</h2><div class="linha" style="gap:16px">' + avatar(S.eu, 84) + '<div style="display:flex;flex-direction:column;gap:8px"><label class="btn pri" style="align-self:flex-start">Escolher foto<input type="file" accept="image/*" class="sr" data-ch="foto" data-id="' + S.eu.id + '"></label>' + (S.eu.foto ? '<button type="button" class="btn lnk perigo" data-a="tirarFoto" data-id="' + S.eu.id + '" style="align-self:flex-start;padding:0">Tirar foto</button>' : '') + '<span class="small muted">A foto aparece no menu, no painel e no ranking.</span></div></div></div><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2 id="t-ap">Aparência</h2><div class="small muted">A escolha fica salva neste aparelho.</div><div role="radiogroup" aria-labelledby="t-ap" class="linha">' + op('light', 'Claro', 'Fundo branco-gelo e letras azuis.') + op('dark', 'Escuro', 'Fundo azul-marinho, bom para a noite.') + op('auto', 'Automático', 'Segue o modo do aparelho.') + '</div></div>' +
       '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;max-width:560px" data-sub="minhaSenha"><h2>Trocar minha senha</h2><label class="campo">Nova senha (mínimo 8 caracteres)<input class="inp" type="password" id="c-senha" autocomplete="new-password" minlength="8" required></label><label class="campo">Repita a nova senha<input class="inp" type="password" id="c-senha2" autocomplete="new-password" minlength="8" required></label><button type="submit" class="btn pri" style="align-self:flex-start">Salvar nova senha</button></form>' +
-      (pode('integracao') ? cartaoBot() : '') +
+      (pode('integracao') ? cartaoBot() : '') + (ehMestre() && ehGestor() ? cartaoReset() : '') +
       '<div class="cartao pad"><h2>Conta</h2><div class="muted" style="margin-top:6px">' + esc(S.eu.nome) + ' · usuário <span class="mono">' + esc(S.eu.usuario) + '</span> · ' + (ehGestor() ? 'Gestor' : 'Corretor') + '</div><button type="button" class="btn" data-a="sair" style="margin-top:12px">Sair do sistema</button></div>';
   }
 
@@ -1235,6 +1248,7 @@
     },
 
     verLista: () => { S.verLista = true; render(); },
+    abrirReset: (el) => { S.modal = janelaReset(el.dataset.k); render(); },
     poderes: (el) => { const p = perfil(el.dataset.id); if (p) { S.modal = janelaPoderes(p); render(); } },
     comunicarCliente: (el) => { S.ptCliente = +el.dataset.id; S.sel = null; location.hash = '#/pontos'; render(); },
     ptAprovar: async (el) => {
@@ -1295,13 +1309,15 @@
     trocarCorretor: async (el) => { const p = perfil(el.value); try { await atualizarCliente(S.sel, { corretor_id: el.value }, 'Cliente passado para ' + (p ? p.nome : '') + '.'); render(); } catch (e) { toast(msgErro(e), true); } },
     retorno: async (el) => { try { await atualizarCliente(S.sel, { retorno_em: el.value || null }, el.value ? 'Retorno marcado para ' + fmtD(dataDe(el.value)) + '.' : 'Retorno retirado.'); render(); } catch (e) { toast(msgErro(e), true); } },
     limite: async (el) => { const p = perfil(el.dataset.id); const v = Math.max(0, Math.min(500, parseInt(el.value, 10) || 0)); try { ok(await sb.rpc('ajustar_corretor', { p_id: p.id, p_recebe: p.recebe_contatos, p_limite: v })); p.limite_dia = v; toast('Limite de ' + p.nome.split(' ')[0] + ': ' + v + ' por dia.'); } catch (e) { toast(msgErro(e), true); } },
+    csvTrocar: (el) => { const f = el.files && el.files[0]; if (!f) return; const n = contatosBanco().length; if (!confirm('Substituir a lista? Os ' + n + ' contatos que ainda estão no banco serão apagados e entram os da planilha nova. Os já distribuídos continuam com os corretores.')) { el.value = ''; return; } S.trocarLista = true; CH.csv(el); },
     csv: async (el) => {
       const f = el.files && el.files[0]; el.value = ''; if (!f) return;
       const nomeArq = f.name.toLowerCase();
       const aplicar = (lista) => {
         if (!lista.length) { toast('Não encontrei contatos nessa planilha. Confira se há colunas de nome e telefone.', true); return; }
-        toast('Enviando ' + lista.length + ' contatos para o banco de leads…');
-        adicionarAoBanco(lista, val('d-origem') || 'Lista').then((r) => { S.sd = null; S.dist = { msg: r.novos + ' contato(s) entraram no banco de leads.' + (r.repetidos ? ' ' + r.repetidos + ' já estavam no banco.' : '') + (r.noSistema ? ' ' + r.noSistema + ' já são clientes no sistema.' : '') }; render(); }).catch((e) => toast(/leads_fila|exist|relation/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para o banco de leads.' : msgErro(e), true));
+        const trocar = S.trocarLista; S.trocarLista = false;
+        toast((trocar ? 'Substituindo a lista: ' : 'Enviando ') + lista.length + ' contatos para o banco de leads…');
+        (trocar ? Promise.resolve().then(async () => { const rr = await sb.from('leads_fila').delete().eq('status', 'aguardando').eq('destino', 'banco'); if (rr.error) throw rr.error; }) : Promise.resolve()).then(() => adicionarAoBanco(lista, val('d-origem') || 'Lista')).then((r) => { S.sd = null; S.dist = { msg: (trocar ? 'Lista substituída. ' : '') + r.novos + ' contato(s) entraram no banco de leads.' + (r.repetidos ? ' ' + r.repetidos + ' estavam repetidos.' : '') + (r.noSistema ? ' ' + r.noSistema + ' já são clientes no sistema (ficaram de fora).' : '') }; render(); }).catch((e) => toast(/leads_fila|exist|relation/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para o banco de leads.' : msgErro(e), true));
       };
       try {
         const buf = await f.arrayBuffer(); const b = new Uint8Array(buf.slice(0, 8));
@@ -1413,6 +1429,10 @@
       if (!txt) { toast('Escreva o compromisso.', true); return; }
       const titulo = txt.charAt(0).toUpperCase() + txt.slice(1);
       try { const r = await sb.from('compromissos').insert({ titulo, quando: quando.toISOString(), corretor_id: ehGestor() && val('n-comp-cor') ? val('n-comp-cor') : S.eu.id }).select().single(); S.compromissos.push(ok(r)); S.compromissos.sort((a, b) => (a.quando < b.quando ? -1 : 1)); { const cal = CAL(); cal.dia = isoDe(quando); cal.mes = cal.dia.slice(0, 7); } render(); document.getElementById('n-comp').value = ''; toast('Anotado: ' + SEM[quando.getDay()] + ', ' + quando.getDate() + ' de ' + MES[quando.getMonth()] + ', às ' + fmtH(quando) + '.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    resetar: async (form) => {
+      if (val('rs-conf').trim() !== 'RESETAR') { toast('Digite RESETAR, em letras maiúsculas, para confirmar.', true); return; }
+      try { const r = await sb.rpc('resetar_sistema', { p_modo: form.dataset.k, p_confirmacao: 'RESETAR' }); ok(r); S.modal = null; S.fila = []; S.filaOk = false; await carregarTudo(); render(); toast(r.data); } catch (e) { toast(msgErro(e), true); }
     },
     comunicar: async () => {
       const tipo = val('pt-tipo'); const cli = val('pt-cli'); const desc = val('pt-desc').trim();

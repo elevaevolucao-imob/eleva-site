@@ -684,6 +684,37 @@ end $$;
 revoke all on function public.distribuir_leads(jsonb, text), public.programar_leads(bigint[], timestamptz[]) from public, anon;
 grant execute on function public.distribuir_leads(jsonb, text), public.programar_leads(bigint[], timestamptz[]) to authenticated;
 
+-- Reset do sistema (só a conta mestre): zera a operação mantendo a equipe, ou zera tudo
+create or replace function public.resetar_sistema(p_modo text, p_confirmacao text)
+returns text language plpgsql security definer set search_path = public as $$
+begin
+  if not public.eh_mestre() then raise exception 'Só a conta mestre pode resetar o sistema.'; end if;
+  if p_confirmacao is distinct from 'RESETAR' then raise exception 'Digite RESETAR para confirmar.'; end if;
+  if p_modo not in ('operacao', 'tudo') then raise exception 'Modo inválido.'; end if;
+  delete from public.leads_fila where true;
+  delete from public.pontos where true;
+  delete from public.notas where true;
+  delete from public.clientes where true;
+  delete from public.compromissos where true;
+  delete from public.tarefas where true;
+  delete from public.registros where true;
+  delete from public.analises where true;
+  delete from public.lote_pendente where true;
+  if p_modo = 'tudo' then
+    delete from auth.users where id in (select id from public.perfis where not mestre);
+    delete from public.etapas where true;
+    insert into public.etapas (nome, cor, ordem, prazo_dias, tipo) values
+      ('Novo', '#8791A5', 0, 0, 'novo'), ('1ª tentativa', '#4A86C5', 1, 1, 'normal'), ('Em conversa', '#2FA39A', 2, 1, 'normal'),
+      ('Documentação enviada', '#D9A32B', 3, 3, 'normal'), ('Aprovado', '#6AAE3F', 4, 1, 'normal'), ('Visita agendada', '#E27A3B', 5, 0, 'normal'),
+      ('Concluído', '#1F8A52', 90, null, 'concluido'), ('Encerrado', '#C0574B', 99, null, 'encerrado');
+    update public.config_eleva set meta_docs_semana = 12, meta_visitas_semana = 4, max_puxar_dia = 10 where id = 1;
+    return 'Sistema zerado. Ficou só a conta mestre.';
+  end if;
+  return 'Operação zerada. A equipe e os acessos foram mantidos.';
+end $$;
+revoke all on function public.resetar_sistema(text, text) from public, anon;
+grant execute on function public.resetar_sistema(text, text) to authenticated;
+
 -- relógio do servidor: a cada 5 minutos solta os leads programados (se o Supabase permitir o agendador)
 do $$
 begin

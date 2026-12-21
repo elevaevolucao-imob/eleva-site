@@ -53,6 +53,7 @@ def _db(eu: str) -> dict:
         "registros": [], "notas": [{"id": 1, "cliente_id": 10, "autor_id": CORRETOR, "texto": VENENO, "auto": False, "criado_em": agora}],
         "pontos": [{"id": 1, "corretor_id": CORRETOR, "tipo": "visita", "pontos": 3, "descricao": VENENO, "status": "pendente", "criado_em": agora}],
         "config_eleva": [{"id": 1, "meta_docs_semana": 12, "meta_visitas_semana": 4, "max_puxar_dia": 10}],
+        "pontos_valores": [{"id": "visita_realizada", "pontos": 7}],
         "lote_pendente": [], "leads_fila": [],
         "rpc": {"tem_gestor": True, "ranking_equipe": [{"id": CORRETOR, "nome": VENENO, "foto": None, "pts": 3}],
                 "listar_banco": [{"id": 1, "nome": VENENO, "telefone": "•••••-7777", "empreendimento": VENENO, "data_contato": None,
@@ -138,6 +139,44 @@ def test_registro_de_auditoria_aparece_para_o_mestre(navegador, servidor):
     pg.wait_for_selector("text=Registro de auditoria")
     pg.wait_for_timeout(300)
     assert pg.locator("table.t >> text=Apagou cliente").count() == 1
+    _limpo(pg, erros)
+    ctx.close()
+
+
+def test_motivo_escolhido_calcula_os_pontos(navegador, servidor):
+    ctx, pg, erros = _abrir(navegador, servidor, MESTRE, "#/pontos")
+    gravou = lambda: pg.evaluate("window.__gravacoes.filter((g) => g[1] === 'pontos').map((g) => g[2])")
+    pg.select_option("#aj-cor", CORRETOR)
+    pg.select_option("#aj-tipo", "venda")
+    assert pg.input_value("#aj-pts") == "10"
+    pg.select_option("#aj-tipo", "visita_realizada")
+    assert pg.input_value("#aj-pts") == "7", "não usou o valor configurado"
+    pg.click("form[data-sub='ajustarPontos'] button[type='submit']")
+    pg.wait_for_timeout(300)
+    assert gravou()[-1] == {"corretor_id": CORRETOR, "tipo": "visita_realizada", "pontos": 7, "descricao": None, "status": "aprovado"}
+    # "Outra ação" exige escrever o motivo; retirar grava negativo
+    pg.select_option("#aj-op", "tirar")
+    pg.select_option("#aj-tipo", "outro")
+    pg.click("form[data-sub='ajustarPontos'] button[type='submit']")
+    pg.wait_for_timeout(200)
+    assert len(gravou()) == 1
+    pg.fill("#aj-mot", "Faltou ao plantão")
+    pg.click("form[data-sub='ajustarPontos'] button[type='submit']")
+    pg.wait_for_timeout(300)
+    assert gravou()[-1]["pontos"] == -1 and gravou()[-1]["descricao"] == "Faltou ao plantão"
+    _limpo(pg, erros)
+    ctx.close()
+
+
+def test_gestor_configura_o_valor_dos_pontos(navegador, servidor):
+    ctx, pg, erros = _abrir(navegador, servidor, MESTRE, "#/pontos")
+    pg.click("[data-a='editarValores']")
+    pg.fill("#vl-venda", "20")
+    pg.click("form[data-sub='salvarValores'] button[type='submit']")
+    pg.wait_for_timeout(300)
+    assert {"id": "venda", "pontos": 20} in pg.evaluate("window.__gravacoes.filter((g) => g[1] === 'pontos_valores')[0][2]")
+    pg.select_option("#aj-tipo", "venda")
+    assert pg.input_value("#aj-pts") == "20"
     _limpo(pg, erros)
     ctx.close()
 

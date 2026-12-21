@@ -99,7 +99,7 @@ begin
     end if;
   end loop;
   -- tabelas de configuração: toda mudança fica registrada
-  foreach t in array array['etapas', 'config_eleva', 'integracoes', 'integracao_email'] loop
+  foreach t in array array['etapas', 'config_eleva', 'pontos_valores', 'integracoes', 'integracao_email'] loop
     if to_regclass('public.' || t) is not null then
       execute format('drop trigger if exists %1$s_aud on public.%1$s', t);
       execute format('create trigger %1$s_aud after insert or update or delete on public.%1$s for each row execute function public._auditar_linha()', t);

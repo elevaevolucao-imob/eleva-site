@@ -11,7 +11,7 @@ import pytest
 from conftest import TOKEN_BOT, TOKEN_EMAIL, ESTRANHO
 
 TABELAS = ["perfis", "etapas", "clientes", "notas", "compromissos", "tarefas", "registros", "analises",
-           "lote_pendente", "pontos", "integracoes", "integracao_email", "config_eleva", "leads_fila", "auditoria",
+           "lote_pendente", "pontos", "pontos_valores", "integracoes", "integracao_email", "config_eleva", "leads_fila", "auditoria",
            "_restricoes_puladas"]
 ENDPOINTS_PUBLICOS = {"receber_botconversa", "receber_analise"}
 
@@ -536,6 +536,20 @@ class TestDiaADia:
         with como("gestor") as s:
             s.cur.execute("insert into public.pontos (corretor_id, tipo, pontos) values (%s, 'visita', 3)", (ids["bruno"],))
             assert s.linhas("update public.pontos set status = 'aprovado' where corretor_id = %s", (ids["bruno"],)) == 1
+
+    def test_gestor_muda_o_valor_das_acoes_e_fica_registrado(self, como):
+        with como("gestor") as s:
+            s.cur.execute("insert into public.pontos_valores (id, pontos) values ('venda', 25), ('visita_agendada', 4) "
+                          "on conflict (id) do update set pontos = excluded.pontos")
+            assert s.um("select pontos from public.pontos_valores where id = 'venda'") == 25
+        with como("bruno") as s:
+            assert len(s.todos("select * from public.pontos_valores")) == 6
+
+    @pytest.mark.parametrize("quem", ["bruno", "limitada"])
+    def test_sem_o_poder_nao_muda_o_valor_das_acoes(self, como, quem):
+        with como(quem) as s:
+            assert s.linhas("update public.pontos_valores set pontos = 999 where id = 'venda'") == 0
+            assert s.erro("insert into public.pontos_valores (id, pontos) values ('nova', 999)")
 
     def test_ranking_aparece(self, como):
         with como("bruno") as s:

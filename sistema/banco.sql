@@ -407,6 +407,24 @@ end $$;
 drop trigger if exists pontos_regras on public.pontos;
 create trigger pontos_regras before insert or update on public.pontos for each row execute function public.pontos_regras();
 
+-- Quanto vale cada ação do ranking (o gestor com o poder "pontos" muda na tela Pontuação)
+create table if not exists public.pontos_valores (
+  id text primary key check (length(id) between 1 and 60),
+  pontos int not null check (pontos between 0 and 1000)
+);
+insert into public.pontos_valores (id, pontos) values
+  ('visita_agendada', 3), ('visita_realizada', 5), ('analise', 2), ('documentos', 3), ('venda', 10), ('outro', 1)
+  on conflict (id) do nothing;
+alter table public.pontos_valores enable row level security;
+revoke all on public.pontos_valores from anon, authenticated;
+drop policy if exists pontos_valores_ler on public.pontos_valores;
+create policy pontos_valores_ler on public.pontos_valores for select to authenticated using (public.eh_ativo());
+drop policy if exists pontos_valores_criar on public.pontos_valores;
+create policy pontos_valores_criar on public.pontos_valores for insert to authenticated with check (public.pode('pontos'));
+drop policy if exists pontos_valores_mudar on public.pontos_valores;
+create policy pontos_valores_mudar on public.pontos_valores for update to authenticated using (public.pode('pontos')) with check (public.pode('pontos'));
+grant select, insert, update on public.pontos_valores to authenticated;
+
 create or replace function public.ranking_equipe(p_ini date, p_fim date)
 returns table(id uuid, nome text, foto text, pts int)
 language sql stable security definer set search_path = public as $$
@@ -740,6 +758,7 @@ begin
       ('Documentação enviada', '#D9A32B', 3, 3, 'normal'), ('Aprovado', '#6AAE3F', 4, 1, 'normal'), ('Visita agendada', '#E27A3B', 5, 0, 'normal'),
       ('Concluído', '#1F8A52', 90, null, 'concluido'), ('Encerrado', '#C0574B', 99, null, 'encerrado');
     update public.config_eleva set meta_docs_semana = 12, meta_visitas_semana = 4, max_puxar_dia = 10 where id = 1;
+    delete from public.pontos_valores where true;  -- sem linha, a tela usa o valor padrão
     return 'Sistema zerado. Ficou só a conta mestre.';
   end if;
   return 'Operação zerada. A equipe e os acessos foram mantidos.';
@@ -943,7 +962,7 @@ begin
     end if;
   end loop;
   -- tabelas de configuração: toda mudança fica registrada
-  foreach t in array array['etapas', 'config_eleva', 'integracoes', 'integracao_email'] loop
+  foreach t in array array['etapas', 'config_eleva', 'pontos_valores', 'integracoes', 'integracao_email'] loop
     if to_regclass('public.' || t) is not null then
       execute format('drop trigger if exists %1$s_aud on public.%1$s', t);
       execute format('create trigger %1$s_aud after insert or update or delete on public.%1$s for each row execute function public._auditar_linha()', t);

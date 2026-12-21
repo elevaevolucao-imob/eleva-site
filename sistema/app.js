@@ -157,6 +157,8 @@
   const pode = (k) => ehGestor() && !!(S.eu.mestre || (S.eu.permissoes || []).indexOf(k) >= 0);
   const PODERES = [['painel', 'Painel da equipe', 'Vê os números e a tabela da equipe na tela principal'], ['clientes', 'Clientes de todos', 'Vê e mexe nos clientes de todos os corretores, passa para outro, exclui'], ['distribuir', 'Distribuir contatos', 'Carrega listas e distribui pela roleta ou manualmente'], ['analises', 'Análises de todos', 'Vê as análises de crédito da equipe inteira'], ['agenda', 'Agenda da equipe', 'Vê a agenda de todos e cria compromissos gerais'], ['etapas', 'Etapas do funil', 'Cria, muda e apaga etapas'], ['pontos', 'Pontuação', 'Aprova comunicações e dá ou retira pontos do ranking'], ['acessos', 'Acessos dos corretores', 'Cria acessos, gera senha, bloqueia e exclui corretores'], ['integracao', 'Integração BotConversa', 'Vê a chave e os dados da integração'], ['corretor', 'Modo corretor', 'Pode alternar para a visão de corretor e atender os próprios clientes']];
   const TPT = { visita_agendada: ['Agendou visita', 3], visita_realizada: ['Realizou visita', 5], analise: ['Enviou análise de crédito', 2], documentos: ['Completou a documentação', 3], venda: ['Fechou venda', 10], outro: ['Outra ação', 1], ajuste: ['Ajuste do gestor', 0] };
+  const ACOES_PT = Object.keys(TPT).filter((k) => k !== 'ajuste');
+  const ptsDe = (k) => (S.ptVal && S.ptVal[k] != null ? S.ptVal[k] : TPT[k][1]);
   const atendeContatos = (p) => p.papel === 'corretor' || p.papel === 'gestor';
   const etapasOrd = () => S.etapas.slice().sort((a, b) => a.ordem - b.ordem || a.id - b.id);
   const etapa = (id) => S.etapas.find((e) => e.id === id) || null;
@@ -196,6 +198,7 @@
     await carregarBanco();
     if (pode('distribuir') && rota() === 'distribuir') await carregarFila();
     try { const rp = await sb.from('pontos').select('*').gte('criado_em', desde).order('criado_em', { ascending: false }).limit(3000); S.pontos = rp.error ? [] : (rp.data || []); } catch (e) { S.pontos = []; }
+    try { const rv = await sb.from('pontos_valores').select('id,pontos'); S.ptVal = {}; if (!rv.error) (rv.data || []).forEach((x) => { S.ptVal[x.id] = x.pontos; }); } catch (e) { S.ptVal = {}; }
     const eu = S.perfis.find((p) => p.id === S.sessao.user.id);
     if (eu) S.eu = eu;
     await carregarRanking();
@@ -1069,11 +1072,38 @@
   const stPt = (x) => x.status === 'aprovado' ? '<span class="chip" style="background:var(--okBg);color:var(--ok)">Aprovado</span>' : x.status === 'recusado' ? '<span class="chip" style="background:var(--redBg);color:var(--red)">Recusado</span>' : '<span class="chip" style="background:var(--warnBg);color:var(--warn)">Aguardando o gestor</span>';
   const nomeTipo = (t) => (TPT[t] ? TPT[t][0] : t);
   const nomeCli = (id) => { const c = id && S.clientes.find((x) => x.id === id); return c ? c.nome : ''; };
+  const ajResumo = () => {
+    const a = S.aj || {}; const n = parseInt(a.pts, 10);
+    if (!a.tipo) return 'Escolha o motivo e os pontos aparecem sozinhos.';
+    if (isNaN(n) || n < 1) return 'Informe quantos pontos.';
+    return (a.op === 'tirar' ? 'Vai retirar ' : 'Vai dar ') + n + (n === 1 ? ' ponto' : ' pontos') + (a.op === 'tirar' ? ' de ' : ' para ') + nomeDe(a.cor) + '.';
+  };
+  const ajMotivoTxt = (t) => (t === 'outro' ? 'Qual foi o motivo?' : 'Detalhes (opcional)');
+  function formAjuste(cors) {
+    const a = S.aj = S.aj || {}; if (!cors.some((p) => p.id === a.cor)) a.cor = cors.length ? cors[0].id : '';
+    return '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="ajustarPontos"><div class="linha" style="gap:10px"><h2 class="cresce">Dar ou retirar pontos</h2><button type="button" class="btn peq" data-a="editarValores">Configurar valores</button></div>' +
+      '<div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="flex:1 1 180px">Corretor<select class="inp" id="aj-cor" data-ch="ajMudou">' + cors.map((p) => '<option value="' + p.id + '"' + (a.cor === p.id ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label>' +
+      '<label class="campo" style="flex:0 1 150px">O que fazer<select class="inp" id="aj-op" data-ch="ajMudou"><option value="dar">Dar pontos</option><option value="tirar"' + (a.op === 'tirar' ? ' selected' : '') + '>Retirar pontos</option></select></label></div>' +
+      '<div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="flex:1 1 220px">Motivo<select class="inp" id="aj-tipo" data-ch="ajTipo" required><option value="">Selecione o motivo</option>' + ACOES_PT.map((k) => '<option value="' + k + '"' + (a.tipo === k ? ' selected' : '') + '>' + TPT[k][0] + ' (' + ptsDe(k) + ' pt' + (ptsDe(k) === 1 ? '' : 's') + ')</option>').join('') + '</select></label>' +
+      '<label class="campo" style="flex:0 1 110px">Pontos<input class="inp" type="number" id="aj-pts" min="1" max="1000" data-in="ajMudou" value="' + esc(a.pts == null ? '' : a.pts) + '" required></label></div>' +
+      '<label class="campo"><span id="aj-mot-txt">' + esc(ajMotivoTxt(a.tipo)) + '</span><input class="inp" id="aj-mot" maxlength="300" data-in="ajMudou" value="' + esc(a.det || '') + '"></label>' +
+      '<div class="small muted" id="aj-resumo" role="status">' + esc(ajResumo()) + '</div><button type="submit" class="btn pri" style="align-self:flex-start">Lançar</button></form>';
+  }
+  function ajMudou() {
+    const a = S.aj = S.aj || {}; a.cor = val('aj-cor'); a.op = val('aj-op'); a.tipo = val('aj-tipo'); a.pts = val('aj-pts'); a.det = val('aj-mot');
+    const r = document.getElementById('aj-resumo'); if (r) r.textContent = ajResumo();
+    const t = document.getElementById('aj-mot-txt'); if (t) t.textContent = ajMotivoTxt(a.tipo);
+  }
+  function janelaValores() {
+    return () => '<form class="janela" role="dialog" aria-label="Valor de cada ação" data-sub="salvarValores"><h2>Quantos pontos vale cada ação</h2><div class="small muted">O valor novo vale para os próximos lançamentos. Pontos já lançados não mudam.</div>' +
+      ACOES_PT.map((k) => '<label class="linha" style="gap:12px;flex-wrap:nowrap"><span class="cresce">' + TPT[k][0] + '</span><input class="inp" type="number" min="0" max="1000" required id="vl-' + k + '" value="' + ptsDe(k) + '" style="width:100px"></label>').join('') +
+      '<div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn pri">Salvar</button></div></form>';
+  }
   function pgPontos() {
     const lista = S.pontos || []; const iv = intervalo('mes');
     const doMes = (x) => noIntervalo(x.criado_em, iv);
     const somaDe = (id) => lista.filter((x) => x.corretor_id === id && x.status === 'aprovado' && doMes(x)).reduce((t, x) => t + x.pontos, 0);
-    const optTipos = Object.keys(TPT).filter((k) => k !== 'ajuste').map((k) => '<option value="' + k + '">' + TPT[k][0] + ' (' + TPT[k][1] + ' pt' + (TPT[k][1] === 1 ? '' : 's') + ')</option>').join('');
+    const optTipos = ACOES_PT.map((k) => '<option value="' + k + '">' + TPT[k][0] + ' (' + ptsDe(k) + ' pt' + (ptsDe(k) === 1 ? '' : 's') + ')</option>').join('');
     const meusCli = S.clientes.filter((c) => c.corretor_id === S.eu.id).slice(0, 400);
     const formComunicar = '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="comunicar"><h2>Comunicar ação ao gestor</h2><div class="small muted">Conte o que você fez. Quando o gestor aprovar, os pontos entram no ranking.</div>' +
       '<div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="flex:1 1 220px">O que você fez<select class="inp" id="pt-tipo">' + optTipos + '</select></label>' +
@@ -1086,7 +1116,7 @@
       return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Pontuação</h1><div class="muted small">Seus pontos do mês: <b style="color:var(--ink);font-size:16px">' + somaDe(S.eu.id) + '</b>. Só contam as ações aprovadas pelo gestor.</div></div>' + formComunicar +
         '<div class="cartao"><div class="pad" style="padding:14px 18px;border-bottom:1px solid var(--line)"><h2>Minhas comunicações</h2></div><div class="tab-wrap"><table class="t"><thead><tr><th scope="col">Quando</th><th scope="col">Ação</th><th scope="col" class="num">Pontos</th><th scope="col">Situação</th></tr></thead><tbody>' +
         (meus.length ? meus.map((x) => linhaHist(x, false)).join('') : '<tr><td colspan="4" class="muted">Você ainda não comunicou nenhuma ação.</td></tr>') + '</tbody></table></div></div>' +
-        '<div class="cartao pad"><h2>Quanto vale cada ação</h2><div class="dados" style="margin-top:8px">' + Object.keys(TPT).filter((k) => k !== 'ajuste').map((k) => '<div><span>' + TPT[k][0] + '</span><b>' + TPT[k][1] + ' pt' + (TPT[k][1] === 1 ? '' : 's') + '</b></div>').join('') + '</div><div class="small muted" style="margin-top:8px">O gestor pode ajustar o valor na aprovação.</div></div>';
+        '<div class="cartao pad"><h2>Quanto vale cada ação</h2><div class="dados" style="margin-top:8px">' + ACOES_PT.map((k) => '<div><span>' + TPT[k][0] + '</span><b>' + ptsDe(k) + ' pt' + (ptsDe(k) === 1 ? '' : 's') + '</b></div>').join('') + '</div><div class="small muted" style="margin-top:8px">O gestor pode ajustar o valor na aprovação.</div></div>';
     }
     const pend = lista.filter((x) => x.status === 'pendente');
     const cors = S.perfis.filter((p) => p.ativo && (p.id !== S.eu.id || ehMestre()));
@@ -1097,7 +1127,7 @@
       (pend.length ? pend.map((x) => { const meu = x.corretor_id === S.eu.id && !ehMestre(); return '<div class="item" style="flex-wrap:wrap;gap:10px;align-items:center"><div class="cresce" style="min-width:220px"><b>' + esc(nomeDe(x.corretor_id)) + '</b> · ' + esc(nomeTipo(x.tipo)) + '<div class="small muted">' + fmtDH(x.criado_em) + (nomeCli(x.cliente_id) ? ' · Cliente: ' + esc(nomeCli(x.cliente_id)) : '') + (x.descricao ? ' · ' + esc(x.descricao) : '') + '</div></div>' +
         (meu ? '<span class="small muted">Outro gestor aprova as suas.</span>' : '<label class="linha small muted" style="gap:6px">Pontos<input class="inp" type="number" min="-1000" max="1000" value="' + x.pontos + '" id="pt-val-' + x.id + '" style="width:80px;height:38px"></label><input class="inp" id="pt-mot-' + x.id + '" placeholder="Motivo (se recusar)" style="width:200px;height:38px"><button type="button" class="btn peq pri" data-a="ptAprovar" data-id="' + x.id + '">Aprovar</button><button type="button" class="btn peq perigo" data-a="ptRecusar" data-id="' + x.id + '">Recusar</button>') + '</div>'; }).join('')
         : '<div class="vazio">Nenhuma comunicação aguardando. Tudo em dia.</div>') + '</div></div>' +
-      '<div class="dupla"><form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="ajustarPontos"><h2>Dar ou retirar pontos</h2><div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="flex:1 1 200px">Corretor<select class="inp" id="aj-cor">' + cors.map((p) => '<option value="' + p.id + '">' + esc(p.nome) + '</option>').join('') + '</select></label><label class="campo" style="flex:0 1 130px">Pontos<input class="inp" type="number" id="aj-pts" min="-1000" max="1000" placeholder="Ex.: 5 ou -3" required></label></div><label class="campo">Motivo<input class="inp" id="aj-mot" maxlength="300" placeholder="Ex.: bônus pela venda em equipe" required></label><div class="small muted">Use número negativo para retirar pontos.</div><button type="submit" class="btn pri" style="align-self:flex-start">Lançar</button></form>' +
+      '<div class="dupla">' + formAjuste(cors) + '' +
       '<div class="cartao"><div class="pad" style="padding:14px 18px;border-bottom:1px solid var(--line)"><h2>Pontos do mês</h2></div><div class="lista">' + S.perfis.filter((p) => p.ativo).map((p) => ({ p, t: somaDe(p.id) })).sort((a, b) => b.t - a.t).map((o) => '<div class="item">' + avatar(o.p, 30) + '<span class="cresce">' + esc(o.p.nome) + selo() + '</span><b>' + o.t + ' pts</b></div>').join('') + '</div></div></div>' +
       '<div class="cartao"><div class="linha" style="padding:12px 16px;border-bottom:1px solid var(--line);gap:10px"><h2 class="cresce">Histórico</h2><label class="linha small muted" style="gap:8px">Corretor<select class="inp" data-ch="ptFiltro" style="width:auto;height:38px"><option value="">Todos</option>' + S.perfis.map((p) => '<option value="' + p.id + '"' + (f === p.id ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label></div><div class="tab-wrap"><table class="t" style="min-width:720px"><thead><tr><th scope="col">Quando</th><th scope="col">Corretor</th><th scope="col">Ação</th><th scope="col" class="num">Pontos</th><th scope="col">Situação</th><th scope="col"></th></tr></thead><tbody>' +
       (hist.length ? hist.map((x) => linhaHist(x, true)).join('') : '<tr><td colspan="6" class="muted">Nada ainda.</td></tr>') + '</tbody></table></div></div>' +
@@ -1138,7 +1168,7 @@
 
   // ---------- registro de auditoria (só a conta mestre) ----------
   const ACAO_TXT = { INSERT: 'Criou', UPDATE: 'Alterou', DELETE: 'Apagou', ENTROU: 'Entrou no sistema', 'VIU CHAVE': 'Viu a chave da integração', 'TROCOU CHAVE': 'Trocou a chave da integração' };
-  const TAB_TXT = { clientes: 'cliente', notas: 'anotação', analises: 'análise', compromissos: 'compromisso', pontos: 'pontuação', tarefas: 'tarefa', registros: 'registro do dia', perfis: 'acesso', etapas: 'etapa', config_eleva: 'metas', integracoes: '(BotConversa)', integracao_email: '(e-mail)', leads_fila: 'banco de leads', botconversa: '(BotConversa)', email: '(e-mail)' };
+  const TAB_TXT = { clientes: 'cliente', notas: 'anotação', analises: 'análise', compromissos: 'compromisso', pontos: 'pontuação', tarefas: 'tarefa', registros: 'registro do dia', perfis: 'acesso', etapas: 'etapa', config_eleva: 'metas', pontos_valores: 'valor dos pontos', integracoes: '(BotConversa)', integracao_email: '(e-mail)', leads_fila: 'banco de leads', botconversa: '(BotConversa)', email: '(e-mail)' };
   const audVal = (v) => {
     if (v == null) return '—';
     if (typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(v)) { const p = perfil(v); return p ? p.nome.split(' ')[0] : 'pessoa excluída'; }
@@ -1338,6 +1368,7 @@
       const id = +el.dataset.id; const x = S.pontos.find((y) => y.id === id); if (!x) return; if (!confirm('Retirar os ' + x.pontos + ' pontos de ' + nomeDe(x.corretor_id) + '?')) return;
       try { const r = ok(await sb.from('pontos').update({ status: 'recusado', motivo: 'Pontos retirados pelo gestor' }).eq('id', id).select().single()); Object.assign(x, r); await carregarRanking(); render(); toast('Pontos retirados.'); } catch (e) { toast(msgErro(e), true); }
     },
+    editarValores: () => { S.modal = janelaValores(); render(); },
     editarMetas: () => { S.modal = janelaMetas(); render(); },
     calMes: (el) => { const cal = CAL(); const [y, m] = cal.mes.split('-').map(Number); const d = new Date(y, m - 1 + (+el.dataset.k), 1); cal.mes = isoDe(d).slice(0, 7); cal.dia = cal.mes === hoje().slice(0, 7) ? hoje() : isoDe(d); render(); },
     calHoje: () => { const cal = CAL(); cal.mes = hoje().slice(0, 7); cal.dia = hoje(); render(); },
@@ -1374,6 +1405,8 @@
   };
 
   const CH = {
+    ajMudou: () => ajMudou(),
+    ajTipo: (el) => { const p = document.getElementById('aj-pts'); if (p) p.value = TPT[el.value] ? ptsDe(el.value) : ''; ajMudou(); },
     per: async (el) => { S.f.per = el.value; render(); await carregarRanking(); render(); },
     anPer: (el) => { S.f.anPer = el.value; render(); },
     anCorretor: (el) => { S.f.anCorretor = el.value; render(); },
@@ -1448,6 +1481,7 @@
     prazoEtapa: async (el) => { const v = el.value === '' ? null : Math.max(0, Math.min(60, parseInt(el.value, 10) || 0)); try { ok(await sb.from('etapas').update({ prazo_dias: v }).eq('id', +el.dataset.id)); etapa(+el.dataset.id).prazo_dias = v; } catch (e) { toast(msgErro(e), true); } }
   };
   const IN = {
+    ajMudou: () => ajMudou(),
     bancoBusca: (el) => { S.bancoBusca = el.value; S.bancoPag = 1; clearTimeout(intelTimer); intelTimer = setTimeout(async () => { await carregarBanco(); render(); const i = document.querySelector('[data-in=bancoBusca]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 300); },
     lista: (el) => { S.nova.lista = el.value; const c = document.getElementById('d-cont'); if (c) c.textContent = contInfo(); loteRascunho(); clearTimeout(intelTimer); intelTimer = setTimeout(redesenharIntel, 400); },
     rcZoom: (el) => { if (S.recorte) { S.recorte.z = +el.value; desenharRecorte(); } },
@@ -1517,12 +1551,22 @@
     comunicar: async () => {
       const tipo = val('pt-tipo'); const cli = val('pt-cli'); const desc = val('pt-desc').trim();
       if (tipo === 'outro' && !desc) { toast('Explique nos detalhes o que você fez.', true); return; }
-      try { const r = ok(await sb.from('pontos').insert({ corretor_id: S.eu.id, tipo, pontos: TPT[tipo][1], descricao: desc || null, cliente_id: cli ? +cli : null, status: 'pendente' }).select().single()); S.pontos.unshift(r); S.ptCliente = null; render(); toast('Enviado para o gestor aprovar.'); } catch (e) { toast(/pontos/i.test(String(e && e.message)) && /exist|relation/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para a pontuação.' : msgErro(e), true); }
+      try { const r = ok(await sb.from('pontos').insert({ corretor_id: S.eu.id, tipo, pontos: ptsDe(tipo), descricao: desc || null, cliente_id: cli ? +cli : null, status: 'pendente' }).select().single()); S.pontos.unshift(r); S.ptCliente = null; render(); toast('Enviado para o gestor aprovar.'); } catch (e) { toast(/pontos/i.test(String(e && e.message)) && /exist|relation/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para a pontuação.' : msgErro(e), true); }
     },
     ajustarPontos: async () => {
-      const cor = val('aj-cor'); const v = parseInt(val('aj-pts'), 10); const mot = val('aj-mot').trim();
-      if (!cor || isNaN(v) || !v) { toast('Escreva quantos pontos (pode ser negativo).', true); return; } if (!mot) { toast('Escreva o motivo.', true); return; }
-      try { const r = ok(await sb.from('pontos').insert({ corretor_id: cor, tipo: 'ajuste', pontos: v, descricao: mot, status: 'aprovado' }).select().single()); S.pontos.unshift(r); await carregarRanking(); render(); toast((v > 0 ? '+' : '') + v + ' pontos para ' + nomeDe(cor).split(' ')[0] + '.'); } catch (e) { toast(msgErro(e), true); }
+      const cor = val('aj-cor'), tipo = val('aj-tipo'), tirar = val('aj-op') === 'tirar'; const n = parseInt(val('aj-pts'), 10); const det = val('aj-mot').trim();
+      if (!cor) { toast('Escolha o corretor.', true); return; }
+      if (!TPT[tipo] || tipo === 'ajuste') { toast('Escolha o motivo.', true); return; }
+      if (isNaN(n) || n < 1 || n > 1000) { toast('Os pontos precisam ser um número de 1 a 1000.', true); return; }
+      if (tipo === 'outro' && !det) { toast('Escreva qual foi o motivo.', true); return; }
+      const v = tirar ? -n : n;
+      try { const r = ok(await sb.from('pontos').insert({ corretor_id: cor, tipo, pontos: v, descricao: det || null, status: 'aprovado' }).select().single()); S.pontos.unshift(r); S.aj = { cor }; await carregarRanking(); render(); toast((v > 0 ? '+' : '') + v + (n === 1 ? ' ponto' : ' pontos') + ' para ' + nomeDe(cor) + '.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    salvarValores: async () => {
+      const linhas = ACOES_PT.map((k) => ({ id: k, pontos: parseInt(val('vl-' + k), 10) }));
+      if (linhas.some((x) => isNaN(x.pontos) || x.pontos < 0 || x.pontos > 1000)) { toast('Cada valor precisa ser um número de 0 a 1000.', true); return; }
+      try { ok(await sb.from('pontos_valores').upsert(linhas)); S.ptVal = {}; linhas.forEach((x) => { S.ptVal[x.id] = x.pontos; }); S.aj = { cor: (S.aj || {}).cor }; S.modal = null; render(); toast('Pontuação salva. Vale para os próximos lançamentos.'); }
+      catch (e) { toast(/pontos_valores/i.test(String(e && e.message)) && /exist|relation|schema cache|find the table/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para mudar os valores.' : msgErro(e), true); }
     },
     salvarPoderes: async (form) => {
       const p = perfil(form.dataset.id); if (!p) return;

@@ -484,8 +484,8 @@
     const itens = (l) => '<ul>' + l.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>';
     const capa = (foto, sub) => ['foto', '<div class="cf-img">' + cafeFoto(p, foto) + '</div>' + meio('<div class="cf-tema">' + esc(p.b) + (p.c ? ' · ' + esc(p.c) : '') + '</div><div class="cf-tit">' + esc(p.n) + '</div><div class="cf-q">' + esc(sub) + '</div>')];
     const fecho = (itensExtra) => ['pratica', meio('<div class="cf-sub">Para lembrar</div>' + itens(itensExtra.concat(cafePreco(p))) + '<div class="cf-perg"><b>Pergunte ao cliente</b>' + esc(p.perg) + '</div>')];
-    if (p.tipo === 'imovel' && p.ang === 1) return [capa('03', 'Detalhes que passam batido'), ['', meio(bloco('Você sabia?', p.m.d[0]))], ['', meio(bloco('Mais um detalhe', p.m.d[1]))], fecho([p.q + '.'])];
-    if (p.tipo === 'imovel' && p.ang === 2) return [capa('04', 'Por perto e no prédio'), ['', meio(bloco('Por perto', p.m.v))], ['', meio(bloco('No condomínio', p.m.l))], fecho([p.q + '.'])];
+    if (p.tipo === 'imovel' && p.ang === 1) return [capa('03', 'Você sabia?'), ['', meio(bloco('Detalhe', p.m.d[0]))], ['', meio(bloco('Mais um detalhe', p.m.d[1]))], fecho([p.q + '.'])];
+    if (p.tipo === 'imovel' && p.ang === 2) return [capa('04', 'Por perto'), ['', meio(bloco('Por perto', p.m.v))], ['', meio(bloco('No condomínio', p.m.l))], fecho([p.q + '.'])];
     if (p.tipo === 'imovel') return [
       ['foto', '<div class="cf-img">' + cafeFoto(p, '01') + '</div>' + meio('<div class="cf-tema">' + esc(p.b) + (p.c ? ' · ' + esc(p.c) : '') + '</div><div class="cf-tit">' + esc(p.n) + '</div><div class="cf-q">' + esc(p.q) + '</div>')],
       ['foto claro', '<div class="cf-img">' + cafeFoto(p, '02') + '</div>' + meio(bloco('Onde fica', p.onde))],

@@ -804,77 +804,125 @@ begin
 end $$;
 
 select 'Banco do sistema Eleva pronto' as resultado;
--- Análises de crédito atualizadas automaticamente pelo e-mail da Eleva
--- Rodar UMA vez no Supabase (SQL Editor > Run).
+-- Análises de crédito vindas do painel da Eleva (computador do escritório -> aqui, mão única)
+-- O sistema NÃO tem acesso ao e-mail, ao painel nem a documentos. O painel manda só: cliente (primeiro e
+-- último nome), corretor, correspondente (CCA), etapa, renda e as datas do contato com o CCA.
 
-alter table public.analises add column if not exists thread_id text;
-alter table public.analises add column if not exists respondido_em timestamptz;
-alter table public.analises add column if not exists resposta text;
+alter table public.analises add column if not exists thread_id text;       -- código sorteado pelo painel (não é o e-mail)
+alter table public.analises add column if not exists respondido_em timestamptz;  -- última mensagem do CCA
+alter table public.analises add column if not exists resposta text;        -- não é mais usada: texto de e-mail não entra aqui
 alter table public.analises add column if not exists origem text not null default 'manual';
+alter table public.analises add column if not exists cobrado_em timestamptz;     -- última mensagem nossa ao CCA
+alter table public.analises add column if not exists renda numeric(12,2);
+alter table public.analises add column if not exists renda_tipo text;
+alter table public.analises add column if not exists renda_manual boolean not null default false;  -- digitada aqui: o painel não troca
 create unique index if not exists analises_thread_unico on public.analises(thread_id) where thread_id is not null;
 
--- Chave própria desta integração (separada de qualquer outra)
+-- Chave desta integração: o banco guarda só o resumo (SHA-256). A chave em si existe apenas no
+-- computador do escritório; quem ler o banco não consegue usá-la.
 create table if not exists public.integracao_email (
   id int primary key default 1 check (id = 1),
-  token text not null,
+  token text,
   criado_em timestamptz not null default now()
 );
+alter table public.integracao_email alter column token drop not null;
+alter table public.integracao_email add column if not exists token_hash text;
+update public.integracao_email set token_hash = encode(sha256(convert_to(token, 'utf8')), 'hex'), token = null where token is not null;
 alter table public.integracao_email enable row level security;
 revoke all on public.integracao_email from anon, authenticated;
 
-create or replace function public.chave_email()
-returns text language plpgsql security definer set search_path = public, extensions as $$
-declare t text;
-begin
-  if not public.pode('integracao') then raise exception 'Você não tem permissão para ver a integração.'; end if;
-  select token into t from public.integracao_email where id = 1;
-  if t is null then
-    t := encode(gen_random_bytes(18), 'hex');
-    insert into public.integracao_email(id, token) values (1, t);
-  end if;
-  return t;
-end $$;
-revoke all on function public.chave_email() from public, anon;
-grant execute on function public.chave_email() to authenticated;
+-- Quando o painel mandou dados pela última vez (a tela mostra; se parar, a equipe percebe)
+create table if not exists public.analises_envio (
+  id int primary key default 1 check (id = 1),
+  ultimo_envio timestamptz not null default now(),
+  total int not null default 0
+);
+alter table public.analises_envio enable row level security;
+drop policy if exists analises_envio_ver on public.analises_envio;
+create policy analises_envio_ver on public.analises_envio for select to authenticated using (public.eh_ativo());
+revoke all on public.analises_envio from anon, authenticated;
+grant select on public.analises_envio to authenticated;
 
--- Recebe uma análise lida do e-mail (uma por conversa) e cria ou atualiza
-create or replace function public.receber_analise(
-  token text, p_thread text, p_cliente text, p_corretor text, p_analista text,
-  p_enviado_em timestamptz, p_situacao text, p_resposta text default null, p_respondido_em timestamptz default null)
-returns text language plpgsql security definer set search_path = public as $$
+-- Porta antiga (aceitava trecho do e-mail do analista) e tela da chave: removidas
+drop function if exists public.receber_analise(text, text, text, text, text, timestamptz, text, text, timestamptz);
+drop function if exists public.chave_email();
+
+create or replace function public._nome_curto(p text) returns text language sql immutable set search_path = public, pg_temp as $$
+  select split_part(n, ' ', 1) || ' ' || split_part(n, ' ', -1)
+  from (select translate(lower(regexp_replace(trim(coalesce(p, '')), '\s+', ' ', 'g')), 'áàâãäéêëíïóôõöúüç', 'aaaaaeeeiioooouuc') as n) x
+$$;
+
+-- Recebe o lote do painel. Só grava: nunca devolve dado de cliente. Campo fora da lista é recusado,
+-- então nem um erro no painel consegue trazer CPF, telefone, e-mail ou documento para cá.
+create or replace function public.receber_analises(token text, lote jsonb)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
 declare
-  v_tok text; v_cor uuid; v_at text; v_n int; v_id bigint; v_sit text; v_resp text;
+  v_hash text; i jsonb; v_cor uuid; v_at text; v_n int; v_id bigint; v_sit text; v_nome text; v_ref text; v_renda numeric;
+  v_env timestamptz; v_resp timestamptz; v_cob timestamptz; v_cca text; v_tipo text;
+  n_novas int := 0; n_mud int := 0; n_sem int := 0;
 begin
-  select i.token into v_tok from public.integracao_email i where i.id = 1;
-  if v_tok is null or token is null or token <> v_tok then raise exception 'Chave inválida.'; end if;
-  if coalesce(trim(p_thread), '') = '' then raise exception 'Conversa ausente.'; end if;
-  if coalesce(trim(p_cliente), '') = '' then raise exception 'Cliente ausente.'; end if;
-  v_sit := coalesce(nullif(trim(p_situacao), ''), 'enviado');
-  if v_sit not in ('enviado','aguardando','pendente','scr','condicionado','aprovado','reprovado','restricao','outro','forasistema','formularios','semretorno') then
-    raise exception 'Situação desconhecida: %', v_sit;
-  end if;
-  v_resp := left(nullif(trim(coalesce(p_resposta, '')), ''), 400);
-  v_at := lower(trim(coalesce(p_corretor, '')));
-  select p.id into v_cor from public.perfis p where p.ativo and (lower(p.usuario) = v_at or lower(p.nome) = v_at) limit 1;
-  if v_cor is null then
-    select count(*) into v_n from public.perfis p where p.ativo and lower(split_part(p.nome, ' ', 1)) = split_part(v_at, ' ', 1);
-    if v_n = 1 then select p.id into v_cor from public.perfis p where p.ativo and lower(split_part(p.nome, ' ', 1)) = split_part(v_at, ' ', 1); end if;
-  end if;
-  if v_cor is null then raise exception 'Corretor % não encontrado no sistema.', p_corretor; end if;
+  select e.token_hash into v_hash from public.integracao_email e where e.id = 1;
+  if v_hash is null or token is null or encode(sha256(convert_to(token, 'utf8')), 'hex') <> v_hash then raise exception 'Chave inválida.'; end if;
+  if lote is null or jsonb_typeof(lote) <> 'array' or jsonb_array_length(lote) > 1000 then raise exception 'Lote inválido.'; end if;
+  for i in select value from jsonb_array_elements(lote) loop
+    if jsonb_typeof(i) <> 'object' then raise exception 'Lote inválido.'; end if;
+    if exists (select 1 from jsonb_object_keys(i) k where k not in ('ref','cliente','corretor','cca','etapa','renda','renda_tipo','enviado_em','cca_em','nosso_em')) then
+      raise exception 'Campo não permitido no lote.';
+    end if;
+    v_ref := i->>'ref'; v_nome := trim(coalesce(i->>'cliente', '')); v_sit := i->>'etapa'; v_cca := nullif(trim(coalesce(i->>'cca', '')), '');
+    v_tipo := i->>'renda_tipo';
+    if v_ref is null or v_ref !~ '^[0-9a-f]{32}$' then raise exception 'Código inválido.'; end if;
+    if v_nome = '' or length(v_nome) > 120 or v_nome ~ '[0-9@<>/]' then raise exception 'Nome inválido.'; end if;
+    if v_cca is not null and (length(v_cca) > 60 or v_cca ~ '[0-9@<>/]') then raise exception 'Correspondente inválido.'; end if;
+    if v_sit is null or v_sit not in ('aguardando','pendente','credito','condicionado','aprovado','reprovado','formularios','medioprazo','vendido') then
+      raise exception 'Etapa desconhecida.';
+    end if;
+    if v_tipo is not null and v_tipo not in ('formal','informal','mista') then raise exception 'Tipo de renda desconhecido.'; end if;
+    v_renda := (i->>'renda')::numeric;
+    if v_renda is not null and not (v_renda > 0 and v_renda <= 1000000) then raise exception 'Renda fora do limite.'; end if;
+    v_env := (i->>'enviado_em')::timestamptz; v_resp := (i->>'cca_em')::timestamptz; v_cob := (i->>'nosso_em')::timestamptz;
 
-  select a.id into v_id from public.analises a where a.thread_id = p_thread;
-  if v_id is null then
-    insert into public.analises(cliente_nome, corretor_id, analista, enviado_em, situacao, observacao, atualizado_em, thread_id, respondido_em, resposta, origem)
-    values (trim(p_cliente), v_cor, nullif(trim(coalesce(p_analista, '')), ''), coalesce(p_enviado_em, now()), v_sit, null, now(), p_thread, p_respondido_em, v_resp, 'email');
-    return 'criada';
-  end if;
-  update public.analises set analista = coalesce(nullif(trim(coalesce(p_analista, '')), ''), analista),
-    situacao = v_sit, respondido_em = p_respondido_em, resposta = v_resp, atualizado_em = now()
-  where id = v_id;
-  return 'atualizada';
+    v_cor := null; v_at := lower(trim(coalesce(i->>'corretor', '')));
+    if v_at <> '' then
+      select p.id into v_cor from public.perfis p where p.ativo and (lower(p.usuario) = v_at or lower(p.nome) = v_at) limit 1;
+      if v_cor is null then
+        select count(*), min(p.id::text)::uuid into v_n, v_cor from public.perfis p where p.ativo and lower(split_part(p.nome, ' ', 1)) = split_part(v_at, ' ', 1);
+        if v_n <> 1 then v_cor := null; end if;
+      end if;
+    end if;
+    if v_cor is null then n_sem := n_sem + 1; continue; end if;
+
+    v_id := null;
+    select a.id into v_id from public.analises a where a.thread_id = v_ref;
+    if v_id is null then   -- já lançada à mão pelo corretor: aproveita a mesma linha, sem duplicar
+      select a.id into v_id from public.analises a where a.thread_id is null and a.corretor_id = v_cor
+        and public._nome_curto(a.cliente_nome) = public._nome_curto(v_nome) order by a.enviado_em desc limit 1;
+      if v_id is not null then update public.analises set thread_id = v_ref, origem = 'painel' where id = v_id; end if;
+    end if;
+    if v_id is null then
+      insert into public.analises(cliente_nome, corretor_id, analista, enviado_em, situacao, atualizado_em, thread_id, respondido_em, cobrado_em, renda, renda_tipo, origem)
+      values (v_nome, v_cor, v_cca, coalesce(v_env, now()), v_sit, coalesce(greatest(v_env, v_resp, v_cob), now()), v_ref, v_resp, v_cob, v_renda, v_tipo, 'painel');
+      n_novas := n_novas + 1;
+    else
+      update public.analises a set corretor_id = v_cor, analista = coalesce(v_cca, a.analista), enviado_em = coalesce(v_env, a.enviado_em),
+        atualizado_em = case when a.situacao <> v_sit then now() else a.atualizado_em end, situacao = v_sit,
+        respondido_em = coalesce(v_resp, a.respondido_em), cobrado_em = coalesce(v_cob, a.cobrado_em), resposta = null,
+        renda = case when a.renda_manual then a.renda else coalesce(v_renda, a.renda) end,
+        renda_tipo = case when a.renda_manual then a.renda_tipo else coalesce(v_tipo, a.renda_tipo) end
+      where a.id = v_id and (a.corretor_id, a.situacao) is distinct from (v_cor, v_sit)
+         or a.id = v_id and (v_cca is not null and a.analista is distinct from v_cca or v_env is not null and a.enviado_em <> v_env
+           or v_resp is not null and a.respondido_em is distinct from v_resp or v_cob is not null and a.cobrado_em is distinct from v_cob
+           or a.resposta is not null
+           or not a.renda_manual and (v_renda is not null and a.renda is distinct from v_renda or v_tipo is not null and a.renda_tipo is distinct from v_tipo));
+      if found then n_mud := n_mud + 1; end if;
+    end if;
+  end loop;
+  insert into public.analises_envio(id, ultimo_envio, total) values (1, now(), jsonb_array_length(lote))
+    on conflict (id) do update set ultimo_envio = excluded.ultimo_envio, total = excluded.total;
+  return jsonb_build_object('novas', n_novas, 'atualizadas', n_mud, 'sem_acesso', n_sem);
 end $$;
-revoke all on function public.receber_analise(text, text, text, text, text, timestamptz, text, text, timestamptz) from public;
-grant execute on function public.receber_analise(text, text, text, text, text, timestamptz, text, text, timestamptz) to anon, authenticated;
+revoke all on function public.receber_analises(text, jsonb) from public;
+grant execute on function public.receber_analises(text, jsonb) to anon;
 
 -- Atualização em tempo real na tela de análises
 do $$ begin
@@ -1057,7 +1105,8 @@ revoke all on function public._restricao(text, text, text) from public, anon, au
 
 select public._restricao('etapas', 'etapas_cor_formato', $r$cor ~ '^#[0-9A-Fa-f]{6}$'$r$);
 select public._restricao('etapas', 'etapas_nome_tam', 'length(nome) between 1 and 60');
-select public._restricao('analises', 'analises_situacao_valida', $r$situacao in ('enviado','aguardando','pendente','scr','condicionado','aprovado','reprovado','restricao','outro','forasistema','formularios','semretorno')$r$);
+select public._restricao('analises', 'analises_situacao_valida', $r$situacao in ('enviado','aguardando','pendente','scr','condicionado','aprovado','reprovado','restricao','outro','forasistema','formularios','semretorno','credito','medioprazo','vendido')$r$);
+select public._restricao('analises', 'analises_renda', $r$(renda is null or (renda > 0 and renda <= 1000000)) and (renda_tipo is null or renda_tipo in ('formal','informal','mista'))$r$);
 select public._restricao('analises', 'analises_tam', 'length(cliente_nome) <= 300 and length(coalesce(analista, '''')) <= 150 and length(coalesce(observacao, '''')) <= 5000 and length(coalesce(resposta, '''')) <= 1000 and length(coalesce(thread_id, '''')) <= 200');
 select public._restricao('clientes', 'clientes_tam', 'length(nome) <= 300 and length(coalesce(telefone, '''')) <= 40 and length(coalesce(origem, '''')) <= 150 and length(coalesce(empreendimento, '''')) <= 300 and coalesce(array_length(etiquetas, 1), 0) <= 40');
 select public._restricao('notas', 'notas_tam', 'length(texto) <= 10000');
@@ -1150,22 +1199,9 @@ begin
   return t;
 end $$;
 
-create or replace function public.chave_email()
-returns text language plpgsql security definer set search_path = public, extensions, pg_temp as $$
-declare t text;
-begin
-  if not public.pode('integracao') then raise exception 'Você não tem permissão para ver a integração.'; end if;
-  select token into t from public.integracao_email where id = 1;
-  if t is null then
-    t := encode(gen_random_bytes(18), 'hex');
-    insert into public.integracao_email(id, token) values (1, t);
-  end if;
-  perform public._registrar('VIU CHAVE', 'integracao_email', 'E-mail', null, null);
-  return t;
-end $$;
-
 -- Gera uma chave nova (a antiga para de funcionar na hora). Use se suspeitar de vazamento.
--- p_qual: 'botconversa' ou 'email'. Depois, atualize a chave no BotConversa ou na tarefa do e-mail.
+-- p_qual: 'botconversa' ou 'email'. Depois, atualize a chave no BotConversa ou, a de 'email' (análises de crédito),
+-- em credenciais/chave_corretores.txt do painel do escritório. Do 'email' o banco só guarda o resumo.
 create or replace function public.trocar_chave(p_qual text)
 returns text language plpgsql security definer set search_path = public, extensions, pg_temp as $$
 declare t text := encode(gen_random_bytes(24), 'hex');
@@ -1175,7 +1211,8 @@ begin
   if p_qual = 'botconversa' then
     insert into public.integracoes(id, token) values (1, t) on conflict (id) do update set token = excluded.token, criado_em = now();
   elsif p_qual = 'email' then
-    insert into public.integracao_email(id, token) values (1, t) on conflict (id) do update set token = excluded.token, criado_em = now();
+    insert into public.integracao_email(id, token_hash) values (1, encode(sha256(convert_to(t, 'utf8')), 'hex'))
+      on conflict (id) do update set token_hash = excluded.token_hash, token = null, criado_em = now();
   else
     raise exception 'Use botconversa ou email.';
   end if;
@@ -1236,43 +1273,6 @@ begin
   perform public._encerrar_sessoes(p_id);
 end $$;
 
--- E-mail com nome ou analista enorme é cortado em vez de travar a integração
-create or replace function public.receber_analise(
-  token text, p_thread text, p_cliente text, p_corretor text, p_analista text,
-  p_enviado_em timestamptz, p_situacao text, p_resposta text default null, p_respondido_em timestamptz default null)
-returns text language plpgsql security definer set search_path = public, pg_temp as $$
-declare
-  v_tok text; v_cor uuid; v_at text; v_n int; v_id bigint; v_sit text; v_resp text;
-begin
-  select i.token into v_tok from public.integracao_email i where i.id = 1;
-  if v_tok is null or token is null or token <> v_tok then raise exception 'Chave inválida.'; end if;
-  if coalesce(trim(p_thread), '') = '' then raise exception 'Conversa ausente.'; end if;
-  if coalesce(trim(p_cliente), '') = '' then raise exception 'Cliente ausente.'; end if;
-  v_sit := coalesce(nullif(trim(p_situacao), ''), 'enviado');
-  if v_sit not in ('enviado','aguardando','pendente','scr','condicionado','aprovado','reprovado','restricao','outro','forasistema','formularios','semretorno') then
-    raise exception 'Situação desconhecida: %', v_sit;
-  end if;
-  v_resp := left(nullif(trim(coalesce(p_resposta, '')), ''), 400);
-  v_at := lower(trim(coalesce(p_corretor, '')));
-  select p.id into v_cor from public.perfis p where p.ativo and (lower(p.usuario) = v_at or lower(p.nome) = v_at) limit 1;
-  if v_cor is null then
-    select count(*) into v_n from public.perfis p where p.ativo and lower(split_part(p.nome, ' ', 1)) = split_part(v_at, ' ', 1);
-    if v_n = 1 then select p.id into v_cor from public.perfis p where p.ativo and lower(split_part(p.nome, ' ', 1)) = split_part(v_at, ' ', 1); end if;
-  end if;
-  if v_cor is null then raise exception 'Corretor % não encontrado no sistema.', p_corretor; end if;
-
-  select a.id into v_id from public.analises a where a.thread_id = p_thread;
-  if v_id is null then
-    insert into public.analises(cliente_nome, corretor_id, analista, enviado_em, situacao, observacao, atualizado_em, thread_id, respondido_em, resposta, origem)
-    values (left(trim(p_cliente), 300), v_cor, left(nullif(trim(coalesce(p_analista, '')), ''), 150), coalesce(p_enviado_em, now()), v_sit, null, now(), left(p_thread, 200), p_respondido_em, v_resp, 'email');
-    return 'criada';
-  end if;
-  update public.analises set analista = coalesce(left(nullif(trim(coalesce(p_analista, '')), ''), 150), analista),
-    situacao = v_sit, respondido_em = p_respondido_em, resposta = v_resp, atualizado_em = now()
-  where id = v_id;
-  return 'atualizada';
-end $$;
-
 -- ---------- 7. Portas fechadas: visitante não executa nada além das duas integrações ----------
 do $$
 declare f record;
@@ -1298,10 +1298,11 @@ begin
   end loop;
 end $$;
 grant execute on function public.receber_botconversa(text, text, text, text, text) to anon;
-grant execute on function public.receber_analise(text, text, text, text, text, timestamptz, text, text, timestamptz) to anon;
+grant execute on function public.receber_analises(text, jsonb) to anon;
 revoke all on all tables in schema public from anon;
 revoke all on all sequences in schema public from anon;
 revoke all on public.integracoes, public.integracao_email from anon, authenticated;
+revoke insert, update, delete, truncate on public.analises_envio from authenticated;
 -- o que o dono do banco criar no futuro também nasce fechado para visitantes
 alter default privileges for role postgres revoke execute on functions from public;
 alter default privileges for role postgres in schema public revoke execute on functions from anon;

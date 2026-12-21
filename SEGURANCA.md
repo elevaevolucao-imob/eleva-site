@@ -12,7 +12,7 @@ como o sistema se protege, o que é testado automaticamente e o que fazer se alg
 | Telas (HTML, CSS, JavaScript) | GitHub Pages, pasta `sistema/` | Política de conteúdo (CSP), `esc()` em todo texto, anti-moldura |
 | Login | Supabase Auth | Usuário e senha criados só pelo gestor, senha própria no 1º acesso |
 | Dados | Supabase (Postgres) | Regras de linha (RLS) em toda tabela e funções com checagem de poder |
-| Integrações (BotConversa, e-mail) | Funções `receber_*` no Supabase | Chave secreta de 36+ caracteres, uma por integração, trocável |
+| Integrações (BotConversa, análises de crédito) | Funções `receber_*` no Supabase | Chave secreta de 36+ caracteres, uma por integração, trocável |
 
 A chave que aparece em `sistema/config.js` é a **pública** do Supabase: ela foi feita para ficar no
 navegador. Quem protege os dados são as regras do banco, não o segredo dessa chave.
@@ -36,9 +36,14 @@ navegador. Quem protege os dados são as regras do banco, não o segredo dessa c
   metas alteradas, quem viu ou trocou a chave de uma integração e as entradas no sistema (com IP e
   navegador). Só a conta mestre lê; ninguém apaga nem edita pelo sistema, nem a conta mestre.
 
+- **Análises de crédito em mão única**: um programa interno envia só etapa, renda, correspondente e datas de
+  contato (cliente com primeiro e último nome). O sistema não tem acesso a e-mail, documentos nem à origem dos
+  dados. Campo fora da lista é recusado pelo banco, a resposta da porta traz só contagens e a chave fica
+  guardada apenas como resumo (SHA-256). A renda segue a regra de linha: o corretor vê só a dos próprios clientes.
+
 **2. Telas (`sistema/app.js`, `index.html`, `tema.js`)**
 - Todo texto vindo do banco passa por `esc()` antes de virar HTML (nome de contato do WhatsApp, lista
-  colada, resposta de analista por e-mail podem conter código e não executam).
+  colada, nome de cliente vindo de fora podem conter código e não executam).
 - CSP: só roda script do próprio site; a página só conversa com o projeto Supabase da Eleva.
 - Não abre dentro de outro site (moldura), contra golpe de clique escondido.
 - Senha nova com pelo menos 10 caracteres, letras e números.
@@ -58,7 +63,7 @@ Rodam no GitHub a cada mudança, em todo pedido de alteração e toda segunda de
 |---|---|
 | Verificador da casa | `seguranca/checar.py` lê o código e barra tabela sem RLS, função aberta para visitante, texto sem `esc()`, CSP frouxa, chave secreta, ação do GitHub sem trava |
 | Segredos vazados | Gitleaks no histórico inteiro do repositório |
-| Regras do banco | 157 cenários × 2 bancos (instalação nova e atualização do banco antigo com dados), num Postgres que imita o Supabase: visitante, conta estranha, corretor, corretor bloqueado, gestor limitado, gestor, conta mestre, auditoria e o dia a dia |
+| Regras do banco | 200 cenários × 2 bancos (instalação nova e atualização do banco antigo com dados), num Postgres que imita o Supabase: visitante, conta estranha, corretor, corretor bloqueado, gestor limitado, gestor, conta mestre, auditoria e o dia a dia |
 | Telas no navegador | Chrome sem tela abre todas as páginas com dados envenenados e confere que nenhum código injetado aparece ou roda |
 | Semgrep | Regras da casa (bloqueiam) + regras públicas (vão para a aba Security do GitHub) |
 | CodeQL | Análise profunda de JavaScript, Python e dos fluxos do GitHub |
@@ -102,7 +107,7 @@ independente; cada achado dela virou um teste (`seguranca/testes/test_revisao.py
 |---|---|
 | Corretor saiu da equipe | Configurações > Equipe: **Bloquear** (guarda o histórico). Excluir apaga as análises e pontos dele (ficam só no registro de auditoria). |
 | Senha de alguém vazou ou celular perdido | Gestor: **Bloquear** corta o acesso na hora, em qualquer aparelho. **Nova senha** encerra as sessões abertas; quem já estava logado perde o acesso quando o token vence (até 15 min com a configuração acima). Na dúvida: bloquear, gerar senha nova, liberar. |
-| Suspeita de chave de integração vazada | Supabase > SQL Editor: `select public.trocar_chave('botconversa');` (ou `'email'`) e atualizar a chave no BotConversa ou na tarefa do e-mail. |
+| Suspeita de chave de integração vazada | Supabase > SQL Editor: `select public.trocar_chave('botconversa');` (ou `'email'`, a das análises de crédito) e atualizar a chave no BotConversa ou no programa interno que envia as análises. |
 | Alguém apagou dados de má-fé | Configurações > Registro de auditoria (conta mestre) mostra quem, quando, de qual IP e os dados apagados. |
 | Chave secreta do Supabase vazou | Supabase > Project Settings > API: gerar chaves novas; trocar a pública em `sistema/config.js`. |
 

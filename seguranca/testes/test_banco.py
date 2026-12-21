@@ -11,9 +11,9 @@ import pytest
 from conftest import TOKEN_BOT, TOKEN_EMAIL, ESTRANHO
 
 TABELAS = ["perfis", "etapas", "clientes", "notas", "compromissos", "tarefas", "registros", "analises",
-           "lote_pendente", "pontos", "pontos_valores", "mensagens_padrao", "integracoes", "integracao_email", "config_eleva", "leads_fila", "auditoria",
+           "lote_pendente", "pontos", "pontos_valores", "mensagens_padrao", "integracoes", "integracao_email", "analises_envio", "config_eleva", "leads_fila", "auditoria",
            "_restricoes_puladas"]
-ENDPOINTS_PUBLICOS = {"receber_botconversa", "receber_analise"}
+ENDPOINTS_PUBLICOS = {"receber_botconversa", "receber_analises"}
 
 
 # =====================================================================
@@ -107,16 +107,6 @@ class TestVisitante:
     def test_botconversa_com_chave_certa_funciona(self, como):
         with como("anon") as s:
             assert s.um("select public.receber_botconversa(%s, 'Novo', '82911112222', 'bruno')", (TOKEN_BOT,)) == "criado"
-
-    def test_email_sem_chave_certa_e_barrado(self, como):
-        with como("anon") as s:
-            msg = s.erro("select public.receber_analise('errada', 't1', 'Cliente', 'bruno', 'Cleo', now(), 'enviado')")
-        assert "Chave inválida" in msg
-
-    def test_email_com_situacao_inventada_e_barrado(self, como):
-        with como("anon") as s:
-            msg = s.erro("select public.receber_analise(%s, 't1', 'Cliente', 'bruno', 'Cleo', now(), '<script>')", (TOKEN_EMAIL,))
-        assert "Situação desconhecida" in msg
 
     def test_chave_da_integracao_nao_serve_para_outra(self, como):
         with como("anon") as s:
@@ -228,7 +218,6 @@ class TestCorretor:
         "select public.definir_papel(%(bruno)s, 'gestor')",
         "select public.resetar_sistema('tudo', 'RESETAR')",
         "select public.chave_botconversa()",
-        "select public.chave_email()",
         "select public.trocar_chave('botconversa')",
         "select public.distribuir_leads('[]'::jsonb, 'x')",
         "select public.programar_leads(array[1]::bigint[], array[now()])",
@@ -579,10 +568,6 @@ class TestDiaADia:
     def test_ranking_aparece(self, como):
         with como("bruno") as s:
             assert len(s.todos("select * from public.ranking_equipe(current_date - 30, current_date)")) >= 4
-
-    def test_email_cria_analise(self, como):
-        with como("anon") as s:
-            assert s.um("select public.receber_analise(%s, 'thread-1', 'Cliente Z', 'bruno', 'Cleo', now(), 'pendente')", (TOKEN_EMAIL,)) == "criada"
 
     def test_primeiro_acesso_troca_senha(self, como):
         with como("bruno") as s:

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import time
 
-from conftest import TOKEN_EMAIL
 from test_banco import _aud
 
 
@@ -56,11 +55,6 @@ class TestRevisao:
                           "values (%s, 'venda', 10, 'aprovado', %s)", (ids["gestor"], ids["cliente_leo"]))
             _entrar(s, ids["gestor"])
             assert s.linhas("delete from public.clientes where id = %s", (ids["cliente_leo"],)) == 1
-
-    def test_email_com_textos_enormes_nao_trava(self, como):
-        with como("anon") as s:
-            assert s.um("select public.receber_analise(%s, 't-grande', repeat('N', 1000), 'bruno', repeat('A', 1000), now(), 'pendente')",
-                        (TOKEN_EMAIL,)) == "criada"
 
     def test_ip_falsificado_no_inicio_nao_vale(self, como, ids):
         with como("gestor") as s:

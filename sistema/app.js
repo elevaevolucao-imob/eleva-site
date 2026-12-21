@@ -128,12 +128,13 @@
     reg: null, login: { erro: '', modo: 'entrar', esqueci: false, ver: false }, emitido: null, bloqueio: '', dist: null, nova: {}
   };
   const SIT = {
-    enviado: ['Enviado para análise', '#E7E9EE', '#3A4252'], aguardando: ['Aguardando agência', '#DCE9F7', '#17406F'],
+    enviado: ['Enviado para análise', '#E7E9EE', '#3A4252'], aguardando: ['Aguardando CCA ou agência', '#DCE9F7', '#17406F'],
     pendente: ['Pendente de documento', '#FBEBC8', '#6B4600'], scr: ['Aprova a prestação, mas tem SCR', '#FAD9C4', '#7A3510'],
     condicionado: ['Aprovado condicionado', '#D6EFEC', '#0F5A55'], aprovado: ['Aprovado', '#C9E8D5', '#0F5A31'],
     reprovado: ['Reprovado', '#F8E1DD', '#8A2A1F'], restricao: ['Restrição no CPF ou Receita', '#F8E1DD', '#8A2A1F'],
     outro: ['Avaliado em outro correspondente', '#E5DDF5', '#45307A'], forasistema: ['Sistema fora do ar', '#E8E2D8', '#4A463E'],
-    formularios: ['Formulários, assinatura e conformidade', '#DDEFD3', '#2D5E17'], semretorno: ['Sem retorno', '#E8E2D8', '#4A463E']
+    formularios: ['Formulários, assinatura e conformidade', '#DDEFD3', '#2D5E17'], semretorno: ['Sem retorno', '#E8E2D8', '#4A463E'],
+    credito: ['Pendência de crédito', '#FAD9C4', '#7A3510'], medioprazo: ['Médio prazo', '#E7E9EE', '#3A4252'], vendido: ['Vendido', '#C9E8D5', '#0F5A31']
   };
   const TAGC = { Quente: ['#FAD9C4', '#7A3510'], Frio: ['#DCE9F7', '#17406F'], Investidor: ['#E5DDF5', '#45307A'], 'Primeiro imóvel': ['#D6EFEC', '#0F5A55'], MCMV: ['#DDEFD3', '#2D5E17'], Urgente: ['#F8E1DD', '#8A2A1F'], 'Retornar à noite': ['#FBEBC8', '#6B4600'] };
   const tagCor = (t) => TAGC[t] || ['#E7E9EE', '#3A4252'];
@@ -219,6 +220,7 @@
     S.tarefas = ok(ta) || []; S.registros = ok(re) || []; S.analises = ok(an) || [];
     try { const rm = await sb.from('notas').select('cliente_id,texto,criado_em').eq('auto', true).like('texto', 'Etapa:%').gte('criado_em', addDias(hoje(), -200)).order('criado_em', { ascending: false }).limit(8000); S.movs = rm.error ? [] : (rm.data || []); } catch (e) { S.movs = []; }
     try { const rc = await sb.from('config_eleva').select('*').eq('id', 1).maybeSingle(); S.cfg = (rc && rc.data) || { meta_docs_semana: 12, meta_visitas_semana: 4 }; } catch (e) { S.cfg = { meta_docs_semana: 12, meta_visitas_semana: 4 }; }
+    try { const ev = await sb.from('analises_envio').select('ultimo_envio').eq('id', 1).maybeSingle(); S.envioAn = ev && ev.data ? ev.data.ultimo_envio : null; } catch (e) { S.envioAn = null; }
     try { await sb.rpc('liberar_fila'); } catch (e) { /* sem fila ainda */ }
     await carregarBanco();
     if (pode('distribuir') && rota() === 'distribuir') carregarFila().then(() => { if (rota() === 'distribuir' && !S.modal && !document.activeElement.matches('input,textarea,select')) render(); });
@@ -962,11 +964,30 @@
 
   // ---------- ANÁLISES ----------
   const PER_AN = [['todos', 'Todas as datas'], ['hoje', 'Hoje'], ['7d', 'Últimos 7 dias'], ['30d', 'Últimos 30 dias'], ['90d', 'Últimos 90 dias']];
-  function respostaAn(a) {
-    const via = a.origem === 'email' ? '<div class="muted" style="font-size:11px">Lido do e-mail</div>' : '';
-    if (a.respondido_em) return '<div style="font-weight:600;white-space:nowrap">' + fmtDH(a.respondido_em) + '</div>' + (a.resposta ? '<div>' + esc(a.resposta) + '</div>' : '') + via;
-    const h = Math.max(0, Math.floor((Date.now() - new Date(a.enviado_em).getTime()) / 3600000));
-    return '<span class="muted">Sem resposta' + (h >= 1 ? ' há ' + (h >= 24 ? Math.floor(h / 24) + (Math.floor(h / 24) === 1 ? ' dia' : ' dias') : h + ' h') : ' ainda') + '</span>' + via;
+  // Contato com o correspondente: só datas e de quem é a vez. Texto de e-mail nunca chega ao sistema.
+  const faz = (iso) => { const h = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 3600000)); const d = Math.floor(h / 24); return h < 1 ? 'há menos de 1 h' : h < 24 ? 'há ' + h + ' h' : 'há ' + d + (d === 1 ? ' dia' : ' dias'); };
+  const FIM_AN = ['vendido', 'reprovado', 'medioprazo'];
+  function contatoAn(a) {
+    const cca = a.respondido_em, nos = a.cobrado_em; const lin = (t, q) => (q ? '<div class="muted" style="white-space:nowrap">' + t + ' ' + fmtDH(q) + '</div>' : '');
+    if (cca && (!nos || cca >= nos)) return '<div style="font-weight:600">CCA respondeu ' + faz(cca) + '</div>' + lin('Em', cca);
+    if (nos) return '<div style="font-weight:600">' + (FIM_AN.indexOf(a.situacao) >= 0 ? 'Último contato foi nosso, ' : 'Aguardando o CCA ') + faz(nos) + '</div>' + lin('Nosso contato:', nos) + lin('CCA respondeu:', cca);
+    return '<span class="muted">Sem registro de contato</span>';
+  }
+  // '3.200,00', '3200' ou 'R$ 3.200' viram número; qualquer outra coisa é recusada
+  function lerRenda(t) {
+    const x = String(t || '').replace(/^R\$\s*/i, '').trim();
+    if (!/^(\d{1,3}(\.\d{3})+|\d+)(,\d{1,2})?$/.test(x)) return null;
+    const v = Number(x.replace(/\./g, '').replace(',', '.')); return v > 0 && v <= 1000000 ? v : null;
+  }
+  const TIPO_RENDA = { formal: 'Formal', informal: 'Informal', mista: 'Formal e informal' };
+  const fmtRenda = (v) => Number(v).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const rendaAn = (a) => (a.renda ? '<div style="font-weight:600;white-space:nowrap">' + fmtRenda(a.renda) + '</div>' : '<span class="muted">Não informada</span>') + (TIPO_RENDA[a.renda_tipo] ? '<div class="small muted">' + TIPO_RENDA[a.renda_tipo] + '</div>' : '');
+  // data sem hora conhecida chega como meia-noite: mostra só o dia
+  const envioAn = (q) => (fmtH(new Date(q)) === '00:00' ? fmtD(new Date(q)) : fmtDH(q));
+  function avisoEnvio() {
+    const e = S.envioAn; if (!e) return '';
+    const parado = Date.now() - new Date(e).getTime() > 3 * 3600000;
+    return '<div class="small' + (parado ? ' aviso erro' : ' muted') + '">' + (parado ? 'Sem atualização do painel desde ' + fmtDH(e) + '. Confira se o computador do escritório está ligado.' : 'Atualizado pelo painel da Eleva em ' + fmtDH(e) + '.') + '</div>';
   }
   function pgAnalises() {
     let base = S.analises.filter((a) => ehGestor() ? (!S.f.anCorretor || a.corretor_id === S.f.anCorretor) : a.corretor_id === S.eu.id);
@@ -974,25 +995,28 @@
     const cnt = (ks) => base.filter((a) => ks.indexOf(a.situacao) >= 0).length;
     const lista = base.filter((a) => !S.f.anSit || a.situacao === S.f.anSit);
     const usadas = Object.keys(SIT).filter((k) => cnt([k]));
-    return '<div class="linha"><div class="cresce" style="display:flex;flex-direction:column;gap:4px"><h1>Análises de crédito</h1><div class="muted small">' + (ehGestor() ? 'Todas as análises da equipe.' : 'Só as suas análises aparecem aqui.') + ' Não coloque CPF nem dados de documentos.</div></div><button type="button" class="btn pri" data-a="novaAnalise">+ Nova análise</button></div>' +
+    return '<div class="linha"><div class="cresce" style="display:flex;flex-direction:column;gap:4px"><h1>Análises de crédito</h1><div class="muted small">' + (ehGestor() ? 'Todas as análises da equipe.' : 'Só as suas análises aparecem aqui.') + ' Não coloque CPF nem dados de documentos.</div>' + avisoEnvio() + '</div><button type="button" class="btn pri" data-a="novaAnalise">+ Nova análise</button></div>' +
       '<div class="linha">' + (ehGestor() ? '<label class="linha small muted" style="gap:8px">Ver<select class="inp" id="f-anc" data-ch="anCorretor" style="width:auto;height:40px"><option value="">Toda a equipe</option>' + S.perfis.map((p) => '<option value="' + p.id + '"' + (p.id === S.f.anCorretor ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label>' : '') + '<div class="cresce"></div>' + selectPeriodo('f-anper', S.f.anPer, PER_AN, 'anPer') + '</div>' +
-      '<div class="kpis">' + kpi('Em análise', cnt(['enviado', 'aguardando', 'forasistema']), '#/analises') + kpi('Aprovadas', cnt(['aprovado', 'condicionado', 'formularios']), '#/analises') + kpi('Pendências com o corretor', cnt(['pendente', 'scr']), '#/analises', cnt(['pendente', 'scr']) > 0) + kpi('Sem retorno ou reprovadas', cnt(['semretorno', 'reprovado', 'restricao']), '#/analises') + '</div>' +
+      '<div class="kpis">' + kpi('Em análise', cnt(['enviado', 'aguardando', 'forasistema']), '#/analises') + kpi('Aprovadas', cnt(['aprovado', 'condicionado', 'formularios']), '#/analises') + kpi('Pendência de crédito', cnt(['credito', 'scr', 'restricao']), '#/analises') + kpi('Pendência de documento', cnt(['pendente']), '#/analises', cnt(['pendente']) > 0) + kpi('Sem retorno ou reprovadas', cnt(['semretorno', 'reprovado']), '#/analises') + '</div>' +
       '<div class="cartao"><div class="linha" style="padding:12px 16px;border-bottom:1px solid var(--line);gap:8px"><button type="button" class="btn peq" aria-pressed="' + !S.f.anSit + '" data-a="anSit" data-k="" style="' + (!S.f.anSit ? 'background:var(--accent);color:var(--onAccent);border-color:var(--accent)' : '') + '">Todas (' + base.length + ')</button>' + usadas.map((k) => '<button type="button" class="btn peq" aria-pressed="' + (S.f.anSit === k) + '" data-a="anSit" data-k="' + k + '" style="' + (S.f.anSit === k ? 'background:var(--accent);color:var(--onAccent);border-color:var(--accent)' : '') + '">' + SIT[k][0] + ' (' + cnt([k]) + ')</button>').join('') + '</div>' +
-      '<div class="tab-wrap"><table class="t" style="min-width:900px"><thead><tr><th scope="col">Cliente</th><th scope="col">Corretor</th><th scope="col">Analista</th><th scope="col">Enviado em</th><th scope="col">Situação</th><th scope="col">Resposta do analista</th><th scope="col">Observação</th></tr></thead><tbody>' +
-      (lista.length ? lista.map((a) => '<tr class="clica" data-a="editarAnalise" data-id="' + a.id + '" tabindex="0"><th scope="row">' + esc(a.cliente_nome) + '</th><td>' + esc(nomeDe(a.corretor_id)) + '</td><td>' + esc(a.analista || '—') + '</td><td><div style="font-weight:600;white-space:nowrap">' + fmtDH(a.enviado_em) + '</div><div class="small muted">' + relDia(isoDe(new Date(a.enviado_em))) + '</div></td><td><span class="chip" style="background:' + sit(a.situacao)[1] + ';color:' + sit(a.situacao)[2] + '">' + sit(a.situacao)[0] + '</span></td><td class="small">' + respostaAn(a) + '</td><td class="small">' + esc(a.observacao || '') + '</td></tr>').join('') : '<tr><td colspan="7" class="muted">Nenhuma análise ' + (S.f.anPer !== 'todos' || S.f.anSit ? 'com esses filtros.' : 'registrada ainda.') + '</td></tr>') +
+      '<div class="tab-wrap"><table class="t" style="min-width:1040px"><thead><tr><th scope="col">Cliente</th><th scope="col">Corretor</th><th scope="col">CCA</th><th scope="col">Enviado em</th><th scope="col">Etapa</th><th scope="col">Renda</th><th scope="col">Contato com o CCA</th><th scope="col">Observação</th></tr></thead><tbody>' +
+      (lista.length ? lista.map((a) => '<tr class="clica" data-a="editarAnalise" data-id="' + a.id + '" tabindex="0"><th scope="row">' + esc(a.cliente_nome) + '</th><td>' + esc(nomeDe(a.corretor_id)) + '</td><td>' + esc(a.analista || '—') + '</td><td><div style="font-weight:600;white-space:nowrap">' + envioAn(a.enviado_em) + '</div><div class="small muted">' + relDia(isoDe(new Date(a.enviado_em))) + '</div></td><td><span class="chip" style="background:' + sit(a.situacao)[1] + ';color:' + sit(a.situacao)[2] + '">' + sit(a.situacao)[0] + '</span></td><td>' + rendaAn(a) + '</td><td class="small">' + contatoAn(a) + '</td><td class="small">' + esc(a.observacao || '') + '</td></tr>').join('') : '<tr><td colspan="8" class="muted">Nenhuma análise ' + (S.f.anPer !== 'todos' || S.f.anSit ? 'com esses filtros.' : 'registrada ainda.') + '</td></tr>') +
       '</tbody></table></div></div>';
   }
   function janelaAnalise(a) {
     const n = !a; a = a || { cliente_nome: '', analista: 'Cleo', situacao: 'enviado', observacao: '', enviado_em: new Date().toISOString(), corretor_id: S.eu.id };
     const d = new Date(a.enviado_em); const local = isoDe(d) + 'T' + fmtH(d);
+    const dp = a.origem === 'painel'; const tr = dp ? ' disabled' : '';
     return () => '<form class="janela" role="dialog" aria-label="Análise de crédito" data-sub="salvarAnalise" data-id="' + (a.id || '') + '"><h2>' + (n ? 'Nova análise de crédito' : 'Análise de ' + esc(a.cliente_nome)) + '</h2>' +
-      '<label class="campo">Nome do cliente<input class="inp" id="a-nome" required value="' + esc(a.cliente_nome) + '"></label>' +
-      '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">Analista<input class="inp" id="a-analista" list="analistas" value="' + esc(a.analista || '') + '"><datalist id="analistas"><option>Cleo</option><option>JM Processos</option></datalist></label><label class="campo cresce">Enviado em<input class="inp" type="datetime-local" id="a-quando" value="' + local + '"></label></div>' +
-      (ehGestor() ? '<label class="campo">Corretor<select class="inp" id="a-cor">' + S.perfis.filter((p) => p.ativo).map((p) => '<option value="' + p.id + '"' + (p.id === a.corretor_id ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label>' : '') +
-      '<label class="campo">Situação<select class="inp" id="a-sit">' + Object.keys(SIT).map((k) => '<option value="' + k + '"' + (k === a.situacao ? ' selected' : '') + '>' + SIT[k][0] + '</option>').join('') + '</select></label>' +
+      (dp ? '<div class="small muted">Etapa, CCA e datas vêm do painel da Eleva e se atualizam sozinhas. Aqui você completa a renda e a observação.</div>' : '') +
+      '<label class="campo">Nome do cliente<input class="inp" id="a-nome" required value="' + esc(a.cliente_nome) + '"' + tr + '></label>' +
+      '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">CCA<input class="inp" id="a-analista" list="analistas" value="' + esc(a.analista || '') + '"' + tr + '><datalist id="analistas"><option>Cleo</option><option>JM Processos</option></datalist></label><label class="campo cresce">Enviado em<input class="inp" type="datetime-local" id="a-quando" value="' + local + '"' + tr + '></label></div>' +
+      (ehGestor() ? '<label class="campo">Corretor<select class="inp" id="a-cor"' + tr + '>' + S.perfis.filter((p) => p.ativo).map((p) => '<option value="' + p.id + '"' + (p.id === a.corretor_id ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label>' : '') +
+      '<label class="campo">Etapa<select class="inp" id="a-sit"' + tr + '>' + Object.keys(SIT).map((k) => '<option value="' + k + '"' + (k === a.situacao ? ' selected' : '') + '>' + SIT[k][0] + '</option>').join('') + '</select></label>' +
+      '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">Renda mensal (R$)<input class="inp" id="a-renda" inputmode="decimal" maxlength="14" placeholder="Ex.: 3.200,00" value="' + (a.renda ? Number(a.renda).toLocaleString('pt-BR', { minimumFractionDigits: 2 }) : '') + '"></label><label class="campo cresce">Tipo de renda<select class="inp" id="a-rtipo"><option value="">Não informado</option>' + Object.keys(TIPO_RENDA).map((k) => '<option value="' + k + '"' + (k === a.renda_tipo ? ' selected' : '') + '>' + TIPO_RENDA[k] + '</option>').join('') + '</select></label></div>' +
       '<label class="campo">Observação<textarea class="inp" id="a-obs" maxlength="500" placeholder="Ex.: falta comprovante de renda">' + esc(a.observacao || '') + '</textarea></label>' +
       '<div class="small muted">Não coloque CPF nem números de documentos.</div>' +
-      '<div class="linha" style="justify-content:flex-end;gap:8px">' + (!n ? '<button type="button" class="btn perigo" data-a="apagarAnalise" data-id="' + a.id + '">Apagar</button><div class="cresce"></div>' : '') + '<button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn pri">Salvar</button></div></form>';
+      '<div class="linha" style="justify-content:flex-end;gap:8px">' + (!n && !dp ? '<button type="button" class="btn perigo" data-a="apagarAnalise" data-id="' + a.id + '">Apagar</button><div class="cresce"></div>' : '') + '<button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn pri">Salvar</button></div></form>';
   }
 
   // ---------- DISTRIBUIR (gestor) ----------
@@ -1543,7 +1567,7 @@
     const op = (v, t, d) => '<button type="button" role="radio" aria-checked="' + (p === v) + '" data-a="setTema" data-k="' + v + '" class="cartao" style="flex:1 1 180px;text-align:left;padding:16px;border:' + (p === v ? '2px solid var(--accent)' : '1px solid var(--line2)') + ';display:flex;flex-direction:column;gap:4px;color:var(--txt)"><b>' + t + '</b><span class="small muted">' + d + '</span></button>';
     return '<h1>Configurações</h1><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Foto de perfil</h2><div class="linha" style="gap:16px">' + avatar(S.eu, 84) + '<div style="display:flex;flex-direction:column;gap:8px"><label class="btn pri" style="align-self:flex-start">Escolher foto<input type="file" accept="image/*" class="sr" data-ch="foto" data-id="' + S.eu.id + '"></label>' + (S.eu.foto ? '<button type="button" class="btn lnk perigo" data-a="tirarFoto" data-id="' + S.eu.id + '" style="align-self:flex-start;padding:0">Tirar foto</button>' : '') + '<span class="small muted">A foto aparece no menu, no painel e no ranking.</span></div></div></div><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2 id="t-ap">Aparência</h2><div class="small muted">A escolha fica salva neste aparelho.</div><div role="radiogroup" aria-labelledby="t-ap" class="linha">' + op('light', 'Claro', 'Fundo branco-gelo e letras azuis.') + op('dark', 'Escuro', 'Fundo azul-marinho, bom para a noite.') + op('auto', 'Automático', 'Segue o modo do aparelho.') + '</div></div>' +
       '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;max-width:560px" data-sub="minhaSenha"><h2>Trocar minha senha</h2><label class="campo">Nova senha (mínimo 10, com letras e números)<input class="inp" type="password" id="c-senha" autocomplete="new-password" minlength="10" required></label><label class="campo">Repita a nova senha<input class="inp" type="password" id="c-senha2" autocomplete="new-password" minlength="10" required></label><button type="submit" class="btn pri" style="align-self:flex-start">Salvar nova senha</button></form>' +
-      (pode('integracao') ? cartaoBot() + cartaoEmail() : '') + (ehMestre() && ehGestor() ? cartaoAuditoria() + cartaoReset() : '') +
+      (pode('integracao') ? cartaoBot() + cartaoAnalises() : '') + (ehMestre() && ehGestor() ? cartaoAuditoria() + cartaoReset() : '') +
       '<div class="cartao pad"><h2>Conta</h2><div class="muted" style="margin-top:6px">' + esc(S.eu.nome) + ' · usuário <span class="mono">' + esc(S.eu.usuario) + '</span> · ' + (ehGestor() ? 'Gestor' : 'Corretor') + '</div><button type="button" class="btn" data-a="sair" style="margin-top:12px">Sair do sistema</button></div>';
   }
 
@@ -1579,11 +1603,10 @@
   // ---------- integração BotConversa ----------
   const urlBot = () => CFG.url + '/rest/v1/rpc/receber_botconversa?apikey=' + encodeURIComponent(CFG.chave);
   const corpoBot = (nomeAt) => JSON.stringify({ token: S.chaveBot || '', nome: '{{nome}}', telefone: '{{telefone}}', atendente: nomeAt || 'Nome do corretor' }, null, 2);
-  function cartaoEmail() {
-    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Análises lidas do e-mail</h2>' +
-      '<div class="small muted">Uma tarefa automática lê o e-mail da Eleva (documentação enviada aos analistas e as respostas) e atualiza a tela Análises de crédito: cliente, corretor, dia e hora do envio, situação e a resposta do analista. A chave abaixo é secreta e só é usada por essa tarefa.</div>' +
-      (S.chaveEmail ? '<code class="mono small" style="overflow-wrap:anywhere;background:var(--soft2);border:1px solid var(--line);border-radius:8px;padding:8px 10px">' + esc(S.chaveEmail) + '</code>'
-        : '<button type="button" class="btn" data-a="verEmail" style="align-self:flex-start">Mostrar chave</button>') + '</div>';
+  function cartaoAnalises() {
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Análises de crédito do painel</h2>' +
+      '<div class="small muted">O painel da Eleva, no computador do escritório, envia para cá só o necessário: cliente (primeiro e último nome), corretor, CCA, etapa, renda e as datas do contato. CPF, telefone, documentos, textos e acesso ao e-mail não passam por aqui.</div>' +
+      (S.envioAn ? avisoEnvio() : '<div class="small muted">Nenhum envio recebido ainda.</div>') + '</div>';
   }
   function cartaoBot() {
     const lin = (t, v, a) => '<div style="display:flex;flex-direction:column;gap:4px"><span class="small muted">' + t + '</span><div class="linha" style="gap:8px;flex-wrap:nowrap"><code class="mono small" style="flex:1;min-width:0;overflow-wrap:anywhere;background:var(--soft2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;white-space:pre-wrap">' + esc(v) + '</code>' + (a ? '<button type="button" class="btn" data-a="copiarBot" data-k="' + a + '">Copiar</button>' : '') + '</div></div>';
@@ -1804,7 +1827,6 @@
     },
     ativo: async (el) => { const p = perfil(el.dataset.id); const v = !p.ativo; if (!v && !confirm('Bloquear o acesso de ' + p.nome + '? O histórico continua guardado.')) return; try { ok(await sb.rpc('definir_ativo', { p_id: p.id, p_ativo: v })); p.ativo = v; render(); toast(v ? 'Acesso liberado.' : 'Acesso bloqueado.'); } catch (e) { toast(msgErro(e), true); } },
     tirarFoto: async (el) => { const id = el.dataset.id; try { ok(await sb.rpc('definir_foto', { p_id: id, p_foto: null })); const p = perfil(id); if (p) p.foto = null; if (id === S.eu.id) S.eu.foto = null; render(); } catch (e) { toast(msgErro(e), true); } },
-    verEmail: async () => { const r = await sb.rpc('chave_email'); if (r.error) { toast('Não deu para carregar a chave. Rode o banco.sql no Supabase.', true); return; } S.chaveEmail = r.data; render(); },
     verAuditoria: async () => { const r = await sb.from('auditoria').select('quando,quem_nome,acao,tabela,registro,antes,depois,ip,navegador').order('quando', { ascending: false }).limit(200); if (r.error) { toast(/auditoria|relation|exist|schema cache/i.test(r.error.message || '') ? 'Falta rodar a atualização do banco (banco.sql) no Supabase.' : msgErro(r.error), true); return; } S.aud = r.data || []; render(); },
     verBot: async () => { const r = await sb.rpc('chave_botconversa'); if (r.error) { toast('Não deu para carregar a integração. Rode a atualização do banco.', true); return; } S.chaveBot = r.data; render(); },
     copiarBot: async (el) => { try { await navigator.clipboard.writeText(el.dataset.k === 'url' ? urlBot() : corpoBot()); toast('Copiado.'); } catch (e) { toast('Não deu para copiar. Selecione o texto e copie.', true); } },
@@ -2016,9 +2038,14 @@
     },
     salvarAnalise: async (form) => {
       const id = form.dataset.id;
-      const reg = { cliente_nome: val('a-nome').trim(), analista: val('a-analista').trim() || null, enviado_em: new Date(val('a-quando')).toISOString(), situacao: val('a-sit'), observacao: val('a-obs').trim() || null, atualizado_em: new Date().toISOString() };
+      const ant = S.analises.find((x) => x.id === +id); const rt = val('a-renda').trim();
+      const renda = lerRenda(rt); if (rt && !renda) { toast('Confira a renda: use só o valor, por exemplo 3.200,00.', true); return; }
+      const tipo = val('a-rtipo') || null;
+      let reg = { cliente_nome: val('a-nome').trim(), analista: val('a-analista').trim() || null, enviado_em: new Date(val('a-quando')).toISOString(), situacao: val('a-sit'), observacao: val('a-obs').trim() || null, atualizado_em: new Date().toISOString() };
       if (ehGestor()) reg.corretor_id = val('a-cor'); else if (!id) reg.corretor_id = S.eu.id;
-      if (/\d{3}\.?\d{3}\.?\d{3}-?\d{2}/.test(reg.observacao || '') || /\d{3}\.?\d{3}\.?\d{3}-?\d{2}/.test(reg.cliente_nome)) { toast('Parece que tem um CPF no texto. Tire antes de salvar.', true); return; }
+      if (ant && ant.origem === 'painel') reg = { observacao: reg.observacao };
+      if (!ant || (Number(ant.renda) || null) !== renda || (ant.renda_tipo || null) !== tipo) { reg.renda = renda; reg.renda_tipo = tipo; reg.renda_manual = !!(renda || tipo); }
+      if (/\d{3}\.?\d{3}\.?\d{3}-?\d{2}/.test(reg.observacao || '') || /\d{3}\.?\d{3}\.?\d{3}-?\d{2}/.test(reg.cliente_nome || '')) { toast('Parece que tem um CPF no texto. Tire antes de salvar.', true); return; }
       try { const q = id ? sb.from('analises').update(reg).eq('id', +id) : sb.from('analises').insert(reg); const r = await q.select().single(); const a = ok(r); S.analises = S.analises.filter((x) => x.id !== a.id); S.analises.unshift(a); S.analises.sort((x, y) => (x.enviado_em < y.enviado_em ? 1 : -1)); S.modal = null; render(); toast('Análise salva.'); } catch (e) { toast(msgErro(e), true); }
     },
     distribuir: async () => {

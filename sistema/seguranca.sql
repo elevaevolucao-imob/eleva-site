@@ -173,7 +173,8 @@ revoke all on function public._restricao(text, text, text) from public, anon, au
 
 select public._restricao('etapas', 'etapas_cor_formato', $r$cor ~ '^#[0-9A-Fa-f]{6}$'$r$);
 select public._restricao('etapas', 'etapas_nome_tam', 'length(nome) between 1 and 60');
-select public._restricao('analises', 'analises_situacao_valida', $r$situacao in ('enviado','aguardando','pendente','scr','condicionado','aprovado','reprovado','restricao','outro','forasistema','formularios','semretorno')$r$);
+select public._restricao('analises', 'analises_situacao_valida', $r$situacao in ('enviado','aguardando','pendente','scr','condicionado','aprovado','reprovado','restricao','outro','forasistema','formularios','semretorno','credito','medioprazo','vendido')$r$);
+select public._restricao('analises', 'analises_renda', $r$(renda is null or (renda > 0 and renda <= 1000000)) and (renda_tipo is null or renda_tipo in ('formal','informal','mista'))$r$);
 select public._restricao('analises', 'analises_tam', 'length(cliente_nome) <= 300 and length(coalesce(analista, '''')) <= 150 and length(coalesce(observacao, '''')) <= 5000 and length(coalesce(resposta, '''')) <= 1000 and length(coalesce(thread_id, '''')) <= 200');
 select public._restricao('clientes', 'clientes_tam', 'length(nome) <= 300 and length(coalesce(telefone, '''')) <= 40 and length(coalesce(origem, '''')) <= 150 and length(coalesce(empreendimento, '''')) <= 300 and coalesce(array_length(etiquetas, 1), 0) <= 40');
 select public._restricao('notas', 'notas_tam', 'length(texto) <= 10000');
@@ -266,22 +267,9 @@ begin
   return t;
 end $$;
 
-create or replace function public.chave_email()
-returns text language plpgsql security definer set search_path = public, extensions, pg_temp as $$
-declare t text;
-begin
-  if not public.pode('integracao') then raise exception 'Você não tem permissão para ver a integração.'; end if;
-  select token into t from public.integracao_email where id = 1;
-  if t is null then
-    t := encode(gen_random_bytes(18), 'hex');
-    insert into public.integracao_email(id, token) values (1, t);
-  end if;
-  perform public._registrar('VIU CHAVE', 'integracao_email', 'E-mail', null, null);
-  return t;
-end $$;
-
 -- Gera uma chave nova (a antiga para de funcionar na hora). Use se suspeitar de vazamento.
--- p_qual: 'botconversa' ou 'email'. Depois, atualize a chave no BotConversa ou na tarefa do e-mail.
+-- p_qual: 'botconversa' ou 'email'. Depois, atualize a chave no BotConversa ou, a de 'email' (análises de crédito),
+-- em credenciais/chave_corretores.txt do painel do escritório. Do 'email' o banco só guarda o resumo.
 create or replace function public.trocar_chave(p_qual text)
 returns text language plpgsql security definer set search_path = public, extensions, pg_temp as $$
 declare t text := encode(gen_random_bytes(24), 'hex');
@@ -291,7 +279,8 @@ begin
   if p_qual = 'botconversa' then
     insert into public.integracoes(id, token) values (1, t) on conflict (id) do update set token = excluded.token, criado_em = now();
   elsif p_qual = 'email' then
-    insert into public.integracao_email(id, token) values (1, t) on conflict (id) do update set token = excluded.token, criado_em = now();
+    insert into public.integracao_email(id, token_hash) values (1, encode(sha256(convert_to(t, 'utf8')), 'hex'))
+      on conflict (id) do update set token_hash = excluded.token_hash, token = null, criado_em = now();
   else
     raise exception 'Use botconversa ou email.';
   end if;
@@ -352,43 +341,6 @@ begin
   perform public._encerrar_sessoes(p_id);
 end $$;
 
--- E-mail com nome ou analista enorme é cortado em vez de travar a integração
-create or replace function public.receber_analise(
-  token text, p_thread text, p_cliente text, p_corretor text, p_analista text,
-  p_enviado_em timestamptz, p_situacao text, p_resposta text default null, p_respondido_em timestamptz default null)
-returns text language plpgsql security definer set search_path = public, pg_temp as $$
-declare
-  v_tok text; v_cor uuid; v_at text; v_n int; v_id bigint; v_sit text; v_resp text;
-begin
-  select i.token into v_tok from public.integracao_email i where i.id = 1;
-  if v_tok is null or token is null or token <> v_tok then raise exception 'Chave inválida.'; end if;
-  if coalesce(trim(p_thread), '') = '' then raise exception 'Conversa ausente.'; end if;
-  if coalesce(trim(p_cliente), '') = '' then raise exception 'Cliente ausente.'; end if;
-  v_sit := coalesce(nullif(trim(p_situacao), ''), 'enviado');
-  if v_sit not in ('enviado','aguardando','pendente','scr','condicionado','aprovado','reprovado','restricao','outro','forasistema','formularios','semretorno') then
-    raise exception 'Situação desconhecida: %', v_sit;
-  end if;
-  v_resp := left(nullif(trim(coalesce(p_resposta, '')), ''), 400);
-  v_at := lower(trim(coalesce(p_corretor, '')));
-  select p.id into v_cor from public.perfis p where p.ativo and (lower(p.usuario) = v_at or lower(p.nome) = v_at) limit 1;
-  if v_cor is null then
-    select count(*) into v_n from public.perfis p where p.ativo and lower(split_part(p.nome, ' ', 1)) = split_part(v_at, ' ', 1);
-    if v_n = 1 then select p.id into v_cor from public.perfis p where p.ativo and lower(split_part(p.nome, ' ', 1)) = split_part(v_at, ' ', 1); end if;
-  end if;
-  if v_cor is null then raise exception 'Corretor % não encontrado no sistema.', p_corretor; end if;
-
-  select a.id into v_id from public.analises a where a.thread_id = p_thread;
-  if v_id is null then
-    insert into public.analises(cliente_nome, corretor_id, analista, enviado_em, situacao, observacao, atualizado_em, thread_id, respondido_em, resposta, origem)
-    values (left(trim(p_cliente), 300), v_cor, left(nullif(trim(coalesce(p_analista, '')), ''), 150), coalesce(p_enviado_em, now()), v_sit, null, now(), left(p_thread, 200), p_respondido_em, v_resp, 'email');
-    return 'criada';
-  end if;
-  update public.analises set analista = coalesce(left(nullif(trim(coalesce(p_analista, '')), ''), 150), analista),
-    situacao = v_sit, respondido_em = p_respondido_em, resposta = v_resp, atualizado_em = now()
-  where id = v_id;
-  return 'atualizada';
-end $$;
-
 -- ---------- 7. Portas fechadas: visitante não executa nada além das duas integrações ----------
 do $$
 declare f record;
@@ -414,10 +366,11 @@ begin
   end loop;
 end $$;
 grant execute on function public.receber_botconversa(text, text, text, text, text) to anon;
-grant execute on function public.receber_analise(text, text, text, text, text, timestamptz, text, text, timestamptz) to anon;
+grant execute on function public.receber_analises(text, jsonb) to anon;
 revoke all on all tables in schema public from anon;
 revoke all on all sequences in schema public from anon;
 revoke all on public.integracoes, public.integracao_email from anon, authenticated;
+revoke insert, update, delete, truncate on public.analises_envio from authenticated;
 -- o que o dono do banco criar no futuro também nasce fechado para visitantes
 alter default privileges for role postgres revoke execute on functions from public;
 alter default privileges for role postgres in schema public revoke execute on functions from anon;

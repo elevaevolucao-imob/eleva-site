@@ -24,7 +24,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 SIS = RAIZ / "sistema"
 EXCECOES = json.loads((Path(__file__).parent / "excecoes_html.json").read_text(encoding="utf-8"))
 MARCA = "-- >>>>> REFORÇO DE SEGURANÇA"
-ENDPOINTS_PUBLICOS = {"receber_botconversa", "receber_analise"}
+ENDPOINTS_PUBLICOS = {"receber_botconversa", "receber_analises"}
 # concessões antigas a visitantes que o reforço (fim do banco.sql) revoga
 ANON_ANTIGOS = {"tem_gestor", "criar_primeiro_gestor"}
 VENDOR = {"supabase.js", "ler-planilha.js", "logo.js"}

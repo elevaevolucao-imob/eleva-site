@@ -695,3 +695,59 @@ def test_tudo_que_e_clicavel_mostra_a_maozinha(navegador, servidor, rota):
         .filter((e) => e.offsetParent && e.getAttribute('aria-disabled') !== 'true' && getComputedStyle(e).cursor !== 'pointer').map((e) => e.outerHTML.slice(0, 100))""")
     assert ruins == []
     ctx.close()
+
+
+def _analises(navegador, servidor, eu, tela=None):
+    from datetime import datetime, timedelta, timezone
+    ag = datetime.now(timezone.utc)
+    h = lambda n: (ag - timedelta(hours=n)).isoformat(timespec="seconds")
+    base = {"corretor_id": CORRETOR, "observacao": None, "resposta": None, "atualizado_em": h(1), "origem": "painel", "renda_manual": False}
+    db = _db(eu)
+    db["perfis"][1]["nome"] = "Bruno Teste"
+    db["analises"] = [
+        {**base, "id": 1, "cliente_nome": "Ana Exemplo", "analista": "Cléo Correspondente", "enviado_em": h(30), "situacao": "aguardando",
+         "renda": 3200.5, "renda_tipo": "formal", "respondido_em": None, "cobrado_em": h(5)},
+        {**base, "id": 2, "cliente_nome": "Caio Exemplo", "analista": "JM Processos", "enviado_em": "2026-10-13T00:00:00", "situacao": "credito",
+         "renda": None, "renda_tipo": None, "respondido_em": h(50), "cobrado_em": h(70)},
+        {**base, "id": 3, "cliente_nome": "Lia Exemplo", "analista": None, "enviado_em": h(200), "situacao": "vendido",
+         "renda": 8000, "renda_tipo": "mista", "respondido_em": None, "cobrado_em": None}]
+    db["analises_envio"] = [{"id": 1, "ultimo_envio": h(0)}]
+    ctx = navegador.new_context(**({"viewport": tela} if tela else {}))
+    pg = ctx.new_page()
+    erros: list[str] = []
+    pg.on("pageerror", lambda e: erros.append(str(e)))
+    pg.add_init_script("window.__DB = " + json.dumps(db) + ";")
+    pg.route("**/sistema/supabase.js*", lambda r: r.fulfill(status=200, content_type="text/javascript", body=FALSO))
+    pg.goto(f"{servidor}/sistema/index.html#/analises")
+    pg.wait_for_selector("table.t")
+    pg.wait_for_timeout(300)
+    return ctx, pg, erros
+
+
+def test_analises_do_painel_mostram_etapa_renda_e_contato(navegador, servidor):
+    ctx, pg, erros = _analises(navegador, servidor, MESTRE)
+    t = pg.locator("table.t").inner_text()
+    for parte in ["Ana Exemplo", "3.200,50", "Aguardando o CCA há 5 h", "CCA respondeu há 2 dias", "Pendência de crédito", "Não informada", "Vendido", "Sem registro de contato"]:
+        assert parte in t, parte
+    assert "13/10/2026 às" not in t
+    assert pg.locator("text=Atualizado pelo painel da Eleva").count() == 1
+    assert erros == []
+    ctx.close()
+
+
+@pytest.mark.parametrize("digitado,gravado", [("3.200,00", 3200), ("R$ 1500", 1500), ("123.456.789-01", None), ("dois mil", None)])
+def test_na_analise_do_painel_so_muda_renda_e_observacao(navegador, servidor, digitado, gravado):
+    ctx, pg, erros = _analises(navegador, servidor, CORRETOR)
+    pg.locator("tr[data-id='2']").click()
+    assert pg.locator("#a-sit").is_disabled() and pg.locator("#a-nome").is_disabled()
+    assert pg.locator("[data-a='apagarAnalise']").count() == 0
+    pg.fill("#a-renda", digitado)
+    pg.locator("form[data-sub='salvarAnalise'] button[type='submit']").click()
+    pg.wait_for_timeout(300)
+    grav = [g for g in pg.evaluate("window.__gravacoes") if g[1] == "analises"]
+    if gravado is None:
+        assert grav == []
+    else:
+        assert grav == [["update", "analises", {"observacao": None, "renda": gravado, "renda_tipo": None, "renda_manual": True}]]
+    assert erros == []
+    ctx.close()

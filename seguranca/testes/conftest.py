@@ -65,7 +65,10 @@ def _dados(cx: psycopg.Connection) -> dict:
     cx.execute("insert into public.tarefas (corretor_id, titulo) values (%s, 'Tarefa do Leo')", (ids["leo"],))
     cx.execute("insert into public.pontos (corretor_id, tipo, pontos, status) values (%s, 'visita', 3, 'pendente')", (ids["gestor"],))
     cx.execute("insert into public.integracoes (id, token) values (1, %s) on conflict (id) do update set token = excluded.token", (TOKEN_BOT,))
-    cx.execute("insert into public.integracao_email (id, token) values (1, %s) on conflict (id) do update set token = excluded.token", (TOKEN_EMAIL,))
+    if cx.execute("select 1 from information_schema.columns where table_name = 'integracao_email' and column_name = 'token_hash'").fetchone():
+        cx.execute("insert into public.integracao_email (id, token_hash) values (1, encode(sha256(convert_to(%s, 'utf8')), 'hex'))", (TOKEN_EMAIL,))
+    else:  # banco antigo guardava a chave aberta; o banco.sql de hoje precisa trocar pelo resumo
+        cx.execute("insert into public.integracao_email (id, token) values (1, %s)", (TOKEN_EMAIL,))
     return ids
 
 

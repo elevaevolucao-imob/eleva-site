@@ -720,6 +720,9 @@ def main():
     # Sistema dos corretores (pasta sistema/ do repositório, copiada como está)
     if (RAIZ / "sistema").is_dir():
         shutil.copytree(RAIZ / "sistema", SAIDA / "sistema", ignore=shutil.ignore_patterns("*.sql", "*.md"))
+        # o feed "Café com Evolução" usa os mesmos preços e a mesma lista de imóveis do site
+        precos = {im["slug"]: round(im["preco"]) if im["preco"] else 0 for im in imoveis}
+        (SAIDA / "sistema" / "precos.js").write_text(f"window.ELEVA_PRECOS = {json.dumps(precos)};\n", encoding="utf-8")
     (SAIDA / ".nojekyll").write_text("")
     (SAIDA / "index.html").write_text(pag_inicio(imoveis, bairros), encoding="utf-8")
     urls = [""]

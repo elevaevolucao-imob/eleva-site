@@ -422,10 +422,11 @@ def test_cafe_com_evolucao(navegador, servidor, eu):
     pg.wait_for_selector(".cf-post")
     assert pg.locator(".lateral nav a[href='#/cafe'] .qtd").count() == 0, "aviso de novidade não sumiu"
     posts = pg.evaluate("window.ELEVA_CAFE")
-    assert pg.locator(".cf-post").count() == len(posts)
-    assert [p["id"] for p in posts] == sorted({p["id"] for p in posts}, reverse=True)
-    for p in posts:
-        assert 2 <= len(p["cards"]) <= 4 and 2 <= len(p["pratica"]) <= 4 and p["legenda"] and len(p["data"]) == 10
+    # ordem fixa do feed: mercado, empreendimento, reflexão, e recomeça
+    tipos = pg.locator(".cf-post").evaluate_all("(l) => l.map((x) => x.dataset.tipo)")
+    assert len(tipos) >= 3 * min(len(posts), 7) and tipos[:21] == ["mercado", "imovel", "reflexao"] * 7
+    ids = pg.locator(".cf-post").evaluate_all("(l) => l.map((x) => x.dataset.cafe)")
+    assert len(set(ids)) == len(ids), "publicação repetida no feed"
     um = pg.locator(".cf-post").first
     assert um.locator(".cf-seta.esq").is_hidden()
     for _ in range(len(posts[0]["cards"]) + 1):
@@ -434,21 +435,76 @@ def test_cafe_com_evolucao(navegador, servidor, eu):
     um.locator("[data-a='cafeMais']").click()
     assert um.locator(".cf-leg p").count() == len(posts[0]["legenda"])
     assert um.locator(".cf-card.pratica:not([aria-hidden])").count() == 1, "voltou para a capa ao redesenhar"
-    um.locator("[data-a='cafeSalvar']").click()
+    for k in range(3):
+        pg.locator(".cf-post").nth(k).locator("[data-a='cafeSalvar']").click()
     pg.click("#cf-aba-salvas")
-    assert pg.locator(".cf-post").count() == 1
+    assert pg.locator(".cf-post").count() == 3
+    pg.click("#cf-aba-imoveis")
+    assert pg.locator(".cf-post").count() == pg.evaluate("window.ELEVA_CAFE_IMOVEIS.length")
     _limpo(pg, erros)
+    ctx.close()
+
+
+def test_cafe_conteudo_bem_formado(navegador, servidor):
+    ctx, pg, _ = _abrir(navegador, servidor, CORRETOR, "#/cafe")
+    for nome in ("ELEVA_CAFE", "ELEVA_CAFE_REFLEXOES"):
+        posts = pg.evaluate("window." + nome)
+        assert [p["id"] for p in posts] == sorted({p["id"] for p in posts}, reverse=True), nome
+        for p in posts:
+            assert 2 <= len(p["cards"]) <= 4 and 2 <= len(p["pratica"]) <= 4 and p["legenda"] and len(p["data"]) == 10, p["titulo"]
+    im = pg.evaluate("window.ELEVA_CAFE_IMOVEIS")
+    assert len({x["s"] for x in im}) == len(im)
+    tudo = json.dumps([im, pg.evaluate("[window.ELEVA_CAFE, window.ELEVA_CAFE_REFLEXOES]")], ensure_ascii=False).lower()
+    for proibido in ("420 meses", "kit de acabamento", "arquitet", "valor de anúncio", "arjona", "murilo"):
+        assert proibido not in tudo, proibido
+    for x in im:
+        assert all(x[k] for k in ("n", "b", "q", "onde", "como", "quem", "lazer", "perg")), x["s"]
+    ctx.close()
+
+
+def test_cafe_empreendimentos_giram_e_seguem_o_site(navegador, servidor):
+    """Em uma semana todos os empreendimentos passam pelo feed; o que saiu do site não aparece; o preço é o do site."""
+    vistos, total = set(), 0
+    for dia in range(1, 8):
+        ctx = navegador.new_context()
+        pg = ctx.new_page()
+        pg.clock.set_fixed_time(f"2027-01-{dia:02d}T15:00:00Z")
+        pg.add_init_script("window.__DB = " + json.dumps(_db(CORRETOR)) + ";")
+        pg.route("**/sistema/supabase.js*", lambda r: r.fulfill(status=200, content_type="text/javascript", body=FALSO))
+        pg.goto(f"{servidor}/sistema/index.html#/cafe")
+        pg.wait_for_selector(".cf-post")
+        vistos |= set(pg.locator(".cf-post[data-tipo=imovel]").evaluate_all("(l) => l.map((x) => x.dataset.cafe)"))
+        total = pg.evaluate("window.ELEVA_CAFE_IMOVEIS.length")
+        ctx.close()
+    assert len(vistos) == total
+    ctx = navegador.new_context()
+    pg = ctx.new_page()
+    pg.add_init_script("window.__DB = " + json.dumps(_db(CORRETOR)) + ";")
+    pg.route("**/sistema/supabase.js*", lambda r: r.fulfill(status=200, content_type="text/javascript", body=FALSO))
+    pg.route("**/sistema/precos.js*", lambda r: r.fulfill(status=200, content_type="text/javascript", body='window.ELEVA_PRECOS = {"grand-via": 273990, "pharos": 0};'))
+    pg.goto(f"{servidor}/sistema/index.html#/cafe")
+    pg.wait_for_selector(".cf-post")
+    pg.click("#cf-aba-imoveis")
+    assert pg.locator(".cf-post").count() == 2
+    txt = pg.locator(".cf").text_content()
+    assert "A partir de R$ 273.990. Pode mudar conforme unidade, andar e data." in txt and "Valor sob consulta" in txt
     ctx.close()
 
 
 def test_cafe_textos_cabem_nos_cartoes(navegador, servidor):
     ctx, pg, erros = _abrir(navegador, servidor, CORRETOR, "#/cafe")
-    for largura in (320, 390, 1280):
-        pg.set_viewport_size({"width": largura, "height": 800})
-        pg.wait_for_timeout(100)
-        ruins = pg.evaluate("""[...document.querySelectorAll('.cf-card')].filter((c) => { const r = c.getBoundingClientRect(); return [...c.querySelectorAll(':scope > :not(.cf-marca), .cf-meio *')].some((e) => { const q = e.getBoundingClientRect(); return q.bottom > r.bottom - 8 || q.top < r.top + 8 || q.right > r.right || e.scrollWidth > e.clientWidth + 1; }); }).map((c) => c.innerText)""")
-        assert ruins == [], f"texto estourou em {largura}px: {ruins}"
-        assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"a página rola de lado em {largura}px"
+    for aba in ("todas", "imoveis"):
+        pg.click(f"#cf-aba-{aba}")
+        for largura in (320, 390, 1280):
+            pg.set_viewport_size({"width": largura, "height": 800})
+            pg.wait_for_timeout(100)
+            ruins = pg.evaluate("""[...document.querySelectorAll('.cf-card')].filter((c) => {
+                const r = c.getBoundingClientRect(); const foto = c.querySelector('.cf-img');
+                const teto = foto ? foto.getBoundingClientRect().bottom : c.querySelector('.cf-topo').getBoundingClientRect().bottom;
+                return [...c.querySelectorAll('.cf-meio *, .cf-pe')].some((e) => { const q = e.getBoundingClientRect();
+                  return q.bottom > r.bottom - 8 || q.top < teto + 4 || q.right > r.right || e.scrollWidth > e.clientWidth + 1; }); }).map((c) => c.innerText)""")
+            assert ruins == [], f"texto estourou em {largura}px: {ruins}"
+            assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"a página rola de lado em {largura}px"
     assert erros == []
     ctx.close()
 

@@ -416,7 +416,7 @@ def test_cafe_com_evolucao(navegador, servidor, eu):
     """Feed de mercado: fica antes de Configurações, passa os cartões, salva e guarda a posição ao recarregar os dados."""
     ctx, pg, erros = _abrir(navegador, servidor, eu, "#/pontos")
     menu = [x.split("\n")[0] for x in pg.locator(".lateral nav a").all_inner_texts()]
-    assert menu[-2].startswith("Café com Evolução") and menu[-1] == "Configurações"
+    assert menu[1].startswith("Café com Evolução") and menu[-1] == "Configurações"
     assert pg.locator(".lateral nav a[href='#/cafe'] .qtd").inner_text() == "1"
     pg.click(".lateral nav a[href='#/cafe']")
     pg.wait_for_selector(".cf-post")
@@ -450,4 +450,12 @@ def test_cafe_textos_cabem_nos_cartoes(navegador, servidor):
         assert ruins == [], f"texto estourou em {largura}px: {ruins}"
         assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"a página rola de lado em {largura}px"
     assert erros == []
+    ctx.close()
+
+
+@pytest.mark.parametrize("eu", [MESTRE, CORRETOR])
+def test_cafe_fica_logo_abaixo_do_inicio(navegador, servidor, eu):
+    ctx, pg, _ = _abrir(navegador, servidor, eu, "#/funil")
+    itens = pg.locator("#menu-lateral nav a").evaluate_all("(l) => l.map((a) => a.getAttribute('href'))")
+    assert itens[1] == "#/cafe" and itens.count("#/cafe") == 1
     ctx.close()

@@ -439,8 +439,7 @@ def test_cafe_com_evolucao(navegador, servidor, eu):
         pg.locator(".cf-post").nth(k).locator("[data-a='cafeSalvar']").click()
     pg.click("#cf-aba-salvas")
     assert pg.locator(".cf-post").count() == 3
-    pg.click("#cf-aba-imoveis")
-    assert pg.locator(".cf-post").count() == pg.evaluate("window.ELEVA_CAFE_IMOVEIS.length")
+    assert pg.locator(".cf-abas button").all_inner_texts() == ["Feed", "Salvos"]
     _limpo(pg, erros)
     ctx.close()
 
@@ -476,7 +475,8 @@ def test_cafe_empreendimentos_giram_e_seguem_o_site(navegador, servidor):
         vistos |= set(pg.locator(".cf-post[data-tipo=imovel]").evaluate_all("(l) => l.map((x) => x.dataset.cafe)"))
         total = pg.evaluate("window.ELEVA_CAFE_IMOVEIS.length")
         ctx.close()
-    assert len(vistos) == total
+    assert len({v[:-2] if v.endswith(("-1", "-2")) else v for v in vistos}) == total
+    assert {v[-2:] for v in vistos} >= {"-1", "-2"}, "os outros ângulos não apareceram"
     ctx = navegador.new_context()
     pg = ctx.new_page()
     pg.add_init_script("window.__DB = " + json.dumps(_db(CORRETOR)) + ";")
@@ -484,8 +484,8 @@ def test_cafe_empreendimentos_giram_e_seguem_o_site(navegador, servidor):
     pg.route("**/sistema/precos.js*", lambda r: r.fulfill(status=200, content_type="text/javascript", body='window.ELEVA_PRECOS = {"grand-via": 273990, "pharos": 0};'))
     pg.goto(f"{servidor}/sistema/index.html#/cafe")
     pg.wait_for_selector(".cf-post")
-    pg.click("#cf-aba-imoveis")
-    assert pg.locator(".cf-post").count() == 2
+    ids = pg.locator(".cf-post[data-tipo=imovel]").evaluate_all("(l) => l.map((x) => x.dataset.cafe)")
+    assert ids and all(i.startswith(("i-grand-via", "i-pharos")) for i in ids), ids
     txt = pg.locator(".cf").text_content()
     assert "A partir de R$ 273.990. Pode mudar conforme unidade, andar e data." in txt and "Valor sob consulta" in txt
     ctx.close()
@@ -493,8 +493,17 @@ def test_cafe_empreendimentos_giram_e_seguem_o_site(navegador, servidor):
 
 def test_cafe_textos_cabem_nos_cartoes(navegador, servidor):
     ctx, pg, erros = _abrir(navegador, servidor, CORRETOR, "#/cafe")
-    for aba in ("todas", "imoveis"):
+    nomes = pg.evaluate("Object.keys(window.ELEVA_CAFE_MAIS)")
+    assert sorted(nomes) == sorted(pg.evaluate("window.ELEVA_CAFE_IMOVEIS.map((x) => x.s)")), "imóvel sem os outros ângulos"
+    # salva todas as versões de todos os imóveis, para medir cartão por cartão
+    ids = pg.evaluate("window.ELEVA_CAFE_IMOVEIS.flatMap((x) => ['i-' + x.s, 'i-' + x.s + '-1', 'i-' + x.s + '-2'])")
+    ids += pg.evaluate("window.ELEVA_CAFE.map((x) => 'm' + x.id).concat(window.ELEVA_CAFE_REFLEXOES.map((x) => 'r' + x.id))")
+    chave = pg.evaluate("Object.keys(localStorage).find((k) => k.startsWith('eleva-cafe-visto-')).replace('visto', 'salvas')")
+    pg.evaluate("([k, v]) => localStorage.setItem(k, v)", [chave, ",".join(ids)])
+    for aba in ("todas", "salvas"):
         pg.click(f"#cf-aba-{aba}")
+        if aba == "salvas":
+            assert pg.locator(".cf-post").count() >= len(ids) - 6
         for largura in (320, 390, 1280):
             pg.set_viewport_size({"width": largura, "height": 800})
             pg.wait_for_timeout(100)
@@ -503,7 +512,7 @@ def test_cafe_textos_cabem_nos_cartoes(navegador, servidor):
                 const teto = foto ? foto.getBoundingClientRect().bottom : c.querySelector('.cf-topo').getBoundingClientRect().bottom;
                 return [...c.querySelectorAll('.cf-meio *, .cf-pe')].some((e) => { const q = e.getBoundingClientRect();
                   return q.bottom > r.bottom - 8 || q.top < teto + 4 || q.right > r.right || e.scrollWidth > e.clientWidth + 1; }); }).map((c) => c.innerText)""")
-            assert ruins == [], f"texto estourou em {largura}px: {ruins}"
+            assert ruins == [], f"texto estourou em {largura}px: {ruins[:4]}"
             assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"a página rola de lado em {largura}px"
     assert erros == []
     ctx.close()

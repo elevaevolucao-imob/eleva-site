@@ -442,17 +442,30 @@
     l.forEach((x) => { pos[x.b] = (pos[x.b] || 0) + 1; x.peso = (pos[x.b] - 0.5) / qt[x.b]; });
     return l.sort((a, b) => a.peso - b.peso || a.b.localeCompare(b.b, 'pt-BR'));
   })();
+  // Cada imóvel volta ao feed com um assunto diferente: ficha (0), detalhes (1), vizinhança e lazer (2)
+  const MAIS = window.ELEVA_CAFE_MAIS || {};
+  const POSTS_IMOVEL = (() => {
+    const out = [];
+    for (let volta = 0; volta < 3; volta++) IMOVEIS.forEach((x, i) => {
+      const ang = (volta + i) % 3; const m = MAIS[x.s];
+      if (!ang) out.push(x); else if (m) out.push(Object.assign({}, x, { ang, m, id: x.id + '-' + ang, titulo: x.n + (ang === 1 ? ': detalhes' : ': por perto') }));
+    });
+    return out;
+  })();
   function cafeFeed() {
-    const n = CAFE.length; const dia = Math.round(dataDe(hoje()).getTime() / 86400000); const q = Math.min(n, IMOVEIS.length); const out = [];
+    const n = CAFE.length; const dia = Math.round(dataDe(hoje()).getTime() / 86400000); const q = Math.min(n, POSTS_IMOVEL.length); const out = [];
     for (let i = 0; i < n; i++) {
       out.push(CAFE[i]);
-      if (i < q) out.push(IMOVEIS[(dia * q + i) % IMOVEIS.length]);
-      if (REFLEXOES[i]) out.push(REFLEXOES[i]);
+      if (i < q) out.push(POSTS_IMOVEL[(dia * q + i) % POSTS_IMOVEL.length]);
+      // a mais nova fica no topo; as outras se revezam a cada dia, para nenhuma ficar de fora
+      const r = !i || REFLEXOES.length <= n ? REFLEXOES[i] : REFLEXOES[1 + ((dia * (n - 1) + i - 1) % (REFLEXOES.length - 1))];
+      if (r) out.push(r);
     }
     return out;
   }
-  const cafeAchar = (id) => CAFE.concat(IMOVEIS, REFLEXOES).find((p) => p.id === id);
+  const cafeAchar = (id) => CAFE.concat(POSTS_IMOVEL, REFLEXOES).find((p) => p.id === id);
   const CF = { card: {}, aberto: {}, aba: 'todas', html: '' };
+  const cafePreco = (p) => (p.preco ? 'A partir de ' + cafeReais(p.preco) + '. Pode mudar conforme unidade, andar e data.' : 'Valor sob consulta. Peça a tabela atual à construtora.');
   const cafeLer = (k) => { try { return localStorage.getItem('eleva-cafe-' + k + '-' + S.eu.id) || ''; } catch (e) { return ''; } };
   const cafeGravar = (k, v) => { try { localStorage.setItem('eleva-cafe-' + k + '-' + S.eu.id, v); } catch (e) { /* sem armazenamento */ } };
   const cafeSalvas = () => cafeLer('salvas').split(',').filter(Boolean).map((x) => (/^\d+$/.test(x) ? 'm' + x : x));   // os primeiros salvos eram só o número
@@ -466,23 +479,27 @@
     const meio = (h) => '<div class="cf-meio">' + h + '</div>';
     const bloco = (t, x) => '<div class="cf-sub">' + esc(t) + '</div><div class="cf-txt">' + esc(x) + '</div>';
     const itens = (l) => '<ul>' + l.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>';
+    const capa = (foto, sub) => ['foto', '<div class="cf-img">' + cafeFoto(p, foto) + '</div>' + meio('<div class="cf-tema">' + esc(p.b) + (p.c ? ' · ' + esc(p.c) : '') + '</div><div class="cf-tit">' + esc(p.n) + '</div><div class="cf-q">' + esc(sub) + '</div>')];
+    const fecho = (itensExtra) => ['pratica', meio('<div class="cf-sub">Para lembrar</div>' + itens(itensExtra.concat(cafePreco(p))) + '<div class="cf-perg"><b>Pergunte ao cliente</b>' + esc(p.perg) + '</div>')];
+    if (p.tipo === 'imovel' && p.ang === 1) return [capa('03', 'Detalhes que passam batido'), ['', meio(bloco('Você sabia?', p.m.d[0]))], ['', meio(bloco('Mais um detalhe', p.m.d[1]))], fecho([p.q + '.'])];
+    if (p.tipo === 'imovel' && p.ang === 2) return [capa('04', 'Por perto e no prédio'), ['', meio(bloco('Por perto', p.m.v))], ['', meio(bloco('No condomínio', p.m.l))], fecho([p.q + '.'])];
     if (p.tipo === 'imovel') return [
       ['foto', '<div class="cf-img">' + cafeFoto(p, '01') + '</div>' + meio('<div class="cf-tema">' + esc(p.b) + (p.c ? ' · ' + esc(p.c) : '') + '</div><div class="cf-tit">' + esc(p.n) + '</div><div class="cf-q">' + esc(p.q) + '</div>')],
       ['foto claro', '<div class="cf-img">' + cafeFoto(p, '02') + '</div>' + meio(bloco('Onde fica', p.onde))],
       ['', meio(bloco('Como é', p.como))],
       ['', meio(bloco('Para quem é', p.quem))],
-      ['pratica', meio('<div class="cf-sub">Para lembrar</div>' + itens([p.lazer + '.'].concat(p.preco ? ['A partir de ' + cafeReais(p.preco) + '. Pode mudar conforme unidade, andar e data.'] : ['Valor sob consulta. Peça a tabela atual à construtora.'])) + '<div class="cf-perg"><b>Pergunte ao cliente</b>' + esc(p.perg) + '</div>')]
+      ['pratica', meio('<div class="cf-sub">Para lembrar</div>' + itens([p.lazer + '.', cafePreco(p)]) + '<div class="cf-perg"><b>Pergunte ao cliente</b>' + esc(p.perg) + '</div>')]
     ];
     const r = p.tipo === 'reflexao';
     return [['capa' + (r ? ' kraft' : ''), '<svg class="cf-marca" viewBox="0 0 ' + L.symbol.w + ' ' + L.symbol.h + '" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="' + L.symbol.d + '"/></svg>' + meio('<div class="cf-tema">' + (r ? 'Reflexão · ' : '') + esc(p.tema) + '</div><div class="cf-tit">' + esc(p.titulo) + '</div>') + '<div class="cf-pe">' + esc(cafeData(p.data)) + '</div>']]
       .concat(p.cards.map((c) => ['', meio(bloco(c.t, c.x))]), [[r ? 'pratica kraft' : 'pratica', meio('<div class="cf-sub">Na prática</div>' + itens(p.pratica))]]);
   }
-  const cafeTotal = (p) => (p.tipo === 'imovel' ? 5 : p.cards.length + 2);
+  const cafeTotal = (p) => (p.tipo === 'imovel' ? (p.ang ? 4 : 5) : p.cards.length + 2);
   function cafeCards(p) {
     const n = cafeTotal(p); const at = CF.card[p.id] || 0;
     return cafeLista(p).map((c, i) => '<div class="cf-card ' + c[0] + '" role="group" aria-label="Cartão ' + (i + 1) + ' de ' + n + '"' + (i === at ? '' : ' aria-hidden="true"') + '><div class="cf-topo">' + logoParte('word', 18) + '<span>' + (i + 1) + '/' + n + '</span></div>' + c[1] + '</div>').join('');
   }
-  const cafeLegenda = (p) => (p.tipo === 'imovel' ? [p.quem, p.onde, p.como, 'Lazer e diferenciais: ' + p.lazer + '.'] : p.legenda);
+  const cafeLegenda = (p) => (p.ang === 1 ? [p.m.d[0], p.m.d[1]] : p.ang === 2 ? ['Por perto: ' + p.m.v, 'No condomínio: ' + p.m.l] : p.tipo === 'imovel' ? [p.quem, p.onde, p.como, 'Lazer e diferenciais: ' + p.lazer + '.'] : p.legenda);
   function cafePost(p) {
     const at = CF.card[p.id] || 0; const n = cafeTotal(p); const salva = cafeSalvas().includes(p.id); const ab = !!CF.aberto[p.id]; const leg = cafeLegenda(p);
     const bt = (a, rot, icone, extra) => '<button type="button" class="cf-bt" id="cf-' + a + '-' + p.id + '" data-a="' + a + '" data-id="' + p.id + '" aria-label="' + rot + '" title="' + rot + '"' + (extra || '') + '>' + ic(icone, 24) + '</button>';
@@ -500,10 +517,10 @@
   function pgCafe() {
     if (CAFE.length) cafeGravar('visto', String(CAFE[0].num));
     const salvas = cafeSalvas();
-    const l = CF.aba === 'salvas' ? salvas.map(cafeAchar).filter(Boolean).reverse() : CF.aba === 'imoveis' ? IMOVEIS.slice().sort((a, b) => a.b.localeCompare(b.b, 'pt-BR') || a.n.localeCompare(b.n, 'pt-BR')) : cafeFeed();
+    const l = CF.aba === 'salvas' ? salvas.map(cafeAchar).filter(Boolean).reverse() : cafeFeed();
     const aba = (v, t) => '<button type="button" id="cf-aba-' + v + '" data-a="cafeAba" data-k="' + v + '" aria-pressed="' + (CF.aba === v) + '">' + t + '</button>';
     return '<div class="cf"><div class="cf-perfil"><span class="cf-avatar g">' + logoParte('symbol', 42) + '</span><div><h1>Café com Evolução</h1><div class="muted">Mercado, empreendimentos e reflexões para a equipe Eleva.</div></div></div>' +
-      '<div class="cf-abas">' + aba('todas', 'Feed') + aba('imoveis', 'Empreendimentos') + aba('salvas', 'Salvos') + '</div>' +
+      '<div class="cf-abas">' + aba('todas', 'Feed') + aba('salvas', 'Salvos') + '</div>' +
       (l.length ? l.map(cafePost).join('') : '<div class="vazio" style="text-align:center">' + (CF.aba === 'salvas' ? 'Nada salvo ainda. Toque no marcador de uma publicação para guardar aqui.' : 'Nenhuma publicação ainda.') + '</div>') + '</div>';
   }
   // passa o cartão sem redesenhar a tela, para a transição deslizar
@@ -1798,7 +1815,7 @@
     cafeSalvar: (el) => { const id = el.dataset.id; const l = cafeSalvas(); const tem = l.includes(id); cafeGravar('salvas', (tem ? l.filter((x) => x !== id) : l.concat(id)).join(',')); render(); toast(tem ? 'Tirado dos salvos.' : 'Salvo neste aparelho.'); },
     cafeCopiar: async (el) => {
       const p = cafeAchar(el.dataset.id); if (!p) return;
-      const txt = p.tipo === 'imovel' ? [p.n + ' · ' + p.b, 'Onde fica: ' + p.onde, 'Como é: ' + p.como, 'Para quem é: ' + p.quem, 'Lazer e diferenciais: ' + p.lazer + '.', p.preco ? 'A partir de ' + cafeReais(p.preco) + '. Pode mudar conforme unidade, andar e data.' : 'Valor sob consulta.'].join('\n')
+      const txt = p.ang ? [p.n + ' · ' + p.b].concat(cafeLegenda(p), cafePreco(p)).join('\n') : p.tipo === 'imovel' ? [p.n + ' · ' + p.b, 'Onde fica: ' + p.onde, 'Como é: ' + p.como, 'Para quem é: ' + p.quem, 'Lazer e diferenciais: ' + p.lazer + '.', p.preco ? 'A partir de ' + cafeReais(p.preco) + '. Pode mudar conforme unidade, andar e data.' : 'Valor sob consulta.'].join('\n')
         : [p.titulo].concat(p.legenda, 'Na prática:\n' + p.pratica.map((x) => '- ' + x).join('\n')).join('\n\n');
       try { await navigator.clipboard.writeText(txt); toast('Texto copiado.'); } catch (e) { toast('Não deu para copiar. Selecione o texto e copie.', true); }
     },

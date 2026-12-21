@@ -3,6 +3,62 @@
    nada de copiar trecho do vídeo. Tema político, aposta e indicação de investimento ficam de fora. Arquivo público.
    id | data: AAAA-MM-DD | tema | titulo: capa | cards: { t, x } | pratica | legenda | canal | video: código do YouTube */
 window.ELEVA_CAFE_REFLEXOES = [
+  { id: 14, data: '2026-12-21', tema: 'Consistência', titulo: 'O que constrói um negócio não é o grande acerto', canal: 'Alfredo Soares', video: 'x1Id-U0Db1c',
+    cards: [
+      { t: 'A ideia', x: 'Muitos acertos pequenos, repetidos, fazem uma empresa. Já um erro grande pode derrubar.' },
+      { t: 'No nosso dia', x: 'Ligar no horário combinado, mandar a simulação certa, confirmar a visita. Nada disso aparece, mas soma.' },
+      { t: 'Proteja-se', x: 'Deixe escrito que preço e condição podem mudar. Um aviso simples evita um problema grande.' }
+    ],
+    pratica: ['Escolha um acerto pequeno de hoje e repita amanhã.', 'Revise se a sua proposta avisa que o valor pode mudar.'],
+    legenda: ['Melhorar um pouco por dia vale mais do que esperar a venda perfeita.'] },
+  { id: 13, data: '2026-12-21', tema: 'Carteira', titulo: 'Cliente novo e cliente que volta', canal: 'Alfredo Soares', video: 'x1Id-U0Db1c',
+    cards: [
+      { t: 'Os dois motores', x: 'Todo negócio precisa conquistar cliente e fazer o cliente voltar. Depois disso, precisa sobrar dinheiro.' },
+      { t: 'Quem já comprou', x: 'Quem assinou com você pode comprar de novo ou indicar. Só lembra de quem continua presente.' },
+      { t: 'Data marcada', x: 'Separe um dia fixo do mês para falar com a sua lista, com um motivo de verdade: aniversário, entrega de chaves, novidade.' }
+    ],
+    pratica: ['Liste 10 clientes que já compraram com você.', 'Marque na agenda o dia do mês para falar com eles.'],
+    legenda: ['Prospectar é metade do trabalho. A outra metade é não sumir.'] },
+  { id: 12, data: '2026-12-21', tema: 'Método', titulo: 'Teste pequeno antes de apostar grande', canal: 'Alfredo Soares', video: 'x1Id-U0Db1c',
+    cards: [
+      { t: 'O exemplo', x: 'Uma pequena doceria podia distribuir amostras para 20 pessoas e contar quantas pediam. Assim descobria a própria taxa de retorno.' },
+      { t: 'No nosso dia', x: 'Mande a mesma abordagem para 20 contatos. Anote quantos respondem e quantos marcam visita.' },
+      { t: 'Depois ajuste', x: 'Mude uma coisa só na mensagem e compare. Sem anotar, fica só a impressão.' }
+    ],
+    pratica: ['Escolha uma abordagem e envie para 20 contatos.', 'Anote respostas e visitas marcadas.'],
+    legenda: ['Quem mede sabe o que repetir. Quem não mede depende de sorte.'] },
+  { id: 11, data: '2026-12-21', tema: 'Dinheiro', titulo: 'Antes de pagar os outros, pague você', canal: 'Primo Pobre', video: 'EQvDWqA9GoY',
+    cards: [
+      { t: 'A lição', x: 'Um livro de quase cem anos ensina: de tudo que entra, separe uma parte para você. Comece por pelo menos um décimo, se der.' },
+      { t: 'Comissão varia', x: 'Quem vive de comissão tem mês alto e mês baixo. A reserva feita no mês alto segura o mês fraco.' },
+      { t: 'Cuidado com o degrau', x: 'Quando a renda sobe e o gasto sobe junto, não sobra nada. Viva um degrau abaixo.' }
+    ],
+    pratica: ['Na próxima comissão, separe a sua parte antes de gastar.', 'Anote o que é necessidade e o que é desejo neste mês.'],
+    legenda: ['Começar com pouco já cria o hábito.'] },
+  { id: 10, data: '2026-12-21', tema: 'Preparo', titulo: 'Ensaie a conversa difícil antes dela chegar', canal: 'Alfredo Soares', video: 'kLLNYeMYAA0',
+    cards: [
+      { t: 'A ideia', x: 'Num conselho a um casal que empreende junto: não espere a crise, simule. A conversa difícil é mais fácil em tempo bom.' },
+      { t: 'Com o cliente', x: 'Antes do atendimento, ensaie o "está caro" e o "vou pensar" com um colega.' },
+      { t: 'Na equipe', x: 'Combine antes quem faz o quê e como dividir um atendimento feito em dupla.' }
+    ],
+    pratica: ['Escolha a objeção que mais trava você.', 'Treine cinco minutos com um colega, trocando os papéis.'],
+    legenda: ['Improviso na hora da pressão costuma sair caro.'] },
+  { id: 9, data: '2026-12-21', tema: 'Começar', titulo: 'Quando foi a última vez que você criou algo?', canal: 'TEDx', video: 'pltTCgXRmXQ',
+    cards: [
+      { t: 'A pergunta', x: 'Um menino de 9 anos perguntou, num palco, por que tanta gente chega em casa e só rola a tela.' },
+      { t: 'A resposta dele', x: 'Ele começa sem saber bem no que vai dar. Não precisa de plano completo para dar o primeiro passo.' },
+      { t: 'No nosso dia', x: 'Um vídeo curto do bairro, um roteiro de visita, uma mensagem nova. Fazer ensina mais que assistir.' }
+    ],
+    pratica: ['Troque 15 minutos de rede social por criar uma coisa sua.', 'Publique ou mostre a um colega hoje, mesmo simples.'],
+    legenda: ['Feito e simples vale mais que perfeito e guardado.'] },
+  { id: 8, data: '2026-12-21', tema: 'Atitude', titulo: 'Incômodo sem ação não muda nada', canal: 'Primo Pobre', video: 'EQvDWqA9GoY',
+    cards: [
+      { t: 'A lição', x: 'Cansar da própria situação é o começo. Sem vontade de mudar, o resto não anda.' },
+      { t: 'O passo seguinte', x: 'O incômodo precisa virar aprendizado: ler, perguntar, buscar quem já faz bem feito.' },
+      { t: 'No nosso dia', x: 'Se o mês não foi bom, pergunte a quem vendeu o que fez de diferente.' }
+    ],
+    pratica: ['Escreva o que mais incomoda no seu resultado.', 'Peça a um colega uma dica sobre esse ponto.'],
+    legenda: ['Reclamar alivia na hora. Aprender muda o mês que vem.'] },
   { id: 7, data: '2026-12-21', tema: 'Vendas', titulo: 'Você vende o imóvel ou o que ele resolve?', canal: 'Alfredo Soares', video: 's2HYkKTUTGg',
     cards: [
       { t: 'O exemplo', x: 'Uma empresa que vende cotas de avião ouviu um conselho simples: pare de oferecer um pedaço de aeronave. Ofereça a certeza de ter voo quando precisar.' },

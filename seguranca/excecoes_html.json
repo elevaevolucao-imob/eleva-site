@@ -1,0 +1,18 @@
+{
+ "mas.push([c.criado_em, '#4A86C5', 'Contato ' ⟪c.nome⟫": "Vai para a lista de atividades, que é mostrada com esc(u[2]).",
+ "h([a.atualizado_em, '#D9A32B', 'Análise de ' ⟪a.cliente_nome⟫": "Vai para a lista de atividades, que é mostrada com esc(u[2]).",
+ "img\" aria-label=\"' + esc('Funil de vendas: ' ⟪abertas.map((x) => x.e.nome⟫": "Já está dentro de esc(...) do aria-label.",
+ "ackground:var(--soft);color:var(--muted)\">+' ⟪((c.etiquetas || []).length - 4)⟫": "É um número (quantidade de etiquetas).",
+ " 'Etapa: ' + (de ? de.nome : '—') + ' para ' ⟪e.nome⟫": "Texto de anotação gravado no banco ou mensagem de toast/confirm (textContent), não HTML.",
+ " x.feito + '\" data-a=\"concluir\" data-tipo=\"' ⟪x.tipo⟫": "Valor fixo do próprio código ('ret', 'comp' ou 'tar').",
+ "itle=\"' + esc(fmtH(new Date(c.quando)) + ' ' ⟪c.titulo)⟫": "Já está dentro de esc(fmtH(...) + ' ' + c.titulo).",
+ "(hoje(), prox.prazo_dias); txt += ' Etapa: ' ⟪novo.nome⟫": "Texto de anotação gravado no banco, não HTML.",
+ "s); txt += ' Etapa: ' + novo.nome + ' para ' ⟪prox.nome⟫": "Texto de anotação gravado no banco, não HTML.",
+ " => x.id === S.sel); if (!confirm('Excluir ' ⟪c.nome⟫": "Vai para a lista de atividades, que é mostrada com esc(u[2]).",
+ "); if (!confirm('Gerar uma senha nova para ' ⟪p.nome⟫": "Mensagem de confirm() ou título mostrado depois com esc(em.titulo).",
+ " if (!confirm('Excluir o acesso de ' ⟪p.nome⟫": "Mensagem de confirm() ou título mostrado depois com esc(em.titulo).",
+ "nfirm('Excluir o acesso de ' + p.nome + ' (' ⟪p.usuario⟫": "Mensagem de WhatsApp/cópia, mostrada depois com esc(em.msg).",
+ "; if (!v && !confirm('Bloquear o acesso de ' ⟪p.nome⟫": "Mensagem de confirm() ou título mostrado depois com esc(em.titulo).",
+ " === e.id).length; if (n) { toast('A etapa ' ⟪e.nome⟫": "Texto de anotação gravado no banco ou mensagem de toast/confirm (textContent), não HTML.",
+ "); return; } if (!confirm('Excluir a etapa ' ⟪e.nome⟫": "Texto de anotação gravado no banco ou mensagem de toast/confirm (textContent), não HTML."
+}

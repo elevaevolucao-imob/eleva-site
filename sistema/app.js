@@ -12,6 +12,13 @@
     setItem: (k, v) => { try { if (manterOn()) { localStorage.setItem(k, v); sessionStorage.removeItem(k); } else { sessionStorage.setItem(k, v); localStorage.removeItem(k); } } catch (e) { /* sem armazenamento */ } },
     removeItem: (k) => { try { localStorage.removeItem(k); sessionStorage.removeItem(k); } catch (e) { /* sem armazenamento */ } }
   };
+  // Aparelho esquecido logado: 14 dias sem usar o sistema e a sessão salva é apagada (pede a senha de novo)
+  const INATIVO_MS = 14 * 86400000;
+  const marcarUso = () => { try { localStorage.setItem('eleva-uso', String(Date.now())); } catch (e) { /* sem armazenamento */ } };
+  try { const u = +localStorage.getItem('eleva-uso') || 0; if (u && Date.now() - u > INATIVO_MS) armaz.removeItem('eleva-sistema'); } catch (e) { /* sem armazenamento */ }
+  marcarUso();
+  let usoT = Date.now();
+  ['click', 'keydown', 'touchstart'].forEach((ev) => document.addEventListener(ev, () => { if (Date.now() - usoT > 60000) { usoT = Date.now(); marcarUso(); } }, { passive: true }));
   const sb = window.supabase.createClient(CFG.url, CFG.chave, { auth: { persistSession: true, autoRefreshToken: true, storageKey: 'eleva-sistema', storage: armaz } });
   const usuarioSalvo = () => { try { return localStorage.getItem('eleva-usuario') || ''; } catch (e) { return ''; } };
 
@@ -36,15 +43,19 @@
   const fone55 = (s) => { let d = soDigitos(s); if (d.length === 10 || d.length === 11) d = '55' + d; return d; };
   const semAcento = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const sugUsuario = (n) => { const p = semAcento(n).toLowerCase().replace(/[^a-z\s]/g, '').trim().split(/\s+/).filter(Boolean); return p.length ? (p.length > 1 ? p[0] + '.' + p[p.length - 1] : p[0]) : ''; };
-  const gerarSenha = () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'; const r = new Uint32Array(10); crypto.getRandomValues(r); return Array.from(r, (x) => A[x % A.length]).join(''); };
+  const gerarSenha = () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'; const r = new Uint32Array(10); let s = ''; while (!/\d/.test(s) || !/[A-Za-z]/.test(s)) { crypto.getRandomValues(r); s = Array.from(r, (x) => A[x % A.length]).join(''); } return s; };
+  const senhaFraca = (s) => s.length < 10 || !/[A-Za-z]/.test(s) || !/\d/.test(s);
+  const SENHA_REGRA = 'A senha precisa ter pelo menos 10 caracteres, com letras e números.';
   const msgErro = (e) => {
     const m = (e && (e.message || e.error_description)) || String(e || 'Erro');
     if (/Invalid login credentials/i.test(m)) return 'Usuário ou senha incorretos.';
     if (/banned/i.test(m)) return 'Este acesso está bloqueado. Fale com o gestor.';
     if (/Failed to fetch|NetworkError|network/i.test(m)) return 'Sem conexão com a internet. Tente de novo.';
     if (/should be different/i.test(m)) return 'A senha nova precisa ser diferente da atual.';
-    if (/Password should be at least/i.test(m)) return 'A senha precisa ter pelo menos 8 caracteres.';
+    if (/Password should be at least|weak/i.test(m)) return 'A senha precisa ter pelo menos 10 caracteres, com letras e números.';
     if (/JWT|session|not authenticated/i.test(m)) return 'Sua sessão terminou. Entre de novo.';
+    if (/check constraint/i.test(m)) return 'Algum campo está em formato inválido ou grande demais. Revise e tente de novo.';
+    if (/row-level security|permission denied/i.test(m)) return 'Você não tem permissão para fazer isso.';
     return m;
   };
 
@@ -101,6 +112,10 @@
   };
   const TAGC = { Quente: ['#FAD9C4', '#7A3510'], Frio: ['#DCE9F7', '#17406F'], Investidor: ['#E5DDF5', '#45307A'], 'Primeiro imóvel': ['#D6EFEC', '#0F5A55'], MCMV: ['#DDEFD3', '#2D5E17'], Urgente: ['#F8E1DD', '#8A2A1F'], 'Retornar à noite': ['#FBEBC8', '#6B4600'] };
   const tagCor = (t) => TAGC[t] || ['#E7E9EE', '#3A4252'];
+  // cor só entra no HTML se for #RRGGBB (o banco também exige isso); qualquer outra coisa vira cinza
+  const corOk = (c) => (/^#[0-9A-Fa-f]{6}$/.test(String(c || '')) ? c : '#8791A5');
+  // situação desconhecida não derruba a tela: aparece como 'Enviado para análise'
+  const sit = (k) => SIT[k] || SIT.enviado;
   const ORIGENS = ['BotConversa', 'Instagram', 'Tráfego pago', 'Indicação', 'Lista', 'Site', 'Placa', 'Outro'];
   const PAL = [['Cinza', '#8791A5'], ['Azul', '#4A86C5'], ['Verde-água', '#2FA39A'], ['Amarelo', '#D9A32B'], ['Verde-claro', '#6AAE3F'], ['Laranja', '#E27A3B'], ['Verde', '#1F8A52'], ['Vermelho', '#C0574B'], ['Roxo', '#7E5BC2'], ['Rosa', '#C2508A'], ['Azul-marinho', '#1F3A8A']];
 
@@ -269,16 +284,16 @@
       (l.erro ? '<div class="aviso erro" role="alert">' + esc(l.erro) + '</div>' : '') +
       '<label class="campo">Seu nome completo<input class="inp" id="p-nome" required placeholder="Ex.: Kelljon Barbosa"></label>' +
       '<label class="campo">Usuário<input class="inp mono" id="p-usuario" required autocapitalize="none" spellcheck="false" placeholder="Ex.: kelljon"></label>' +
-      '<label class="campo">Senha (mínimo 8 caracteres)<input class="inp" id="p-senha" type="password" autocomplete="new-password" required minlength="8"></label>' +
-      '<label class="campo">Repita a senha<input class="inp" id="p-senha2" type="password" autocomplete="new-password" required minlength="8"></label>' +
+      '<label class="campo">Senha (mínimo 10, com letras e números)<input class="inp" id="p-senha" type="password" autocomplete="new-password" required minlength="10"></label>' +
+      '<label class="campo">Repita a senha<input class="inp" id="p-senha2" type="password" autocomplete="new-password" required minlength="10"></label>' +
       '<button type="submit" class="btn pri">Criar conta do gestor</button></form></div>';
   }
   function telaTrocarSenha() {
     return '<div class="login">' + fundoLogin() + '<form class="caixa" data-sub="trocarSenha">' + logoV() +
       '<div class="tit"><h1>Crie a sua senha</h1><div class="muted">Olá, ' + esc(S.eu.nome.split(' ')[0]) + '! Você entrou com uma senha provisória. Agora crie uma senha só sua.</div></div>' +
       (S.login.erro ? '<div class="aviso erro" role="alert">' + esc(S.login.erro) + '</div>' : '') +
-      '<label class="campo">Nova senha (mínimo 8 caracteres)<input class="inp" id="n-senha" type="password" autocomplete="new-password" required minlength="8"></label>' +
-      '<label class="campo">Repita a nova senha<input class="inp" id="n-senha2" type="password" autocomplete="new-password" required minlength="8"></label>' +
+      '<label class="campo">Nova senha (mínimo 10, com letras e números)<input class="inp" id="n-senha" type="password" autocomplete="new-password" required minlength="10"></label>' +
+      '<label class="campo">Repita a nova senha<input class="inp" id="n-senha2" type="password" autocomplete="new-password" required minlength="10"></label>' +
       '<button type="submit" class="btn pri">Salvar e entrar</button><button type="button" class="btn lnk" data-a="sair">Sair</button></form></div>';
   }
 
@@ -301,7 +316,7 @@
     if (retHoje) L.push(['#D9A32B', pl(retHoje, 'retorno marcado para hoje', 'retornos marcados para hoje'), '#/tarefas']);
     if (comp) L.push(['#2FA39A', pl(comp, 'compromisso hoje na agenda', 'compromissos hoje na agenda'), '#/agenda']);
     if (parados) L.push(['#E27A3B', pl(parados, 'cliente parado há 3 dias ou mais', 'clientes parados há 3 dias ou mais'), '#/funil']);
-    pend.forEach((a) => L.push(['#D9A32B', a.cliente_nome + ': ' + SIT[a.situacao][0].toLowerCase(), '#/analises']));
+    pend.forEach((a) => L.push(['#D9A32B', a.cliente_nome + ': ' + sit(a.situacao)[0].toLowerCase(), '#/analises']));
     if (pode('pontos') && pendPontos()) L.unshift(['#C9A227', pl(pendPontos(), 'comunicação aguardando sua aprovação', 'comunicações aguardando sua aprovação'), '#/pontos']);
     return L;
   }
@@ -353,7 +368,7 @@
     if (atras.length) avisos.push(['#D93A2B', atras.length + (atras.length === 1 ? ' retorno atrasado' : ' retornos atrasados'), '#/tarefas']);
     if (novos) avisos.push(['#4A86C5', novos + (novos === 1 ? ' contato novo sem mensagem' : ' contatos novos sem mensagem'), '#/funil']);
     if (parados.length) avisos.push(['#E27A3B', parados.length + (parados.length === 1 ? ' cliente parado' : ' clientes parados') + ' há 3 dias ou mais', '#/funil']);
-    pend.forEach((a) => avisos.push(['#D9A32B', a.cliente_nome + ': ' + SIT[a.situacao][0].toLowerCase(), '#/analises']));
+    pend.forEach((a) => avisos.push(['#D9A32B', a.cliente_nome + ': ' + sit(a.situacao)[0].toLowerCase(), '#/analises']));
     const saud = d.getHours() < 12 ? 'Bom dia' : d.getHours() < 18 ? 'Boa tarde' : 'Boa noite';
     const reg = S.reg || (() => { const r = registroDe(S.eu.id, h); return { ligacoes: r ? r.ligacoes : 0, whatsapp: r ? r.whatsapp : 0, instagram: r ? r.instagram : 0, salvo: !!r }; })();
     S.reg = reg;
@@ -399,7 +414,7 @@
     const fmax = Math.max(1, ...funil.map((x) => x.n));
     const ultimas = [];
     S.clientes.slice(0, 40).forEach((c) => ultimas.push([c.criado_em, '#4A86C5', 'Contato ' + c.nome + ' entregue a ' + nomeDe(c.corretor_id)]));
-    S.analises.slice(0, 40).forEach((a) => ultimas.push([a.atualizado_em, '#D9A32B', 'Análise de ' + a.cliente_nome + ' (' + nomeDe(a.corretor_id) + '): ' + SIT[a.situacao][0].toLowerCase()]));
+    S.analises.slice(0, 40).forEach((a) => ultimas.push([a.atualizado_em, '#D9A32B', 'Análise de ' + a.cliente_nome + ' (' + nomeDe(a.corretor_id) + '): ' + sit(a.situacao)[0].toLowerCase()]));
     ultimas.sort((a, b) => (a[0] < b[0] ? 1 : -1));
     const d = new Date();
     return '<div class="linha"><div style="display:flex;flex-direction:column;gap:4px" class="cresce"><h1>Olá, ' + esc(S.eu.nome.split(' ')[0]) + '!</h1><div class="muted">' + d.getDate() + ' de ' + MES[d.getMonth()] + ' de ' + d.getFullYear() + '. Resumo da equipe no período escolhido.</div></div>' + selectPeriodo('f-per', S.f.per, PERIODOS, 'per') + '</div>' +
@@ -505,7 +520,7 @@
       (S.bloqueio ? '<div class="aviso erro linha" role="alert"><span class="cresce">' + esc(S.bloqueio) + '</span><button type="button" class="btn lnk" data-a="fecharBloqueio" style="color:var(--red)">Fechar</button></div>' : '') +
       '<div class="kanban" id="kanban">' + etapasOrd().map((e) => {
         const lista = cs.filter((c) => c.etapa_id === e.id);
-        return '<section class="coluna" data-eid="' + e.id + '" aria-label="' + esc(e.nome) + '"><div class="faixa" style="background:' + e.cor + '"></div><div class="cab"><span>' + esc(e.nome) + '</span><span class="n">' + lista.length + '</span></div><div class="cards">' +
+        return '<section class="coluna" data-eid="' + e.id + '" aria-label="' + esc(e.nome) + '"><div class="faixa" style="background:' + corOk(e.cor) + '"></div><div class="cab"><span>' + esc(e.nome) + '</span><span class="n">' + lista.length + '</span></div><div class="cards">' +
           (lista.length ? lista.map((c) => cardCliente(c, e, h)).join('') : '<div class="solte">Solte um cartão aqui</div>') + '</div></section>';
       }).join('') + '</div>' +
       '<div class="linha small muted"><span class="atraso" style="margin:0"></span>Retorno atrasado</div>';
@@ -513,7 +528,7 @@
   function cardCliente(c, e, h) {
     const t = (c.etiquetas || [])[0];
     const late = aberto(c) && c.retorno_em && c.retorno_em < h;
-    return '<button type="button" class="card' + (S.sel === c.id ? ' sel' : '') + '" data-cid="' + c.id + '" data-a="abrirCliente" style="background:color-mix(in srgb,' + e.cor + ' 11%,var(--card));border:1px solid color-mix(in srgb,' + e.cor + ' 32%,var(--line));border-left:4px solid ' + e.cor + '" aria-label="' + esc(c.nome + ', ' + e.nome + (late ? ', retorno atrasado' : '')) + '">' +
+    return '<button type="button" class="card' + (S.sel === c.id ? ' sel' : '') + '" data-cid="' + c.id + '" data-a="abrirCliente" style="background:color-mix(in srgb,' + corOk(e.cor) + ' 11%,var(--card));border:1px solid color-mix(in srgb,' + corOk(e.cor) + ' 32%,var(--line));border-left:4px solid ' + corOk(e.cor) + '" aria-label="' + esc(c.nome + ', ' + e.nome + (late ? ', retorno atrasado' : '')) + '">' +
       '<span class="nome"><span style="flex:1;min-width:0">' + esc(c.nome) + '</span>' + (late ? '<span class="atraso" title="Retorno atrasado"></span>' : '') + '</span>' +
       (t ? '<span style="display:flex;flex-wrap:wrap;gap:4px">' + (c.etiquetas || []).slice(0, 4).map((x) => '<span class="etq" style="background:' + tagCor(x)[0] + ';color:' + tagCor(x)[1] + '">' + esc(x) + '</span>').join('') + ((c.etiquetas || []).length > 4 ? '<span class="etq" style="background:var(--soft);color:var(--muted)">+' + ((c.etiquetas || []).length - 4) + '</span>' : '') + '</span>' : '') +
       (ehGestor() ? '<span class="sub">' + esc(nomeDe(c.corretor_id)) + '</span>' : '') + '</button>';
@@ -537,7 +552,7 @@
     const etqs = Object.keys(TAGC).concat((c.etiquetas || []).filter((t) => !TAGC[t]));
     const late = aberto(c) && c.retorno_em && c.retorno_em < hoje();
     return '<div class="veu" data-a="fecharCliente"></div><aside class="painel" role="dialog" aria-label="Detalhes do cliente">' +
-      '<div class="linha" style="align-items:flex-start"><div class="cresce" style="display:flex;flex-direction:column;gap:8px"><div style="font-size:20px;font-weight:650;line-height:26px">' + esc(c.nome) + '</div><div class="linha" style="gap:6px"><span class="chip" style="background:color-mix(in srgb,' + e.cor + ' 18%,var(--card));color:var(--txt);border-left:3px solid ' + e.cor + '">' + esc(e.nome) + '</span>' +
+      '<div class="linha" style="align-items:flex-start"><div class="cresce" style="display:flex;flex-direction:column;gap:8px"><div style="font-size:20px;font-weight:650;line-height:26px">' + esc(c.nome) + '</div><div class="linha" style="gap:6px"><span class="chip" style="background:color-mix(in srgb,' + corOk(e.cor) + ' 18%,var(--card));color:var(--txt);border-left:3px solid ' + corOk(e.cor) + '">' + esc(e.nome) + '</span>' +
       (aberto(c) ? '<span class="chip" style="background:var(--soft);color:var(--muted)">' + (diasDesde(c.etapa_desde) === 0 ? 'Entrou hoje na etapa' : 'Há ' + diasDesde(c.etapa_desde) + ' dia(s) na etapa') + '</span>' : '') +
       (late ? '<span class="chip" style="background:var(--redBg);color:var(--red)">Retorno atrasado</span>' : '') + '</div></div><button type="button" class="icone-btn" data-a="fecharCliente" aria-label="Fechar detalhes" style="font-size:22px">×</button></div>' +
       '<div class="dados"><div><span class="muted">Telefone</span><b>' + esc(c.telefone || '—') + '</b></div><div><span class="muted">Empreendimento</span><b style="text-align:right">' + esc(c.empreendimento || '—') + '</b></div><div><span class="muted">Origem</span><b>' + esc(c.origem || '—') + '</b></div><div><span class="muted">Corretor</span><b>' + (perfil(c.corretor_id) ? esc(perfil(c.corretor_id).nome) + selo() : '—') + '</b></div><div><span class="muted">Entrou em</span><b>' + fmtD(new Date(c.criado_em)) + '</b></div></div>' +
@@ -699,7 +714,7 @@
       '<div class="kpis">' + kpi('Em análise', cnt(['enviado', 'aguardando', 'forasistema']), '#/analises') + kpi('Aprovadas', cnt(['aprovado', 'condicionado', 'formularios']), '#/analises') + kpi('Pendências com o corretor', cnt(['pendente', 'scr']), '#/analises', cnt(['pendente', 'scr']) > 0) + kpi('Sem retorno ou reprovadas', cnt(['semretorno', 'reprovado', 'restricao']), '#/analises') + '</div>' +
       '<div class="cartao"><div class="linha" style="padding:12px 16px;border-bottom:1px solid var(--line);gap:8px"><button type="button" class="btn peq" aria-pressed="' + !S.f.anSit + '" data-a="anSit" data-k="" style="' + (!S.f.anSit ? 'background:var(--accent);color:var(--onAccent);border-color:var(--accent)' : '') + '">Todas (' + base.length + ')</button>' + usadas.map((k) => '<button type="button" class="btn peq" aria-pressed="' + (S.f.anSit === k) + '" data-a="anSit" data-k="' + k + '" style="' + (S.f.anSit === k ? 'background:var(--accent);color:var(--onAccent);border-color:var(--accent)' : '') + '">' + SIT[k][0] + ' (' + cnt([k]) + ')</button>').join('') + '</div>' +
       '<div class="tab-wrap"><table class="t" style="min-width:900px"><thead><tr><th scope="col">Cliente</th><th scope="col">Corretor</th><th scope="col">Analista</th><th scope="col">Enviado em</th><th scope="col">Situação</th><th scope="col">Resposta do analista</th><th scope="col">Observação</th></tr></thead><tbody>' +
-      (lista.length ? lista.map((a) => '<tr class="clica" data-a="editarAnalise" data-id="' + a.id + '" tabindex="0"><th scope="row">' + esc(a.cliente_nome) + '</th><td>' + esc(nomeDe(a.corretor_id)) + '</td><td>' + esc(a.analista || '—') + '</td><td><div style="font-weight:600;white-space:nowrap">' + fmtDH(a.enviado_em) + '</div><div class="small muted">' + relDia(isoDe(new Date(a.enviado_em))) + '</div></td><td><span class="chip" style="background:' + SIT[a.situacao][1] + ';color:' + SIT[a.situacao][2] + '">' + SIT[a.situacao][0] + '</span></td><td class="small">' + respostaAn(a) + '</td><td class="small">' + esc(a.observacao || '') + '</td></tr>').join('') : '<tr><td colspan="7" class="muted">Nenhuma análise ' + (S.f.anPer !== 'todos' || S.f.anSit ? 'com esses filtros.' : 'registrada ainda.') + '</td></tr>') +
+      (lista.length ? lista.map((a) => '<tr class="clica" data-a="editarAnalise" data-id="' + a.id + '" tabindex="0"><th scope="row">' + esc(a.cliente_nome) + '</th><td>' + esc(nomeDe(a.corretor_id)) + '</td><td>' + esc(a.analista || '—') + '</td><td><div style="font-weight:600;white-space:nowrap">' + fmtDH(a.enviado_em) + '</div><div class="small muted">' + relDia(isoDe(new Date(a.enviado_em))) + '</div></td><td><span class="chip" style="background:' + sit(a.situacao)[1] + ';color:' + sit(a.situacao)[2] + '">' + sit(a.situacao)[0] + '</span></td><td class="small">' + respostaAn(a) + '</td><td class="small">' + esc(a.observacao || '') + '</td></tr>').join('') : '<tr><td colspan="7" class="muted">Nenhuma análise ' + (S.f.anPer !== 'todos' || S.f.anSit ? 'com esses filtros.' : 'registrada ainda.') + '</td></tr>') +
       '</tbody></table></div></div>';
   }
   function janelaAnalise(a) {
@@ -1048,7 +1063,7 @@
         '</tbody></table></div>' + (total > 50 ? (() => { const pg = S.bancoPag || 1, tot = Math.ceil(total / 50); return '<div class="linha" style="padding:12px 16px;gap:10px;justify-content:flex-end;border-top:1px solid var(--line)"><span class="small muted cresce">Página ' + pg + ' de ' + tot + '</span><button type="button" class="btn peq" data-a="bancoPag" data-k="' + (pg - 1) + '"' + (pg <= 1 ? ' disabled' : '') + '>‹ Anterior</button><button type="button" class="btn peq" data-a="bancoPag" data-k="' + (pg + 1) + '"' + (pg >= tot ? ' disabled' : '') + '>Próxima ›</button></div>'; })() : '')
         : '<div class="vazio">' + (S.bancoBusca ? 'Nenhum lead com essa busca.' : 'O banco está vazio no momento.') + '</div>') + '</div>';
   }
-  const fmtTel = (t) => { const d = soDigitos(t).replace(/^55(?=\d{10,11}$)/, ''); if (d.length === 11) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7); if (d.length === 10) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6); return t || ''; };
+  const fmtTel = (t) => { if (/•/.test(String(t || ''))) return t; const d = soDigitos(t).replace(/^55(?=\d{10,11}$)/, ''); if (d.length === 11) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 7) + '-' + d.slice(7); if (d.length === 10) return '(' + d.slice(0, 2) + ') ' + d.slice(2, 6) + '-' + d.slice(6); return t || ''; };
 
   // ---------- PONTUAÇÃO ----------
   const stPt = (x) => x.status === 'aprovado' ? '<span class="chip" style="background:var(--okBg);color:var(--ok)">Aprovado</span>' : x.status === 'recusado' ? '<span class="chip" style="background:var(--redBg);color:var(--red)">Recusado</span>' : '<span class="chip" style="background:var(--warnBg);color:var(--warn)">Aguardando o gestor</span>';
@@ -1116,9 +1131,38 @@
     const p = lerTema();
     const op = (v, t, d) => '<button type="button" role="radio" aria-checked="' + (p === v) + '" data-a="setTema" data-k="' + v + '" class="cartao" style="flex:1 1 180px;text-align:left;padding:16px;border:' + (p === v ? '2px solid var(--accent)' : '1px solid var(--line2)') + ';display:flex;flex-direction:column;gap:4px;color:var(--txt)"><b>' + t + '</b><span class="small muted">' + d + '</span></button>';
     return '<h1>Configurações</h1><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Foto de perfil</h2><div class="linha" style="gap:16px">' + avatar(S.eu, 84) + '<div style="display:flex;flex-direction:column;gap:8px"><label class="btn pri" style="align-self:flex-start">Escolher foto<input type="file" accept="image/*" class="sr" data-ch="foto" data-id="' + S.eu.id + '"></label>' + (S.eu.foto ? '<button type="button" class="btn lnk perigo" data-a="tirarFoto" data-id="' + S.eu.id + '" style="align-self:flex-start;padding:0">Tirar foto</button>' : '') + '<span class="small muted">A foto aparece no menu, no painel e no ranking.</span></div></div></div><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2 id="t-ap">Aparência</h2><div class="small muted">A escolha fica salva neste aparelho.</div><div role="radiogroup" aria-labelledby="t-ap" class="linha">' + op('light', 'Claro', 'Fundo branco-gelo e letras azuis.') + op('dark', 'Escuro', 'Fundo azul-marinho, bom para a noite.') + op('auto', 'Automático', 'Segue o modo do aparelho.') + '</div></div>' +
-      '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;max-width:560px" data-sub="minhaSenha"><h2>Trocar minha senha</h2><label class="campo">Nova senha (mínimo 8 caracteres)<input class="inp" type="password" id="c-senha" autocomplete="new-password" minlength="8" required></label><label class="campo">Repita a nova senha<input class="inp" type="password" id="c-senha2" autocomplete="new-password" minlength="8" required></label><button type="submit" class="btn pri" style="align-self:flex-start">Salvar nova senha</button></form>' +
-      (pode('integracao') ? cartaoBot() + cartaoEmail() : '') + (ehMestre() && ehGestor() ? cartaoReset() : '') +
+      '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;max-width:560px" data-sub="minhaSenha"><h2>Trocar minha senha</h2><label class="campo">Nova senha (mínimo 10, com letras e números)<input class="inp" type="password" id="c-senha" autocomplete="new-password" minlength="10" required></label><label class="campo">Repita a nova senha<input class="inp" type="password" id="c-senha2" autocomplete="new-password" minlength="10" required></label><button type="submit" class="btn pri" style="align-self:flex-start">Salvar nova senha</button></form>' +
+      (pode('integracao') ? cartaoBot() + cartaoEmail() : '') + (ehMestre() && ehGestor() ? cartaoAuditoria() + cartaoReset() : '') +
       '<div class="cartao pad"><h2>Conta</h2><div class="muted" style="margin-top:6px">' + esc(S.eu.nome) + ' · usuário <span class="mono">' + esc(S.eu.usuario) + '</span> · ' + (ehGestor() ? 'Gestor' : 'Corretor') + '</div><button type="button" class="btn" data-a="sair" style="margin-top:12px">Sair do sistema</button></div>';
+  }
+
+  // ---------- registro de auditoria (só a conta mestre) ----------
+  const ACAO_TXT = { INSERT: 'Criou', UPDATE: 'Alterou', DELETE: 'Apagou', ENTROU: 'Entrou no sistema', 'VIU CHAVE': 'Viu a chave da integração', 'TROCOU CHAVE': 'Trocou a chave da integração' };
+  const TAB_TXT = { clientes: 'cliente', notas: 'anotação', analises: 'análise', compromissos: 'compromisso', pontos: 'pontuação', tarefas: 'tarefa', registros: 'registro do dia', perfis: 'acesso', etapas: 'etapa', config_eleva: 'metas', integracoes: '(BotConversa)', integracao_email: '(e-mail)', leads_fila: 'banco de leads', botconversa: '(BotConversa)', email: '(e-mail)' };
+  const audVal = (v) => {
+    if (v == null) return '—';
+    if (typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(v)) { const p = perfil(v); return p ? p.nome.split(' ')[0] : 'pessoa excluída'; }
+    if (Array.isArray(v)) return v.join(', ') || 'nenhum';
+    if (v === true) return 'sim'; if (v === false) return 'não';
+    return String(v).slice(0, 40);
+  };
+  const audResumo = (x) => {
+    const o = x.antes || {}, n = x.depois || {};
+    if (x.acao === 'ENTROU' || /CHAVE/.test(x.acao)) return x.navegador ? x.navegador.slice(0, 60) : '';
+    if (Array.isArray(o)) return o.length + ' registro(s): ' + o.slice(0, 3).map((l) => String(l.nome || l.cliente_nome || l.titulo || l.texto || l.tipo || l.id || '').slice(0, 40)).join(', ') + (o.length > 3 ? '…' : '');
+    if (x.acao === 'DELETE') return String(o.nome || o.cliente_nome || o.titulo || o.texto || o.tipo || '').slice(0, 90);
+    if (x.acao === 'INSERT') return String(n.nome || n.usuario || '');
+    return Object.keys(n).filter((k) => k !== 'id').map((k) => k + ': ' + audVal(o[k]) + ' → ' + audVal(n[k])).join('; ').slice(0, 180);
+  };
+  const audOque = (x) => (ACAO_TXT[x.acao] || x.acao) + (x.acao === 'ENTROU' || /CHAVE/.test(x.acao) ? '' : ' ' + (TAB_TXT[x.tabela] || x.tabela || '')) + (x.tabela === 'perfis' && x.acao === 'UPDATE' ? ' de ' + audVal(x.registro) : '');
+  function cartaoAuditoria() {
+    const L = S.aud;
+    const tabela = (L || []).length ? '<div class="tab-wrap"><table class="t"><thead><tr><th scope="col">Quando</th><th scope="col">Quem</th><th scope="col">O quê</th><th scope="col">Detalhe</th><th scope="col">IP</th></tr></thead><tbody>' +
+      L.map((x) => '<tr><td style="white-space:nowrap">' + esc(fmtDH(x.quando)) + '</td><td>' + esc(x.quem_nome || '—') + '</td><td>' + esc(audOque(x)) + '</td><td class="small">' + esc(audResumo(x)) + '</td><td class="small muted mono">' + esc(x.ip || '') + '</td></tr>').join('') + '</tbody></table></div>'
+      : (L ? '<div class="vazio">Nada registrado ainda.</div>' : '');
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Registro de auditoria</h2>' +
+      '<div class="small muted">Fica gravado: o que foi apagado (com os dados, para recuperar), cliente passado de um corretor para outro, acesso criado, bloqueado, excluído ou com senha nova, poderes mudados, etapas e metas alteradas, quem viu ou trocou as chaves das integrações e as entradas no sistema (com IP). Só a conta mestre vê. Ninguém consegue apagar este registro pelo sistema.</div>' +
+      tabela + '<button type="button" class="btn" data-a="verAuditoria" style="align-self:flex-start">' + (L ? 'Atualizar' : 'Ver as últimas 200 ações') + '</button></div>';
   }
 
   // ---------- integração BotConversa ----------
@@ -1171,7 +1215,7 @@
 
   // ---------- janelas ----------
   function janelaNovoCliente() {
-    return () => '<form class="janela" role="dialog" aria-label="Novo cliente" data-sub="salvarCliente"><h2>Novo cliente</h2><label class="campo">Nome<input class="inp" id="c-nome" required maxlength="120"></label><label class="campo">Telefone (com DDD)<input class="inp" id="c-tel" inputmode="tel" placeholder="82 99999-0000"></label>' +
+    return () => '<form class="janela" role="dialog" aria-label="Novo cliente" data-sub="salvarCliente"><h2>Novo cliente</h2><label class="campo">Nome<input class="inp" id="c-nome" required maxlength="120"></label><label class="campo">Telefone (com DDD)<input class="inp" id="c-tel" maxlength="40" inputmode="tel" placeholder="82 99999-0000"></label>' +
       '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">Origem<select class="inp" id="c-origem">' + ORIGENS.map((o) => '<option>' + o + '</option>').join('') + '</select></label><label class="campo cresce">Empreendimento<input class="inp" id="c-emp"></label></div>' +
       (ehGestor() ? '<label class="campo">Corretor<select class="inp" id="c-cor">' + S.perfis.filter((p) => p.ativo).map((p) => '<option value="' + p.id + '">' + esc(p.nome) + '</option>').join('') + '</select></label>' : '') +
       '<div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn pri">Salvar</button></div></form>';
@@ -1180,9 +1224,9 @@
     return () => { const ord = etapasOrd(); const meio = ord.filter((e) => e.tipo === 'normal');
       return '<div class="janela larga" role="dialog" aria-label="Etapas do funil"><div class="linha"><h2 class="cresce">Etapas do funil</h2><button type="button" class="btn pri" data-a="fecharModal">Concluir</button></div><div class="small muted">Crie, renomeie, mude a cor, a ordem e o prazo de retorno. Novo, Concluído e Encerrado são fixas: o sistema usa essas três para contatos novos, vendas e a regra de encerramento.</div>' +
         '<div class="dados">' + ord.map((e) => { const fixa = e.tipo !== 'normal'; const k = meio.indexOf(e); const n = S.clientes.filter((c) => c.etapa_id === e.id).length;
-          return '<div style="flex-wrap:wrap;align-items:center;border-left:5px solid ' + e.cor + '"><div class="linha" style="gap:6px;width:96px">' + (!fixa && k > 0 ? '<button type="button" class="btn peq" data-a="ordemEtapa" data-id="' + e.id + '" data-k="-1" aria-label="Mover ' + esc(e.nome) + ' para a esquerda">←</button>' : '') + (!fixa && k < meio.length - 1 ? '<button type="button" class="btn peq" data-a="ordemEtapa" data-id="' + e.id + '" data-k="1" aria-label="Mover ' + esc(e.nome) + ' para a direita">→</button>' : '') + (fixa ? '<span class="chip" style="background:var(--soft);color:var(--muted)">Fixa</span>' : '') + '</div>' +
+          return '<div style="flex-wrap:wrap;align-items:center;border-left:5px solid ' + corOk(e.cor) + '"><div class="linha" style="gap:6px;width:96px">' + (!fixa && k > 0 ? '<button type="button" class="btn peq" data-a="ordemEtapa" data-id="' + e.id + '" data-k="-1" aria-label="Mover ' + esc(e.nome) + ' para a esquerda">←</button>' : '') + (!fixa && k < meio.length - 1 ? '<button type="button" class="btn peq" data-a="ordemEtapa" data-id="' + e.id + '" data-k="1" aria-label="Mover ' + esc(e.nome) + ' para a direita">→</button>' : '') + (fixa ? '<span class="chip" style="background:var(--soft);color:var(--muted)">Fixa</span>' : '') + '</div>' +
             '<input class="inp" style="flex:1 1 180px;height:40px" value="' + esc(e.nome) + '" maxlength="28" aria-label="Nome da etapa" data-ch="nomeEtapa" data-id="' + e.id + '">' +
-            '<select class="inp" style="width:140px;height:40px" aria-label="Cor" data-ch="corEtapa" data-id="' + e.id + '">' + PAL.map((p) => '<option value="' + p[1] + '"' + (p[1] === e.cor ? ' selected' : '') + '>' + p[0] + '</option>').join('') + (PAL.some((p) => p[1] === e.cor) ? '' : '<option value="' + e.cor + '" selected>Atual</option>') + '</select>' +
+            '<select class="inp" style="width:140px;height:40px" aria-label="Cor" data-ch="corEtapa" data-id="' + e.id + '">' + PAL.map((p) => '<option value="' + p[1] + '"' + (p[1] === e.cor ? ' selected' : '') + '>' + p[0] + '</option>').join('') + (PAL.some((p) => p[1] === e.cor) ? '' : '<option value="' + corOk(e.cor) + '" selected>Atual</option>') + '</select>' +
             '<label class="linha small muted" style="gap:6px">Retorno em<input class="inp" type="number" min="0" max="60" style="width:70px;height:40px" value="' + (e.prazo_dias == null ? '' : e.prazo_dias) + '" placeholder="—" data-ch="prazoEtapa" data-id="' + e.id + '">dias</label>' +
             '<span class="small muted" style="width:80px">' + n + ' cliente(s)</span>' + (!fixa ? '<button type="button" class="btn peq perigo" data-a="apagarEtapa" data-id="' + e.id + '">Excluir</button>' : '<span style="width:64px"></span>') + '</div>'; }).join('') + '</div>' +
         '<form class="linha" style="gap:8px;background:var(--soft2);border:1px dashed var(--line2);border-radius:10px;padding:12px" data-sub="novaEtapa"><b>Nova etapa</b><label class="sr" for="ne-nome">Nome</label><input class="inp" id="ne-nome" maxlength="28" placeholder="Ex.: Proposta enviada" style="flex:1 1 200px"><label class="sr" for="ne-cor">Cor</label><select class="inp" id="ne-cor" style="width:140px">' + PAL.map((p) => '<option value="' + p[1] + '"' + (p[0] === 'Roxo' ? ' selected' : '') + '>' + p[0] + '</option>').join('') + '</select><button type="submit" class="btn pri">Adicionar etapa</button></form></div>'; };
@@ -1315,7 +1359,8 @@
     },
     ativo: async (el) => { const p = perfil(el.dataset.id); const v = !p.ativo; if (!v && !confirm('Bloquear o acesso de ' + p.nome + '? O histórico continua guardado.')) return; try { ok(await sb.rpc('definir_ativo', { p_id: p.id, p_ativo: v })); p.ativo = v; render(); toast(v ? 'Acesso liberado.' : 'Acesso bloqueado.'); } catch (e) { toast(msgErro(e), true); } },
     tirarFoto: async (el) => { const id = el.dataset.id; try { ok(await sb.rpc('definir_foto', { p_id: id, p_foto: null })); const p = perfil(id); if (p) p.foto = null; if (id === S.eu.id) S.eu.foto = null; render(); } catch (e) { toast(msgErro(e), true); } },
-    verEmail: async () => { const r = await sb.rpc('chave_email'); if (r.error) { toast('Não deu para carregar a chave. Rode o arquivo analises_email.sql no Supabase.', true); return; } S.chaveEmail = r.data; render(); },
+    verEmail: async () => { const r = await sb.rpc('chave_email'); if (r.error) { toast('Não deu para carregar a chave. Rode o banco.sql no Supabase.', true); return; } S.chaveEmail = r.data; render(); },
+    verAuditoria: async () => { const r = await sb.from('auditoria').select('quando,quem_nome,acao,tabela,registro,antes,depois,ip,navegador').order('quando', { ascending: false }).limit(200); if (r.error) { toast(/auditoria|relation|exist|schema cache/i.test(r.error.message || '') ? 'Falta rodar a atualização do banco (banco.sql) no Supabase.' : msgErro(r.error), true); return; } S.aud = r.data || []; render(); },
     verBot: async () => { const r = await sb.rpc('chave_botconversa'); if (r.error) { toast('Não deu para carregar a integração. Rode a atualização do banco.', true); return; } S.chaveBot = r.data; render(); },
     copiarBot: async (el) => { try { await navigator.clipboard.writeText(el.dataset.k === 'url' ? urlBot() : corpoBot()); toast('Copiado.'); } catch (e) { toast('Não deu para copiar. Selecione o texto e copie.', true); } },
     copiarMsg: async () => { try { await navigator.clipboard.writeText(S.emitido.msg); toast('Mensagem copiada.'); } catch (e) { toast('Não deu para copiar. Selecione o texto e copie.', true); } },
@@ -1424,6 +1469,7 @@
     },
     primeiro: async () => {
       const nome = val('p-nome').trim(), u = val('p-usuario').trim().toLowerCase(), s = val('p-senha'), s2 = val('p-senha2');
+      if (senhaFraca(s)) { S.login.erro = SENHA_REGRA; render(); return; }
       if (s !== s2) { S.login.erro = 'As duas senhas não são iguais.'; render(); return; }
       const r = await sb.rpc('criar_primeiro_gestor', { p_nome: nome, p_usuario: u, p_senha: s });
       if (r.error) { S.login.erro = msgErro(r.error); render(); return; }
@@ -1433,7 +1479,7 @@
     },
     trocarSenha: async () => {
       const s = val('n-senha'), s2 = val('n-senha2');
-      if (s.length < 8) { S.login.erro = 'A senha precisa ter pelo menos 8 caracteres.'; render(); return; }
+      if (senhaFraca(s)) { S.login.erro = SENHA_REGRA; render(); return; }
       if (s !== s2) { S.login.erro = 'As duas senhas não são iguais.'; render(); return; }
       const r = await sb.auth.updateUser({ password: s }); if (r.error) { S.login.erro = msgErro(r.error); render(); return; }
       await sb.rpc('senha_trocada'); S.eu.trocar_senha = false; S.login.erro = '';
@@ -1441,6 +1487,7 @@
     },
     minhaSenha: async () => {
       const s = val('c-senha'), s2 = val('c-senha2');
+      if (senhaFraca(s)) { toast(SENHA_REGRA, true); return; }
       if (s !== s2) { toast('As duas senhas não são iguais.', true); return; }
       const r = await sb.auth.updateUser({ password: s }); if (r.error) { toast(msgErro(r.error), true); return; }
       toast('Senha trocada.'); render();

@@ -1,0 +1,4 @@
+# Ferramentas dos testes de segurança (versões travadas)
+psycopg[binary]==3.3.10
+pytest==9.1.1
+playwright==1.63.0

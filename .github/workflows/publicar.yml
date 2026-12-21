@@ -25,6 +25,8 @@ jobs:
       - uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
         with:
           python-version: "3.12"
+      - name: Trava de segurança (não publica se o verificador reprovar)
+        run: python seguranca/checar.py
       - name: Instalar bibliotecas
         run: |
           python -m pip install --quiet --only-binary=:all: -r ferramentas/requisitos.txt

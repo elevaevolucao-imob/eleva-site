@@ -1,0 +1,9 @@
+# Avisa (abrindo um pedido de alteração) quando sai versão nova das ferramentas usadas no GitHub
+# (as versões travadas pelo código exato). Nada é aplicado sozinho: alguém precisa aprovar.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: conteudo
+    schedule: { interval: weekly, day: monday }
+    open-pull-requests-limit: 5

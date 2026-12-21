@@ -1,0 +1,59 @@
+# Regras próprias da Eleva para o Semgrep (rodam no GitHub e bloqueiam a mudança se acharem algo).
+rules:
+  - id: eleva-eval
+    languages: [javascript]
+    severity: ERROR
+    message: "eval/new Function executam texto como código. Não use."
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+      - pattern: setTimeout("...", ...)
+      - pattern: setInterval("...", ...)
+  - id: eleva-document-write
+    languages: [javascript]
+    severity: ERROR
+    message: "document.write/insertAdjacentHTML/outerHTML com texto: use a montagem com esc()."
+    pattern-either:
+      - pattern: document.write(...)
+      - pattern: $E.insertAdjacentHTML(...)
+      - pattern: $E.outerHTML = $X
+  - id: eleva-innerhtml-de-endereco
+    languages: [javascript]
+    severity: ERROR
+    message: "Endereço da página (location/hash) indo direto para o HTML permite injeção por link."
+    patterns:
+      - pattern: $E.innerHTML = $X
+      - pattern-either:
+          - pattern-inside: $E.innerHTML = <... location ...>
+          - pattern-inside: $E.innerHTML = <... document.referrer ...>
+  - id: eleva-supabase-chave-secreta
+    languages: [javascript]
+    severity: ERROR
+    message: "Chave secreta do Supabase no navegador dá acesso total ao banco. Use só a chave pública."
+    pattern-regex: "sb_secret_[A-Za-z0-9_-]{10,}|service_role"
+  - id: eleva-sql-disable-rls
+    languages: [generic]
+    paths:
+      include: ["*.sql"]
+    severity: ERROR
+    message: "Nunca desligue a regra de linha (RLS)."
+    pattern-regex: "(?i)disable\\s+row\\s+level\\s+security"
+  - id: eleva-sql-grant-anon-tabela
+    languages: [generic]
+    paths:
+      include: ["*.sql"]
+    severity: ERROR
+    message: "Tabela liberada para visitantes (anon)."
+    pattern-regex: "(?i)grant\\s+(select|insert|update|delete|all)[^;]*\\son\\s+(table\\s+)?public\\.\\w+[^;]*\\bto\\b[^;]*\\banon\\b"
+  - id: eleva-python-segredo-no-codigo
+    languages: [python]
+    severity: ERROR
+    message: "Senha ou chave escrita no código. Use variável de ambiente."
+    patterns:
+      - pattern: $K = "$V"
+      - metavariable-regex:
+          metavariable: $K
+          regex: "(?i).*(senha|password|token|secret|chave)$"
+      - metavariable-regex:
+          metavariable: $V
+          regex: ".{12,}"

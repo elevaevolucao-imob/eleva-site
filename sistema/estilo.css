@@ -275,9 +275,14 @@ table.t tr.clica:hover td,table.t tr.clica:hover th{background:var(--soft2)}
 .cf-seta.esq{left:0}.cf-seta.dir{right:0}
 @media (hover:none){.cf-seta{display:none}}
 @media (hover:hover){.cf-card{padding-left:44px;padding-right:44px}}
-.cf-acoes{display:grid;grid-template-columns:44px 1fr 44px;align-items:center;padding:4px 4px 0}
+.cf-acoes{display:grid;grid-template-columns:88px 1fr 88px;align-items:center;padding:4px 4px 0}
 .cf-bt{width:44px;height:44px;border:0;background:transparent;color:var(--txt);display:flex;align-items:center;justify-content:center}
 .cf-bt[aria-pressed=true] svg{fill:currentColor}
+.cf-acoes>.cf-bt:last-child{justify-self:end}
+.cf-bt[data-a=cafeCurtir][aria-pressed=true]{color:var(--red)}
+.cf-curt{border:0;background:transparent;padding:4px 14px 6px;min-height:32px;font-size:14px;font-weight:650;text-align:left;color:var(--txt)}
+.cf-curt:hover{text-decoration:underline}
+.cf-quem .item{padding-left:0;padding-right:0}
 .cf-pontos{display:flex;gap:5px;justify-content:center}
 .cf-pontos i{width:6px;height:6px;border-radius:50%;background:var(--line2);opacity:.45}
 .cf-pontos i.on{background:var(--accent);opacity:1}

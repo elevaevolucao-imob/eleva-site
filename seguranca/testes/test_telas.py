@@ -751,3 +751,30 @@ def test_na_analise_do_painel_so_muda_renda_e_observacao(navegador, servidor, di
         assert grav == [["update", "analises", {"observacao": None, "renda": gravado, "renda_tipo": None, "renda_manual": True}]]
     assert erros == []
     ctx.close()
+
+
+def test_curtir_e_ver_quem_curtiu(navegador, servidor):
+    db = _db(MESTRE)
+    ctx = navegador.new_context()
+    pg = ctx.new_page()
+    erros: list[str] = []
+    pg.on("pageerror", lambda e: erros.append(str(e)))
+    pg.add_init_script("window.__DB = " + json.dumps(db) + ";")
+    pg.route("**/sistema/supabase.js*", lambda r: r.fulfill(status=200, content_type="text/javascript", body=FALSO))
+    pg.goto(f"{servidor}/sistema/index.html#/cafe")
+    pg.wait_for_selector(".cf-post")
+    um = pg.locator(".cf-post").first
+    post = um.get_attribute("data-cafe")
+    assert um.locator(".cf-curt").inner_text() == "Ninguém curtiu ainda"
+    um.locator("[data-a='cafeCurtir']").click()
+    assert um.locator(".cf-curt").inner_text() == "Curtido por você"
+    assert pg.evaluate("window.__gravacoes.filter((g) => g[1] === 'cafe_curtidas')") == [["insert", "cafe_curtidas", {"post": post, "corretor_id": MESTRE}]]
+    um.locator(".cf-curt").click()
+    j = pg.locator(".janela")
+    assert j.locator("h3").all_inner_texts() == ["Curtiram (1)", "Ainda não curtiram (1)"]
+    assert "Matheus Mestre" in j.locator(".cf-quem").nth(0).inner_text() and "Bruno" in j.locator(".cf-quem").nth(1).inner_text()
+    _limpo(pg, erros)
+    j.locator("[data-a='fecharModal']").click()
+    um.locator("[data-a='cafeCurtir']").click()
+    assert um.locator(".cf-curt").inner_text() == "Ninguém curtiu ainda"
+    ctx.close()

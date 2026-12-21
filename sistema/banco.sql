@@ -430,6 +430,32 @@ drop policy if exists pontos_valores_mudar on public.pontos_valores;
 create policy pontos_valores_mudar on public.pontos_valores for update to authenticated using (public.pode('pontos')) with check (public.pode('pontos'));
 grant select, insert, update on public.pontos_valores to authenticated;
 
+-- Curtidas do Café com Evolução: a equipe toda vê; cada um só põe e tira a própria
+create table if not exists public.cafe_curtidas (
+  id bigserial primary key,
+  post text not null check (length(post) between 1 and 80),
+  corretor_id uuid not null default auth.uid() references public.perfis(id) on delete cascade,
+  criado_em timestamptz not null default now(),
+  unique (post, corretor_id)
+);
+alter table public.cafe_curtidas enable row level security;
+revoke all on public.cafe_curtidas from anon, authenticated;
+drop policy if exists cafe_curtidas_ler on public.cafe_curtidas;
+create policy cafe_curtidas_ler on public.cafe_curtidas for select to authenticated using (public.eh_ativo());
+drop policy if exists cafe_curtidas_curtir on public.cafe_curtidas;
+create policy cafe_curtidas_curtir on public.cafe_curtidas for insert to authenticated with check (public.eh_ativo() and corretor_id = auth.uid());
+drop policy if exists cafe_curtidas_tirar on public.cafe_curtidas;
+create policy cafe_curtidas_tirar on public.cafe_curtidas for delete to authenticated using (public.eh_ativo() and corretor_id = auth.uid());
+grant select, insert, delete on public.cafe_curtidas to authenticated;
+grant usage, select on sequence public.cafe_curtidas_id_seq to authenticated;
+do $$ begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'cafe_curtidas') then
+    alter publication supabase_realtime add table public.cafe_curtidas;
+  end if;
+end $$;
+-- fim das curtidas
+
 -- Textos padrão do WhatsApp no funil (sem linha, a tela usa o texto original)
 create table if not exists public.mensagens_padrao (
   id text primary key check (length(id) between 1 and 60),

@@ -81,6 +81,7 @@
     atualizar: 'M20 11a8 8 0 10-2.3 5.7M20 4v7h-7',
     sino: 'M6 16.5V11a6 6 0 0112 0v5.5l1.5 2h-15zM10 20.5a2 2 0 004 0',
     banco: 'M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 7v5c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5',
+    coracao: 'M12 20.3S3.5 15.4 3.5 9.2A4.7 4.7 0 0112 6.6a4.7 4.7 0 018.5 2.6c0 6.2-8.5 11.1-8.5 11.1z',
     cafe: 'M4 9h13v6a5 5 0 01-5 5H9a5 5 0 01-5-5zM17 10.5h1.5a2.5 2.5 0 010 5H17M8 3v3M12.5 3v3',
     salvar: 'M6 3.5h12v17l-6-4.5-6 4.5z',
     copiar: 'M9 9h11v11H9zM15 9V4H4v11h5',
@@ -226,7 +227,7 @@
     if (pode('distribuir') && rota() === 'distribuir') carregarFila().then(() => { if (rota() === 'distribuir' && !S.modal && !document.activeElement.matches('input,textarea,select')) render(); });
     try { const rp = await sb.from('pontos').select('*').gte('criado_em', desde).order('criado_em', { ascending: false }).limit(3000); S.pontos = rp.error ? [] : (rp.data || []); } catch (e) { S.pontos = []; }
     try { const rt = await sb.from('mensagens_padrao').select('id,texto'); S.msgs = {}; if (!rt.error) (rt.data || []).forEach((x) => { S.msgs[x.id] = x.texto; }); } catch (e) { S.msgs = {}; }
-    await carregarTentativas();
+    await Promise.all([carregarTentativas(), carregarCurtidas()]);
     try { const rv = await sb.from('pontos_valores').select('id,pontos'); S.ptVal = {}; if (!rv.error) (rv.data || []).forEach((x) => { S.ptVal[x.id] = x.pontos; }); } catch (e) { S.ptVal = {}; }
     const eu = S.perfis.find((p) => p.id === S.sessao.user.id);
     if (eu) S.eu = eu;
@@ -502,6 +503,30 @@
     return cafeLista(p).map((c, i) => '<div class="cf-card ' + c[0] + '" role="group" aria-label="Cartão ' + (i + 1) + ' de ' + n + '"' + (i === at ? '' : ' aria-hidden="true"') + '><div class="cf-topo">' + logoParte('word', 18) + '<span>' + (i + 1) + '/' + n + '</span></div>' + c[1] + '</div>').join('');
   }
   const cafeLegenda = (p) => (p.ang === 1 ? [p.m.d[0], p.m.d[1]] : p.ang === 2 ? ['Por perto: ' + p.m.v, 'No condomínio: ' + p.m.l] : p.tipo === 'imovel' ? [p.quem, p.onde, p.como, 'Lazer e diferenciais: ' + p.lazer + '.'] : p.legenda);
+  // ---------- curtidas: todos veem quem curtiu e quem ainda não curtiu ----------
+  async function carregarCurtidas() {
+    const m = {}; let ult = 0;
+    try {
+      for (let v = 0; v < 50; v++) {
+        const l = ok(await sb.from('cafe_curtidas').select('id,post,corretor_id').gt('id', ult).order('id').limit(1000)) || [];
+        l.forEach((x) => { (m[x.post] = m[x.post] || []).push(x.corretor_id); });
+        if (l.length < 1000) break; ult = l[l.length - 1].id;
+      }
+      S.curt = m; S.curtOk = true;
+    } catch (e) { S.curt = S.curt || {}; }
+  }
+  const curtiram = (id) => ((S.curt || {})[id] || []).map(perfil).filter((p) => p && p.ativo);
+  const curtiEu = (id) => ((S.curt || {})[id] || []).includes(S.eu.id);
+  function cafeCurtTxt(id) {
+    const l = curtiram(id); if (!l.length) return 'Ninguém curtiu ainda';
+    const n = (curtiEu(id) ? ['você'] : []).concat(l.filter((p) => p.id !== S.eu.id).map((p) => p.nome.split(' ')[0]));
+    return 'Curtido por ' + (n.length <= 2 ? n.join(' e ') : n.slice(0, 2).join(', ') + ' e mais ' + (n.length - 2));
+  }
+  function janelaCurtidas(id) {
+    return () => { const p = cafeAchar(id); if (!p) return ''; const sim = curtiram(id); const nao = S.perfis.filter((x) => x.ativo && !sim.includes(x)).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+      const lista = (t, l, vazio) => '<h3 style="margin:0;font-size:15px">' + t + ' (' + l.length + ')</h3>' + (l.length ? '<div class="lista cf-quem">' + l.map((x) => '<div class="item">' + avatar(x, 32) + '<span class="cresce">' + esc(x.nome) + (x.id === S.eu.id ? ' <span class="small muted">(você)</span>' : '') + '</span></div>').join('') + '</div>' : '<div class="small muted">' + vazio + '</div>');
+      return '<div class="janela" role="dialog" aria-label="Quem curtiu"><div class="linha" style="align-items:flex-start;flex-wrap:nowrap"><h2 class="cresce">' + esc(p.titulo) + '</h2><button type="button" class="icone-btn" data-a="fecharModal" aria-label="Fechar" style="font-size:22px">×</button></div>' + lista('Curtiram', sim, 'Ninguém curtiu ainda.') + lista('Ainda não curtiram', nao, 'Toda a equipe curtiu.') + '</div>'; };
+  }
   function cafePost(p) {
     const at = CF.card[p.id] || 0; const n = cafeTotal(p); const salva = cafeSalvas().includes(p.id); const ab = !!CF.aberto[p.id]; const leg = cafeLegenda(p);
     const bt = (a, rot, icone, extra) => '<button type="button" class="cf-bt" id="cf-' + a + '-' + p.id + '" data-a="' + a + '" data-id="' + p.id + '" aria-label="' + rot + '" title="' + rot + '"' + (extra || '') + '>' + ic(icone, 24) + '</button>';
@@ -512,7 +537,8 @@
       '<div class="cf-janela"><div class="cf-trilho" style="transform:translateX(-' + at * 100 + '%)">' + cafeCards(p) + '</div>' +
       '<button type="button" class="cf-seta esq" id="cf-ant-' + p.id + '" data-a="cafeAnt" data-id="' + p.id + '" aria-label="Cartão anterior"' + (at === 0 ? ' hidden' : '') + '>' + ic('esq', 18) + '</button>' +
       '<button type="button" class="cf-seta dir" id="cf-prox-' + p.id + '" data-a="cafeProx" data-id="' + p.id + '" aria-label="Próximo cartão"' + (at === n - 1 ? ' hidden' : '') + '>' + ic('dir', 18) + '</button></div>' +
-      '<div class="cf-acoes">' + bt('cafeCopiar', 'Copiar o texto', 'copiar') + '<div class="cf-pontos" aria-hidden="true">' + Array.from({ length: n }, (_, i) => '<i' + (i === at ? ' class="on"' : '') + '></i>').join('') + '</div>' + bt('cafeSalvar', salva ? 'Tirar dos salvos' : 'Salvar', 'salvar', ' aria-pressed="' + salva + '"') + '</div>' +
+      '<div class="cf-acoes"><div class="linha" style="gap:0;flex-wrap:nowrap">' + bt('cafeCurtir', curtiEu(p.id) ? 'Tirar a curtida' : 'Curtir', 'coracao', ' aria-pressed="' + curtiEu(p.id) + '"') + bt('cafeCopiar', 'Copiar o texto', 'copiar') + '</div><div class="cf-pontos" aria-hidden="true">' + Array.from({ length: n }, (_, i) => '<i' + (i === at ? ' class="on"' : '') + '></i>').join('') + '</div>' + bt('cafeSalvar', salva ? 'Tirar dos salvos' : 'Salvar', 'salvar', ' aria-pressed="' + salva + '"') + '</div>' +
+      '<button type="button" class="cf-curt" id="cf-quem-' + p.id + '" data-a="cafeQuem" data-id="' + p.id + '" title="Ver quem curtiu e quem não curtiu">' + esc(cafeCurtTxt(p.id)) + '</button>' +
       '<div class="cf-leg"><p' + (ab ? '' : ' class="curta"') + '><b>' + esc(p.titulo) + '</b> ' + esc(leg[0]) + '</p>' + (ab ? leg.slice(1).map((x) => '<p>' + esc(x) + '</p>').join('') + fim : '') +
       '<button type="button" class="cf-mais" id="cf-mais-' + p.id + '" data-a="cafeMais" data-id="' + p.id + '" aria-expanded="' + ab + '">' + (ab ? 'menos' : 'mais') + '</button></div></article>';
   }
@@ -1830,6 +1856,17 @@
     verAuditoria: async () => { const r = await sb.from('auditoria').select('quando,quem_nome,acao,tabela,registro,antes,depois,ip,navegador').order('quando', { ascending: false }).limit(200); if (r.error) { toast(/auditoria|relation|exist|schema cache/i.test(r.error.message || '') ? 'Falta rodar a atualização do banco (banco.sql) no Supabase.' : msgErro(r.error), true); return; } S.aud = r.data || []; render(); },
     verBot: async () => { const r = await sb.rpc('chave_botconversa'); if (r.error) { toast('Não deu para carregar a integração. Rode a atualização do banco.', true); return; } S.chaveBot = r.data; render(); },
     copiarBot: async (el) => { try { await navigator.clipboard.writeText(el.dataset.k === 'url' ? urlBot() : corpoBot()); toast('Copiado.'); } catch (e) { toast('Não deu para copiar. Selecione o texto e copie.', true); } },
+    cafeQuem: (el) => { S.modal = janelaCurtidas(el.dataset.id); render(); },
+    cafeCurtir: async (el) => {
+      const id = el.dataset.id; if (!cafeAchar(id) || (S.curtindo = S.curtindo || {})[id]) return; S.curtindo[id] = true;
+      const antes = (S.curt = S.curt || {})[id] || []; const tinha = antes.includes(S.eu.id);
+      S.curt[id] = tinha ? antes.filter((x) => x !== S.eu.id) : antes.concat(S.eu.id); render();   // aparece na hora
+      try {
+        const r = tinha ? await sb.from('cafe_curtidas').delete().eq('post', id).eq('corretor_id', S.eu.id) : await sb.from('cafe_curtidas').insert({ post: id, corretor_id: S.eu.id });
+        if (r.error && r.error.code !== '23505') throw r.error;   // 23505: já estava curtido em outro aparelho
+      } catch (e) { S.curt[id] = antes; render(); toast(/cafe_curtidas/i.test(String(e && e.message)) && /exist|relation|schema cache|find the table/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para as curtidas.' : msgErro(e), true); }
+      S.curtindo[id] = false;
+    },
     cafeAnt: (el) => { cafeIr(el.dataset.id, -1); },
     cafeProx: (el) => { cafeIr(el.dataset.id, 1); },
     cafeMais: (el) => { const id = el.dataset.id; CF.aberto[id] = !CF.aberto[id]; render(); },
@@ -2147,7 +2184,7 @@
       if (tempoReal) { sb.removeChannel(tempoReal); tempoReal = null; }
       if (!S.sessao) return;
       tempoReal = sb.channel('eleva-mudancas');
-      ['clientes', 'pontos', 'compromissos', 'leads_fila', 'analises'].forEach((t) => tempoReal.on('postgres_changes', { event: '*', schema: 'public', table: t }, agendarRecarga));
+      ['clientes', 'pontos', 'compromissos', 'leads_fila', 'analises'].concat(S.curtOk ? ['cafe_curtidas'] : []).forEach((t) => tempoReal.on('postgres_changes', { event: '*', schema: 'public', table: t }, agendarRecarga));
       tempoReal.subscribe();
     } catch (e) { /* sem tempo real: a atualização a cada 30 segundos continua */ }
   }

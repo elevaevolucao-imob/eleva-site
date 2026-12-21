@@ -11,7 +11,7 @@ import pytest
 from conftest import TOKEN_BOT, TOKEN_EMAIL, ESTRANHO
 
 TABELAS = ["perfis", "etapas", "clientes", "notas", "compromissos", "tarefas", "registros", "analises",
-           "lote_pendente", "pontos", "pontos_valores", "mensagens_padrao", "integracoes", "integracao_email", "analises_envio", "config_eleva", "leads_fila", "auditoria",
+           "lote_pendente", "pontos", "pontos_valores", "cafe_curtidas", "mensagens_padrao", "integracoes", "integracao_email", "analises_envio", "config_eleva", "leads_fila", "auditoria",
            "_restricoes_puladas"]
 ENDPOINTS_PUBLICOS = {"receber_botconversa", "receber_analises"}
 
@@ -189,6 +189,24 @@ class TestCorretor:
             assert s.um("select encerrado_motivo from public.clientes where id = %s", cid) == "Cliente desistiu"
             s.cur.execute("update public.clientes set etapa_id = (select id from public.etapas where tipo = 'novo' limit 1) where id = %s", cid)
             assert s.um("select encerrado_motivo from public.clientes where id = %s", cid) is None
+
+    def test_curtida_so_a_propria_e_todos_veem(self, como, ids):
+        with como("bruno") as s:
+            s.cur.execute("insert into public.cafe_curtidas (post) values ('m48')")
+            assert s.um("select corretor_id::text from public.cafe_curtidas where post = 'm48'") == ids["bruno"]
+            assert s.erro("insert into public.cafe_curtidas (post) values ('m48')"), "curtiu duas vezes"
+            assert s.erro("insert into public.cafe_curtidas (post, corretor_id) values ('m47', %s)", (ids["leo"],)), "curtiu por outro"
+        with como("postgres") as s:
+            s.cur.execute("insert into public.cafe_curtidas (post, corretor_id) values ('m48', %s)", (ids["leo"],))
+            s.cur.execute("set local role authenticated")
+            s.cur.execute("select set_config('request.jwt.claims', %s, true)", ('{"sub":"%s","role":"authenticated"}' % ids["bruno"],))
+            s.cur.execute("select set_config('request.jwt.claim.sub', %s, true)", (ids["bruno"],))
+            assert len(s.todos("select 1 from public.cafe_curtidas")) == 1, "não viu a curtida do colega"
+            assert s.linhas("delete from public.cafe_curtidas where post = 'm48'") == 0, "tirou a curtida do colega"
+
+    def test_bloqueado_nao_ve_curtidas(self, como):
+        with como("bia") as s:
+            assert s.erro("insert into public.cafe_curtidas (post) values ('m48')")
 
     def test_primeira_etapa_se_chama_em_tentativa(self, como):
         with como("bruno") as s:

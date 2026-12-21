@@ -81,6 +81,11 @@
     atualizar: 'M20 11a8 8 0 10-2.3 5.7M20 4v7h-7',
     sino: 'M6 16.5V11a6 6 0 0112 0v5.5l1.5 2h-15zM10 20.5a2 2 0 004 0',
     banco: 'M4 7c0-1.7 3.6-3 8-3s8 1.3 8 3-3.6 3-8 3-8-1.3-8-3zM4 7v5c0 1.7 3.6 3 8 3s8-1.3 8-3V7M4 12v5c0 1.7 3.6 3 8 3s8-1.3 8-3v-5',
+    cafe: 'M4 9h13v6a5 5 0 01-5 5H9a5 5 0 01-5-5zM17 10.5h1.5a2.5 2.5 0 010 5H17M8 3v3M12.5 3v3',
+    salvar: 'M6 3.5h12v17l-6-4.5-6 4.5z',
+    copiar: 'M9 9h11v11H9zM15 9V4H4v11h5',
+    esq: 'M15 5l-7 7 7 7',
+    dir: 'M9 5l7 7-7 7',
     pontos: 'M12 3l2.6 5.5 6 .8-4.4 4.2 1.1 6L12 16.6 6.7 19.5l1.1-6L3.4 9.3l6-.8z'
   };
   const ic = (k, s) => '<svg width="' + (s || 20) + '" height="' + (s || 20) + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + IC[k] + '"/></svg>';
@@ -319,7 +324,7 @@
     if (S.eu.trocar_senha) return telaTrocarSenha();
     if (!S.carregado) return TELA_CARREGANDO;
     const r = rota();
-    const PG = { banco: pgBanco, inicio: pgInicio, funil: pgFunil, tarefas: pgTarefas, agenda: pgAgenda, analises: pgAnalises, pontos: pgPontos, config: pgConfig };
+    const PG = { banco: pgBanco, inicio: pgInicio, funil: pgFunil, tarefas: pgTarefas, agenda: pgAgenda, analises: pgAnalises, pontos: pgPontos, cafe: pgCafe, config: pgConfig };
     if (pode('painel')) PG.painel = pgPainel;
     if (pode('distribuir')) PG.distribuir = pgDistribuir;
     if (pode('acessos') || (ehGestor() && ehMestre())) PG.equipe = pgEquipe;
@@ -402,12 +407,12 @@
   function casca(atual, corpo) {
     const atrasados = S.clientes.filter((c) => aberto(c) && c.retorno_em && c.retorno_em < hoje() && (ehGestor() ? true : c.corretor_id === S.eu.id)).length;
     const nav = ehGestor()
-      ? [pode('painel') ? ['painel', 'Painel', 'painel'] : ['inicio', 'Início', 'inicio'], ['funil', 'Funil de clientes', 'funil']].concat(pode('distribuir') ? [['distribuir', 'Distribuir contatos', 'distribuir']] : [], [['analises', 'Análises de crédito', 'analise'], ['agenda', pode('agenda') ? 'Agenda da equipe' : 'Agenda', 'agenda'], ['tarefas', 'Minhas tarefas', 'tarefas'], ['banco', 'Banco de leads', 'banco'], ['pontos', 'Pontuação', 'pontos']], (pode('acessos') || ehMestre()) ? [['equipe', 'Acessos da equipe', 'equipe']] : [], [['config', 'Configurações', 'config']])
-      : [['inicio', 'Início', 'inicio'], ['tarefas', 'Tarefas do dia', 'tarefas'], ['funil', 'Funil de clientes', 'funil'], ['agenda', 'Agenda', 'agenda'], ['analises', 'Análises de crédito', 'analise'], ['banco', 'Banco de leads', 'banco'], ['pontos', 'Pontuação', 'pontos'], ['config', 'Configurações', 'config']];
-    const TIT = { banco: 'Banco de leads', pontos: 'Pontuação', painel: 'Painel', funil: 'Funil de clientes', distribuir: 'Distribuir contatos', analises: 'Análises de crédito', agenda: ehGestor() ? 'Agenda da equipe' : 'Agenda', tarefas: ehGestor() ? 'Minhas tarefas' : 'Tarefas do dia', equipe: 'Acessos da equipe', config: 'Configurações', inicio: 'Início' };
+      ? [pode('painel') ? ['painel', 'Painel', 'painel'] : ['inicio', 'Início', 'inicio'], ['funil', 'Funil de clientes', 'funil']].concat(pode('distribuir') ? [['distribuir', 'Distribuir contatos', 'distribuir']] : [], [['analises', 'Análises de crédito', 'analise'], ['agenda', pode('agenda') ? 'Agenda da equipe' : 'Agenda', 'agenda'], ['tarefas', 'Minhas tarefas', 'tarefas'], ['banco', 'Banco de leads', 'banco'], ['pontos', 'Pontuação', 'pontos']], (pode('acessos') || ehMestre()) ? [['equipe', 'Acessos da equipe', 'equipe']] : [], [['cafe', 'Café com Evolução', 'cafe'], ['config', 'Configurações', 'config']])
+      : [['inicio', 'Início', 'inicio'], ['tarefas', 'Tarefas do dia', 'tarefas'], ['funil', 'Funil de clientes', 'funil'], ['agenda', 'Agenda', 'agenda'], ['analises', 'Análises de crédito', 'analise'], ['banco', 'Banco de leads', 'banco'], ['pontos', 'Pontuação', 'pontos'], ['cafe', 'Café com Evolução', 'cafe'], ['config', 'Configurações', 'config']];
+    const TIT = { cafe: 'Café com Evolução', banco: 'Banco de leads', pontos: 'Pontuação', painel: 'Painel', funil: 'Funil de clientes', distribuir: 'Distribuir contatos', analises: 'Análises de crédito', agenda: ehGestor() ? 'Agenda da equipe' : 'Agenda', tarefas: ehGestor() ? 'Minhas tarefas' : 'Tarefas do dia', equipe: 'Acessos da equipe', config: 'Configurações', inicio: 'Início' };
     return '<div class="app' + (S.menu ? ' menu-aberto' : '') + (S.recolhido ? ' recolhido' : '') + '">' + '<div class="veu-menu" data-a="esconderMenu" aria-hidden="true"></div>' +
       '<aside class="lateral" id="menu-lateral"><div class="topo">' + logoH() + '<button type="button" class="icone-btn" data-a="esconderMenu" aria-label="Esconder o menu" title="Esconder o menu" style="margin-left:auto">' + ic('recolher') + '</button></div><nav aria-label="Menu principal">' +
-      nav.map((n) => '<a href="#/' + n[0] + '" class="' + (n[0] === atual ? 'ativo' : '') + '"' + (n[0] === atual ? ' aria-current="page"' : '') + ' data-a="fecharMenu">' + ic(n[2]) + n[1] + (n[0] === 'banco' && (S.banco || []).length ? '<span class="qtd" style="background:var(--accent)">' + ((S.banco[0].total || S.banco.length) > 99 ? '99+' : (S.banco[0].total || S.banco.length)) + '</span>' : '') + (n[0] === 'pontos' && pode('pontos') && pendPontos() ? '<span class="qtd">' + pendPontos() + '</span>' : '') + (n[0] === 'tarefas' && atrasados && !ehGestor() ? '<span class="qtd">' + atrasados + '</span>' : '') + '</a>').join('') +
+      nav.map((n) => '<a href="#/' + n[0] + '" class="' + (n[0] === atual ? 'ativo' : '') + '"' + (n[0] === atual ? ' aria-current="page"' : '') + ' data-a="fecharMenu">' + ic(n[2]) + n[1] + (n[0] === 'banco' && (S.banco || []).length ? '<span class="qtd" style="background:var(--accent)">' + ((S.banco[0].total || S.banco.length) > 99 ? '99+' : (S.banco[0].total || S.banco.length)) + '</span>' : '') + (n[0] === 'pontos' && pode('pontos') && pendPontos() ? '<span class="qtd">' + pendPontos() + '</span>' : '') + (n[0] === 'cafe' && cafeNovas() ? '<span class="qtd" style="background:var(--accent);color:var(--onAccent)" title="Publicações novas">' + cafeNovas() + '</span>' : '') + (n[0] === 'tarefas' && atrasados && !ehGestor() ? '<span class="qtd">' + atrasados + '</span>' : '') + '</a>').join('') +
       '</nav><div class="eu">' + avatar(S.eu, 38) + '<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:650;display:flex;align-items:center;min-width:0"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(S.eu.nome) + '</span>' + selo() + '</div><div class="small muted">' + (ehMestre() && ehGestor() ? 'Gestor · conta mestre' : ehGestor() ? 'Gestor' : 'Corretor') + '</div></div><button type="button" class="icone-btn" data-a="sair" aria-label="Sair" title="Sair">' + ic('sair') + '</button></div></aside>' +
       '<div class="principal">' + marcaDagua() + '<header class="barra"><button type="button" class="icone-btn menu" data-a="menu" aria-label="Mostrar o menu" aria-controls="menu-lateral" aria-expanded="' + (celular() ? S.menu : !S.recolhido) + '">' + ic('menu') + '</button><div style="font-size:16px;font-weight:650;color:var(--ink)">' + esc(TIT[atual] || '') + '</div><div class="cresce"></div>' +
       (podeModoCor() ? '<button type="button" class="btn peq" data-a="modo" title="Alternar entre gestor e corretor">' + (S.modoCor ? 'Voltar ao modo gestor' : 'Modo corretor') + '</button>' : '') +
@@ -420,6 +425,61 @@
     if (S.modal) h += '<div class="veu" data-a="fecharModal"></div>' + S.modal();
     return h;
   }
+
+  // ---------- CAFÉ COM EVOLUÇÃO (feed de mercado; as publicações ficam em cafe.js) ----------
+  const CAFE = (window.ELEVA_CAFE || []).slice().sort((a, b) => b.id - a.id);
+  const CF = { card: {}, aberto: {}, soSalvas: false };
+  const cafeLer = (k) => { try { return localStorage.getItem('eleva-cafe-' + k + '-' + S.eu.id) || ''; } catch (e) { return ''; } };
+  const cafeGravar = (k, v) => { try { localStorage.setItem('eleva-cafe-' + k + '-' + S.eu.id, v); } catch (e) { /* sem armazenamento */ } };
+  const cafeSalvas = () => cafeLer('salvas').split(',').filter(Boolean).map(Number);
+  // quem nunca abriu a aba vê só a última publicação como nova
+  const cafeNovas = () => { if (!CAFE.length) return 0; const v = +cafeLer('visto') || CAFE[0].id - 1; return CAFE.filter((p) => p.id > v).length; };
+  const cafeTotal = (p) => p.cards.length + 2;
+  const cafeData = (iso) => { const d = dataDe(iso); return d.getDate() + ' de ' + MES[d.getMonth()] + ' de ' + d.getFullYear(); };
+  function cafeCards(p) {
+    const n = cafeTotal(p); const at = CF.card[p.id] || 0;
+    const card = (i, cls, corpo) => '<div class="cf-card ' + cls + '" role="group" aria-label="Cartão ' + (i + 1) + ' de ' + n + '"' + (i === at ? '' : ' aria-hidden="true"') + '><div class="cf-topo">' + logoParte('word', 18) + '<span>' + (i + 1) + '/' + n + '</span></div>' + corpo + '</div>';
+    return card(0, 'capa', '<svg class="cf-marca" viewBox="0 0 ' + L.symbol.w + ' ' + L.symbol.h + '" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="' + L.symbol.d + '"/></svg><div class="cf-meio"><div class="cf-tema">' + esc(p.tema) + '</div><div class="cf-tit">' + esc(p.titulo) + '</div></div><div class="cf-pe">' + esc(cafeData(p.data)) + '</div>') +
+      p.cards.map((c, i) => card(i + 1, '', '<div class="cf-meio"><div class="cf-sub">' + esc(c.t) + '</div><div class="cf-txt">' + esc(c.x) + '</div></div>')).join('') +
+      card(n - 1, 'pratica', '<div class="cf-meio"><div class="cf-sub">Na prática</div><ul>' + p.pratica.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul></div>');
+  }
+  function cafePost(p) {
+    const at = CF.card[p.id] || 0; const n = cafeTotal(p); const salva = cafeSalvas().includes(p.id); const ab = !!CF.aberto[p.id];
+    const bt = (a, rot, icone, extra) => '<button type="button" class="cf-bt" id="cf-' + a + '-' + p.id + '" data-a="' + a + '" data-id="' + p.id + '" aria-label="' + rot + '" title="' + rot + '"' + (extra || '') + '>' + ic(icone, 24) + '</button>';
+    return '<article class="cf-post" data-cafe="' + p.id + '" aria-label="' + esc(p.titulo) + '"><header class="cf-cab"><span class="cf-avatar">' + logoParte('symbol', 20) + '</span><div><h2>Café com Evolução</h2><div class="small muted"><time datetime="' + esc(p.data) + '">' + esc(cafeData(p.data)) + '</time></div></div></header>' +
+      '<div class="cf-janela"><div class="cf-trilho" style="transform:translateX(-' + at * 100 + '%)">' + cafeCards(p) + '</div>' +
+      '<button type="button" class="cf-seta esq" id="cf-ant-' + p.id + '" data-a="cafeAnt" data-id="' + p.id + '" aria-label="Cartão anterior"' + (at === 0 ? ' hidden' : '') + '>' + ic('esq', 18) + '</button>' +
+      '<button type="button" class="cf-seta dir" id="cf-prox-' + p.id + '" data-a="cafeProx" data-id="' + p.id + '" aria-label="Próximo cartão"' + (at === n - 1 ? ' hidden' : '') + '>' + ic('dir', 18) + '</button></div>' +
+      '<div class="cf-acoes">' + bt('cafeCopiar', 'Copiar o texto', 'copiar') + '<div class="cf-pontos" aria-hidden="true">' + Array.from({ length: n }, (_, i) => '<i' + (i === at ? ' class="on"' : '') + '></i>').join('') + '</div>' + bt('cafeSalvar', salva ? 'Tirar dos salvos' : 'Salvar', 'salvar', ' aria-pressed="' + salva + '"') + '</div>' +
+      '<div class="cf-leg"><p' + (ab ? '' : ' class="curta"') + '><b>' + esc(p.titulo) + '</b> ' + esc(p.legenda[0]) + '</p>' + (ab ? p.legenda.slice(1).map((x) => '<p>' + esc(x) + '</p>').join('') : '') +
+      '<button type="button" class="cf-mais" id="cf-mais-' + p.id + '" data-a="cafeMais" data-id="' + p.id + '" aria-expanded="' + ab + '">' + (ab ? 'menos' : 'mais') + '</button></div></article>';
+  }
+  function pgCafe() {
+    if (CAFE.length) cafeGravar('visto', String(CAFE[0].id));
+    const salvas = cafeSalvas(); const l = CF.soSalvas ? CAFE.filter((p) => salvas.includes(p.id)) : CAFE;
+    const aba = (v, t) => '<button type="button" id="cf-aba-' + v + '" data-a="cafeAba" data-k="' + v + '" aria-pressed="' + (CF.soSalvas === (v === 'salvas')) + '">' + t + '</button>';
+    return '<div class="cf"><div class="cf-perfil"><span class="cf-avatar g">' + logoParte('symbol', 42) + '</span><div><h1>Café com Evolução</h1><div class="muted">Mercado e crédito imobiliário para a equipe Eleva.</div></div></div>' +
+      '<div class="cf-abas">' + aba('todas', 'Publicações') + aba('salvas', 'Salvos') + '</div>' +
+      (l.length ? l.map(cafePost).join('') : '<div class="vazio" style="text-align:center">' + (CF.soSalvas ? 'Nada salvo ainda. Toque no marcador de uma publicação para guardar aqui.' : 'Nenhuma publicação ainda.') + '</div>') + '</div>';
+  }
+  // passa o cartão sem redesenhar a tela, para a transição deslizar
+  function cafeIr(id, passo) {
+    const p = CAFE.find((x) => x.id === id); const post = document.querySelector('[data-cafe="' + id + '"]'); if (!p || !post) return;
+    const n = cafeTotal(p); const at = Math.max(0, Math.min(n - 1, (CF.card[id] || 0) + passo)); CF.card[id] = at;
+    post.querySelector('.cf-trilho').style.transform = 'translateX(-' + at * 100 + '%)';
+    post.querySelectorAll('.cf-card').forEach((c, i) => { if (i === at) c.removeAttribute('aria-hidden'); else c.setAttribute('aria-hidden', 'true'); });
+    post.querySelectorAll('.cf-pontos i').forEach((c, i) => c.classList.toggle('on', i === at));
+    const e = post.querySelector('.cf-seta.esq'); const d = post.querySelector('.cf-seta.dir');
+    e.hidden = at === 0; d.hidden = at === n - 1;
+    if (document.activeElement === document.body) { if (passo > 0 && d.hidden) e.focus({ preventScroll: true }); if (passo < 0 && e.hidden) d.focus({ preventScroll: true }); }
+  }
+  let cafeToque = null;
+  document.addEventListener('touchstart', (ev) => { const j = ev.target.closest && ev.target.closest('.cf-janela'); cafeToque = j && ev.touches.length === 1 ? { id: +j.closest('[data-cafe]').dataset.cafe, x: ev.touches[0].clientX, y: ev.touches[0].clientY } : null; }, { passive: true });
+  document.addEventListener('touchend', (ev) => {
+    const t = cafeToque; cafeToque = null; if (!t) return;
+    const dx = ev.changedTouches[0].clientX - t.x; const dy = ev.changedTouches[0].clientY - t.y;
+    if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.3) cafeIr(t.id, dx < 0 ? 1 : -1);
+  }, { passive: true });
 
   // ---------- INÍCIO (corretor) ----------
   function meusAbertos() { return S.clientes.filter((c) => c.corretor_id === S.eu.id && aberto(c)); }
@@ -1547,6 +1607,16 @@
     verAuditoria: async () => { const r = await sb.from('auditoria').select('quando,quem_nome,acao,tabela,registro,antes,depois,ip,navegador').order('quando', { ascending: false }).limit(200); if (r.error) { toast(/auditoria|relation|exist|schema cache/i.test(r.error.message || '') ? 'Falta rodar a atualização do banco (banco.sql) no Supabase.' : msgErro(r.error), true); return; } S.aud = r.data || []; render(); },
     verBot: async () => { const r = await sb.rpc('chave_botconversa'); if (r.error) { toast('Não deu para carregar a integração. Rode a atualização do banco.', true); return; } S.chaveBot = r.data; render(); },
     copiarBot: async (el) => { try { await navigator.clipboard.writeText(el.dataset.k === 'url' ? urlBot() : corpoBot()); toast('Copiado.'); } catch (e) { toast('Não deu para copiar. Selecione o texto e copie.', true); } },
+    cafeAnt: (el) => { cafeIr(+el.dataset.id, -1); },
+    cafeProx: (el) => { cafeIr(+el.dataset.id, 1); },
+    cafeMais: (el) => { const id = +el.dataset.id; CF.aberto[id] = !CF.aberto[id]; render(); },
+    cafeAba: (el) => { CF.soSalvas = el.dataset.k === 'salvas'; render(); },
+    cafeSalvar: (el) => { const id = +el.dataset.id; const l = cafeSalvas(); const tem = l.includes(id); cafeGravar('salvas', (tem ? l.filter((x) => x !== id) : l.concat(id)).join(',')); render(); toast(tem ? 'Tirado dos salvos.' : 'Salvo neste aparelho.'); },
+    cafeCopiar: async (el) => {
+      const p = CAFE.find((x) => x.id === +el.dataset.id); if (!p) return;
+      const txt = [p.titulo].concat(p.legenda, ['Na prática:'], p.pratica.map((x) => '- ' + x)).join('\n\n').replace(/\n\n- /g, '\n- ');
+      try { await navigator.clipboard.writeText(txt); toast('Texto copiado.'); } catch (e) { toast('Não deu para copiar. Selecione o texto e copie.', true); }
+    },
     copiarMsg: async () => { try { await navigator.clipboard.writeText(S.emitido.msg); toast('Mensagem copiada.'); } catch (e) { toast('Não deu para copiar. Selecione o texto e copie.', true); } },
     fecharEmitido: () => { S.emitido = null; render(); },
     ordemEtapa: async (el) => {

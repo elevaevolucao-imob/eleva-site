@@ -10,3 +10,4 @@ Testar localmente: `python3 ferramentas/gerar.py /tmp/site`.
 - `sistema/` — sistema dos corretores (login, funil, tarefas, agenda, análises, distribuição). É copiado como está para o site e fica em /eleva-site/sistema/. Os dados ficam no Supabase; `sistema/banco.sql` cria as tabelas e regras (não é publicado).
 
 - `seguranca/` — testes e verificador de segurança (rodam no GitHub a cada mudança; `.github/workflows/seguranca.yml`). Como funciona e o que fazer em caso de problema: **SEGURANCA.md**. Mudou `sistema/seguranca.sql`? Rode `python ferramentas/juntar_seguranca.py`.
+- `sistema/cafe.js` — publicações da aba **Café com Evolução** (feed de mercado). Publicação nova entra no topo da lista; o formato está explicado no começo do arquivo. É um arquivo público.

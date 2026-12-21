@@ -239,3 +239,49 @@ table.t tr.clica:hover td,table.t tr.clica:hover th{background:var(--soft2)}
 .classif tr.zona.z-meio th{background:var(--soft);color:var(--muted)}
 .classif tr.zona.z-baixo th{background:var(--redBg);color:var(--red)}
 .classif tr.eu-linha td,.classif tr.eu-linha th{background:var(--tint)}
+
+/* Café com Evolução: feed de mercado */
+.cf{width:100%;max-width:470px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+.cf-perfil{display:flex;align-items:center;gap:18px}
+.cf-avatar{width:36px;height:36px;border-radius:50%;background:#1F3A8A;color:#F8F9FB;display:flex;align-items:center;justify-content:center;flex-shrink:0}
+.cf-avatar.g{width:76px;height:76px}
+.cf-abas{display:flex;border-bottom:1px solid var(--line)}
+.cf-abas button{flex:1;min-height:44px;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;background:transparent;font-size:14px;font-weight:600;color:var(--muted)}
+.cf-abas button[aria-pressed=true]{color:var(--ink);border-bottom-color:var(--ink)}
+.cf-post{background:var(--card);border:1px solid var(--line);border-radius:4px;overflow:hidden}
+.cf-cab{display:flex;align-items:center;gap:10px;padding:10px 14px}
+.cf-cab h2{font-size:14px;line-height:18px}
+.cf-janela{position:relative;overflow:hidden;touch-action:pan-y;container-type:inline-size}
+.cf-trilho{display:flex;transition:transform .28s ease}
+@media (prefers-reduced-motion:reduce){.cf-trilho{transition:none}}
+.cf-card{position:relative;flex:0 0 100%;aspect-ratio:4/5;overflow:hidden;display:flex;flex-direction:column;padding:26px;padding:7cqw;background:#F1F4F8;color:#1B2447}
+.cf-card.capa{background:#1F3A8A;color:#F8F9FB}
+.cf-card.pratica{background:#E1E8F8;color:#15296B}
+.cf-topo{position:relative;display:flex;justify-content:space-between;align-items:center;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.cf-marca{position:absolute;right:-16%;bottom:-12%;height:74%;opacity:.1}
+.cf-meio{position:relative;flex:1;display:flex;flex-direction:column;justify-content:center;gap:14px;gap:3.4cqw}
+.cf-card.capa .cf-meio{justify-content:flex-end;padding-bottom:5cqw}
+.cf-tema{font-size:15px;font-size:max(13px,3.6cqw);font-weight:600;color:#C9D2EE}
+.cf-tit{font-size:36px;font-size:8.6cqw;line-height:1.12;font-weight:700;letter-spacing:-.01em;text-wrap:balance}
+.cf-sub{font-size:28px;font-size:6.6cqw;line-height:1.18;font-weight:700;color:#1F3A8A;text-wrap:balance}
+.cf-txt{font-size:20px;font-size:max(15px,4.7cqw);line-height:1.42}
+.cf-pe{position:relative;font-size:14px;color:#C9D2EE}
+.cf-card ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column}
+.cf-card li{padding:12px 0;padding:2.8cqw 0;border-top:1px solid #B9C6EA;font-size:17px;font-size:max(14px,4cqw);line-height:1.38}
+.cf-seta{position:absolute;top:50%;transform:translateY(-50%);width:44px;height:44px;border:0;background:transparent;display:flex;align-items:center;justify-content:center;color:#1F3A8A;padding:0}
+.cf-seta[hidden]{display:none}
+.cf-seta::before{content:"";position:absolute;width:28px;height:28px;border-radius:50%;background:rgba(255,255,255,.92);box-shadow:0 1px 4px rgba(18,28,64,.25)}
+.cf-seta svg{position:relative}
+.cf-seta.esq{left:0}.cf-seta.dir{right:0}
+@media (hover:none){.cf-seta{display:none}}
+@media (hover:hover){.cf-card{padding-left:44px;padding-right:44px}}
+.cf-acoes{display:grid;grid-template-columns:44px 1fr 44px;align-items:center;padding:4px 4px 0}
+.cf-bt{width:44px;height:44px;border:0;background:transparent;color:var(--txt);display:flex;align-items:center;justify-content:center}
+.cf-bt[aria-pressed=true] svg{fill:currentColor}
+.cf-pontos{display:flex;gap:5px;justify-content:center}
+.cf-pontos i{width:6px;height:6px;border-radius:50%;background:var(--line2);opacity:.45}
+.cf-pontos i.on{background:var(--accent);opacity:1}
+.cf-leg{padding:2px 14px 14px;font-size:14px;line-height:1.5}
+.cf-leg p{margin:0 0 8px}
+.cf-leg p.curta{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin-bottom:0}
+.cf-mais{border:0;background:transparent;color:var(--muted);padding:6px 0;min-height:32px;font-size:14px}

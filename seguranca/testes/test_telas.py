@@ -100,8 +100,8 @@ def _limpo(pg, erros):
     assert pg.locator("#golpe, #golpe2, a[href^='https://golpe.example'], img[src='x']").count() == 0, "elemento injetado apareceu"
 
 
-ROTAS_MESTRE = ["#/painel", "#/funil", "#/analises", "#/agenda", "#/tarefas", "#/pontos", "#/equipe", "#/banco", "#/config"]
-ROTAS_CORRETOR = ["#/inicio", "#/funil", "#/analises", "#/agenda", "#/tarefas", "#/pontos", "#/banco", "#/config"]
+ROTAS_MESTRE = ["#/painel", "#/funil", "#/analises", "#/agenda", "#/tarefas", "#/pontos", "#/equipe", "#/banco", "#/cafe", "#/config"]
+ROTAS_CORRETOR = ["#/inicio", "#/funil", "#/analises", "#/agenda", "#/tarefas", "#/pontos", "#/banco", "#/cafe", "#/config"]
 
 
 @pytest.mark.parametrize("rota", ROTAS_MESTRE)
@@ -378,4 +378,46 @@ def test_classificacao_com_zonas_para_gestor_e_corretor(navegador, servidor, eu)
 def test_classificacao_empates_e_equipe_pequena(navegador, servidor, pontos, esperado):
     ctx, _, z = _classificacao(navegador, servidor, MESTRE, pontos)
     assert z == esperado
+    ctx.close()
+
+
+@pytest.mark.parametrize("eu", [MESTRE, CORRETOR])
+def test_cafe_com_evolucao(navegador, servidor, eu):
+    """Feed de mercado: fica antes de Configurações, passa os cartões, salva e guarda a posição ao recarregar os dados."""
+    ctx, pg, erros = _abrir(navegador, servidor, eu, "#/pontos")
+    menu = [x.split("\n")[0] for x in pg.locator(".lateral nav a").all_inner_texts()]
+    assert menu[-2].startswith("Café com Evolução") and menu[-1] == "Configurações"
+    assert pg.locator(".lateral nav a[href='#/cafe'] .qtd").inner_text() == "1"
+    pg.click(".lateral nav a[href='#/cafe']")
+    pg.wait_for_selector(".cf-post")
+    assert pg.locator(".lateral nav a[href='#/cafe'] .qtd").count() == 0, "aviso de novidade não sumiu"
+    posts = pg.evaluate("window.ELEVA_CAFE")
+    assert pg.locator(".cf-post").count() == len(posts)
+    assert [p["id"] for p in posts] == sorted({p["id"] for p in posts}, reverse=True)
+    for p in posts:
+        assert 2 <= len(p["cards"]) <= 4 and 2 <= len(p["pratica"]) <= 4 and p["legenda"] and len(p["data"]) == 10
+    um = pg.locator(".cf-post").first
+    assert um.locator(".cf-seta.esq").is_hidden()
+    for _ in range(len(posts[0]["cards"]) + 1):
+        um.locator(".cf-seta.dir").click()
+    assert um.locator(".cf-seta.dir").is_hidden() and um.locator(".cf-card.pratica:not([aria-hidden])").count() == 1
+    um.locator("[data-a='cafeMais']").click()
+    assert um.locator(".cf-leg p").count() == len(posts[0]["legenda"])
+    assert um.locator(".cf-card.pratica:not([aria-hidden])").count() == 1, "voltou para a capa ao redesenhar"
+    um.locator("[data-a='cafeSalvar']").click()
+    pg.click("#cf-aba-salvas")
+    assert pg.locator(".cf-post").count() == 1
+    _limpo(pg, erros)
+    ctx.close()
+
+
+def test_cafe_textos_cabem_nos_cartoes(navegador, servidor):
+    ctx, pg, erros = _abrir(navegador, servidor, CORRETOR, "#/cafe")
+    for largura in (320, 390, 1280):
+        pg.set_viewport_size({"width": largura, "height": 800})
+        pg.wait_for_timeout(100)
+        ruins = pg.evaluate("""[...document.querySelectorAll('.cf-card')].filter((c) => { const r = c.getBoundingClientRect(); return [...c.querySelectorAll(':scope > :not(.cf-marca), .cf-meio *')].some((e) => { const q = e.getBoundingClientRect(); return q.bottom > r.bottom - 8 || q.top < r.top + 8 || q.right > r.right || e.scrollWidth > e.clientWidth + 1; }); }).map((c) => c.innerText)""")
+        assert ruins == [], f"texto estourou em {largura}px: {ruins}"
+        assert pg.evaluate("document.documentElement.scrollWidth <= innerWidth"), f"a página rola de lado em {largura}px"
+    assert erros == []
     ctx.close()

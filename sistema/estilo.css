@@ -12,6 +12,11 @@ h2{margin:0;font-size:16px;font-weight:650;color:var(--txt)}
 .sr{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 .muted{color:var(--muted)}
 .small{font-size:13px}
+.pulsa{animation:pulsa 1.8s ease-in-out infinite}
+@keyframes pulsa{0%,100%{opacity:1}50%{opacity:.15}}
+@media (prefers-reduced-motion:reduce){.pulsa{animation-duration:4s}}
+.ocupado{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);z-index:70;pointer-events:none;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow);padding:16px 26px}
+.carregando .pulsa{color:var(--ink)}
 .carregando{display:flex;align-items:center;justify-content:center;height:100vh;color:var(--muted)}
 
 /* Formulários */

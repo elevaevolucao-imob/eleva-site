@@ -4,6 +4,7 @@
   const CFG = window.ELEVA_CONFIG || {};
   const DOMINIO = '@corretores.elevaevolucao.com.br';
   const app = document.getElementById('app');
+  const TELA_CARREGANDO = app.innerHTML;   // a logo pulsando que já vem no index.html
   if (!CFG.url || CFG.url.indexOf('http') !== 0) { app.innerHTML = '<div class="carregando">Sistema ainda não configurado.</div>'; return; }
   // "Manter conectado": marcado (padrão) guarda a sessão no aparelho; desmarcado, só até fechar a aba.
   const manterOn = () => { try { return localStorage.getItem('eleva-manter') !== '0'; } catch (e) { return true; } };
@@ -88,6 +89,25 @@
   // logo na horizontal, igual à identidade: símbolo, "eleva" e "evolução imobiliária" ao lado
   const logoH = () => { const g = (k, x, y, h) => { const e = h / L[k].h; return '<path fill-rule="evenodd" transform="translate(' + x + ' ' + y + ') scale(' + e.toFixed(5) + ')" d="' + L[k].d + '"/>'; };
     return '<svg role="img" aria-label="Eleva Evolução Imobiliária" viewBox="0 0 1340 332" height="32" fill="currentColor" style="display:block;flex-shrink:0">' + g('symbol', 0, 0, 332) + g('word', 320, 63, 187) + g('tag', 1032, 128, 118) + '</svg>'; };
+  // carregamento padrão do sistema: só o símbolo, acendendo e apagando
+  const simboloCarregando = (h) => '<div class="pulsa" role="img" aria-label="Carregando" style="width:max-content;margin:8px auto;color:var(--ink)">' + logoParte('symbol', h) + '</div>';
+  // ação que demora mais de meio segundo mostra o símbolo no meio da tela até terminar
+  let ocupados = 0;
+  const mostrarOcupado = () => {
+    let el = document.getElementById('ocupado');
+    if (!ocupados) { if (el) el.remove(); return; }
+    if (el || document.querySelector('.carregando .pulsa')) return;
+    el = document.createElement('div'); el.id = 'ocupado'; el.className = 'ocupado'; el.setAttribute('role', 'status'); el.innerHTML = simboloCarregando(56); document.body.appendChild(el);
+  };
+  const comEspera = (r) => {
+    if (!r || typeof r.then !== 'function') return r;
+    let contou = false, fim = false;
+    const parar = () => { if (fim) return; fim = true; clearTimeout(t); clearTimeout(limite); if (contou) { ocupados--; mostrarOcupado(); } };
+    const t = setTimeout(() => { contou = true; ocupados++; mostrarOcupado(); }, 500);
+    const limite = setTimeout(parar, 45000);   // internet caiu: não deixa o símbolo preso na tela
+    r.then(parar, parar);
+    return r;
+  };
   const logoV = () => '<div role="img" aria-label="Eleva Evolução Imobiliária" class="marca">' + logoParte('symbol', 70) + logoParte('word', 36) + logoParte('tag', 18) + '</div>';
 
   // ---------- tema ----------
@@ -253,7 +273,8 @@
     const at = document.activeElement; const fid = at && at.id; let s0 = null, s1 = null;
     try { if (fid && at.selectionStart != null) { s0 = at.selectionStart; s1 = at.selectionEnd; } } catch (e) { /* sem seleção */ }
     const y = window.scrollY;
-    app.innerHTML = tela();
+    const nova = tela(); if (nova === TELA_CARREGANDO && app.querySelector('.pulsa')) return;   // já está na tela: não reinicia a animação
+    app.innerHTML = nova;
     if (fid) { const el = document.getElementById(fid); if (el) { el.focus({ preventScroll: true }); try { if (s0 != null) el.setSelectionRange(s0, s1); } catch (e) { /* tipo sem seleção */ } } }
     window.scrollTo(0, y);
     if (S.recorte) desenharRecorte();
@@ -262,9 +283,9 @@
 
   function tela() {
     if (!S.sessao) return S.temGestor ? telaLogin() : telaPrimeiro();
-    if (!S.eu) return '<div class="carregando">Carregando…</div>';
+    if (!S.eu) return TELA_CARREGANDO;
     if (S.eu.trocar_senha) return telaTrocarSenha();
-    if (!S.carregado) return '<div class="carregando">Carregando…</div>';
+    if (!S.carregado) return TELA_CARREGANDO;
     const r = rota();
     const PG = { banco: pgBanco, inicio: pgInicio, funil: pgFunil, tarefas: pgTarefas, agenda: pgAgenda, analises: pgAnalises, pontos: pgPontos, config: pgConfig };
     if (pode('painel')) PG.painel = pgPainel;
@@ -642,7 +663,7 @@
       '<div style="display:flex;flex-direction:column;gap:8px"><div class="rotulo">Etiquetas</div><div class="linha" style="gap:6px">' + etqs.map((t) => { const on = (c.etiquetas || []).indexOf(t) >= 0; return '<button type="button" class="btn peq" aria-pressed="' + on + '" data-a="etiqueta" data-t="' + esc(t) + '" style="border-radius:18px;' + (on ? 'background:' + tagCor(t)[0] + ';color:' + tagCor(t)[1] + ';border-color:' + tagCor(t)[1] : '') + '">' + (on ? '✓ ' : '') + esc(t) + '</button>'; }).join('') + '</div>' +
       '<form class="linha" style="gap:6px" data-sub="novaEtiqueta"><label class="sr" for="n-etq">Nova etiqueta</label><input class="inp" id="n-etq" maxlength="24" placeholder="Criar etiqueta" style="flex:1 1 140px"><button class="btn peq" type="submit">Criar</button></form><div class="small muted">Toque em quantas etiquetas quiser. Todas aparecem no cartão.</div></div>' +
       '<div style="display:flex;flex-direction:column;gap:10px"><div class="rotulo">Anotações e histórico</div><form class="linha" style="gap:6px" data-sub="novaNota"><label class="sr" for="n-nota">Nova anotação</label><input class="inp" id="n-nota" placeholder="Escreva uma anotação" style="flex:1 1 160px"><button class="btn pri peq" type="submit">Salvar</button></form>' +
-      (notas == null ? '<div class="small muted">Carregando…</div>' : notas.length ? notas.map((n) => '<div class="nota"><div class="small muted">' + fmtDH(n.criado_em) + ' · ' + esc(nomeDe(n.autor_id)) + '</div><div style="color:' + (n.auto ? 'var(--muted)' : 'var(--txt)') + '">' + esc(n.texto) + '</div></div>').join('') : '<div class="small muted">Nenhuma anotação ainda.</div>') + '</div>' +
+      (notas == null ? simboloCarregando(32) : notas.length ? notas.map((n) => '<div class="nota"><div class="small muted">' + fmtDH(n.criado_em) + ' · ' + esc(nomeDe(n.autor_id)) + '</div><div style="color:' + (n.auto ? 'var(--muted)' : 'var(--txt)') + '">' + esc(n.texto) + '</div></div>').join('') : '<div class="small muted">Nenhuma anotação ainda.</div>') + '</div>' +
       '<button type="button" class="btn" data-a="comunicarCliente" data-id="' + c.id + '">Comunicar ação ao gestor (pontuação)</button>' + (pode('clientes') ? '<button type="button" class="btn perigo" data-a="excluirCliente">Excluir cliente</button>' : '') + '</aside>';
   }
   async function carregarNotas(id) {
@@ -893,7 +914,7 @@
   }
   function intelHtml() {
     const sd = SD(); const P = planoDist();
-    if (S.filaCarregando && !S.filaOk) return '<div class="small muted">Carregando o banco de leads…</div>';
+    if (S.filaCarregando && !S.filaOk) return simboloCarregando(40);
     if (!P.todos.length) return '<div class="small muted">O banco de leads está vazio. Carregue uma planilha ou cole contatos para começar.</div>';
     const temData = P.pers.some((p) => p.k !== 'sem');
     const preset = (v, t) => '<button type="button" class="btn peq' + (!sd.cotas && sd.preset === v ? ' pri' : '') + '" data-a="sdPreset" data-k="' + v + '">' + t + '</button>';
@@ -1758,20 +1779,20 @@
     if (S.sino && !ev.target.closest('.sino-wrap')) { S.sino = false; render(); }
     const el = ev.target.closest('[data-a]'); if (!el) return;
     const fn = A[el.dataset.a]; if (!fn) return;
-    if (el.tagName === 'A' && (el.dataset.a === 'tentar' || el.dataset.a === 'enviarWa' || el.dataset.a === 'fecharMenu' || el.dataset.a === 'fecharSino')) { fn(el, ev); return; }
+    if (el.tagName === 'A' && (el.dataset.a === 'tentar' || el.dataset.a === 'enviarWa' || el.dataset.a === 'fecharMenu' || el.dataset.a === 'fecharSino')) { comEspera(fn(el, ev)); return; }
     if (el.tagName === 'A' && el.getAttribute('href') && el.getAttribute('href').charAt(0) === '#') { fn(el, ev); return; }
-    ev.preventDefault(); fn(el, ev);
+    ev.preventDefault(); comEspera(fn(el, ev));
   });
   document.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') { if (S.sino) { S.sino = false; render(); } else if (S.modal) { S.modal = null; render(); } else if (S.sel) { S.sel = null; render(); } else if (S.menu) { S.menu = false; render(); } }
     if (ev.key === 'Enter' && ev.target.matches('tr[data-a]')) { ev.preventDefault(); A[ev.target.dataset.a](ev.target, ev); }
   });
-  document.addEventListener('change', (ev) => { const el = ev.target.closest('[data-ch]'); if (el && CH[el.dataset.ch]) CH[el.dataset.ch](el, ev); });
+  document.addEventListener('change', (ev) => { const el = ev.target.closest('[data-ch]'); if (el && CH[el.dataset.ch]) comEspera(CH[el.dataset.ch](el, ev)); });
   document.addEventListener('input', (ev) => { const el = ev.target.closest('[data-in]'); if (el && IN[el.dataset.in]) IN[el.dataset.in](el, ev); });
   document.addEventListener('submit', (ev) => {
     const f = ev.target.closest('[data-sub]'); if (!f) return; ev.preventDefault();
     const fn = SUB[f.dataset.sub]; if (!fn) return;
-    Promise.resolve(fn(f, ev)).catch((e) => toast(msgErro(e), true));
+    comEspera(Promise.resolve(fn(f, ev))).catch((e) => toast(msgErro(e), true));
   });
 
   // arrastar cartões com o mouse

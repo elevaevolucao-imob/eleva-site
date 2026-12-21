@@ -302,3 +302,42 @@ def test_nao_abre_dentro_de_outro_site(navegador, servidor):
     pg.wait_for_timeout(1500)
     assert pg.url.endswith("/sistema/index.html"), "o sistema aceitou ficar dentro de outro site"
     ctx.close()
+
+
+def test_abertura_mostra_a_logo_pulsando(navegador, servidor):
+    ctx = navegador.new_context()
+    pg = ctx.new_page()
+    erros: list[str] = []
+    pg.on("pageerror", lambda e: erros.append(str(e)))
+    # sem resposta do banco: a tela fica no carregamento
+    pg.add_init_script("window.__DB = " + json.dumps(_db(MESTRE)) + ";")
+    trava = FALSO.replace("maybeSingle() {", "maybeSingle() { return new Promise(() => {});")
+    pg.route("**/sistema/supabase.js*", lambda r: r.fulfill(status=200, content_type="text/javascript", body=trava))
+    pg.goto(f"{servidor}/sistema/index.html")
+    pg.wait_for_timeout(600)
+    assert pg.locator(".carregando .pulsa svg").count() == 1
+    assert pg.locator("text=Carregando").count() == 0
+    assert pg.evaluate("getComputedStyle(document.querySelector('.pulsa')).animationName") == "pulsa"
+    assert erros == []
+    ctx.close()
+
+
+def test_acao_demorada_mostra_o_simbolo_e_depois_some(navegador, servidor):
+    ctx, pg, erros = _abrir(navegador, servidor, MESTRE, "#/pontos")
+    pg.locator("[data-a='atualizar']").click()   # resposta rápida: não pisca nada
+    pg.wait_for_timeout(700)
+    assert pg.locator("#ocupado").count() == 0
+    ctx.close()
+    ctx = navegador.new_context()
+    pg = ctx.new_page()
+    pg.add_init_script("window.__DB = " + json.dumps(_db(MESTRE)) + ";")
+    lento = FALSO.replace("rpc: (nome) => Promise.resolve(", "rpc: (nome) => new Promise((r) => setTimeout(r, window.__lento || 0)).then(() => (").replace(
+        "DB.rpc[nome], error: null })", "DB.rpc[nome], error: null }))")
+    pg.route("**/sistema/supabase.js*", lambda r: r.fulfill(status=200, content_type="text/javascript", body=lento))
+    pg.goto(f"{servidor}/sistema/index.html#/pontos")
+    pg.wait_for_selector("h1")
+    pg.evaluate("window.__lento = 900")
+    pg.locator("[data-a='atualizar']").click()
+    pg.wait_for_selector("#ocupado .pulsa svg", timeout=3000)
+    pg.wait_for_selector("#ocupado", state="detached", timeout=8000)
+    ctx.close()

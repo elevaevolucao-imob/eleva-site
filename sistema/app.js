@@ -247,6 +247,38 @@
     const iv = intervalo(ehGestor() ? S.f.per : 'mes');
     try { const r = await sb.rpc('ranking_equipe', { p_ini: iv[0], p_fim: iv[1] }); if (r.error) throw r.error; S.ranking = (r.data || []).map((x) => ({ p: { nome: x.nome, foto: x.foto }, nome: x.nome, pts: x.pts, id: x.id })); }
     catch (e) { S.ranking = null; }
+    if (rota() === 'pontos') await carregarTabela();
+  }
+  // ---------- classificação (aba Pontuação), no estilo tabela de campeonato ----------
+  const PER_TAB = [['mes', 'Este mês'], ['ano', 'Este ano'], ['total', 'Desde o início']];
+  async function carregarTabela() {
+    const per = S.tabPer || 'mes'; const h = hoje();
+    const ini = per === 'total' ? '2020-01-01' : per === 'ano' ? h.slice(0, 4) + '-01-01' : h.slice(0, 8) + '01';
+    try { const l = ok(await sb.rpc('ranking_equipe', { p_ini: ini, p_fim: h })) || []; if ((S.tabPer || 'mes') === per) S.tab = l; }
+    catch (e) { S.tab = S.tab || []; toast(msgErro(e), true); }
+  }
+  // Mesma pontuação = mesma posição e mesma zona. Quem tem zero não entra nos primeiros.
+  function classificar(l) {
+    const t = l.map((x) => ({ id: x.id, nome: x.nome, foto: x.foto, pts: +x.pts || 0 })).sort((a, b) => b.pts - a.pts || String(a.nome).localeCompare(String(b.nome), 'pt-BR'));
+    const n = t.length; const cai = n < 4 ? 0 : n < 8 ? 1 : n < 12 ? 2 : 3;
+    const corte = cai ? t[n - cai].pts : null; const alguem = t.some((x) => x.pts !== 0);
+    t.forEach((x) => {
+      x.pos = t.findIndex((y) => y.pts === x.pts) + 1;
+      x.zona = !alguem ? 'meio' : x.pos <= 3 && x.pts > 0 ? 'topo' : cai && x.pts <= corte ? 'baixo' : 'meio';
+    });
+    return t;
+  }
+  function tabelaPontos() {
+    const cab = '<div class="linha" style="padding:12px 16px;border-bottom:1px solid var(--line);gap:10px;flex-wrap:wrap"><h2 class="cresce">Classificação</h2>' + selectPeriodo('f-tab', S.tabPer || 'mes', PER_TAB, 'tabPer') + '</div>';
+    if (!S.tab) return '<div class="cartao">' + cab + '<div class="pad">' + simboloCarregando(40) + '</div></div>';
+    const t = classificar(S.tab); const lider = t.length ? t[0].pts : 0;
+    const ZONAS = [['topo', 'Primeiros colocados'], ['meio', 'Zona intermediária'], ['baixo', 'Zona de rebaixamento']];
+    const alguem = t.some((x) => x.pts !== 0);
+    const linha = (x) => '<tr class="z-' + x.zona + (x.id === S.eu.id ? ' eu-linha' : '') + '"><td class="pos">' + x.pos + 'º</td><th scope="row"><span class="linha" style="gap:10px;flex-wrap:nowrap">' + avatar(x, 32) + '<span>' + esc(x.nome) + (x.id === S.eu.id ? ' <span class="small muted">(você)</span>' : '') + '</span></span></th><td class="num muted">' + (x.pts === lider ? '—' : '−' + (lider - x.pts)) + '</td><td class="num pts">' + x.pts + '</td></tr>';
+    return '<div class="cartao">' + cab + (t.length ? '<div class="tab-wrap"><table class="t classif"><thead><tr><th scope="col">Pos.</th><th scope="col">Corretor</th><th scope="col" class="num">Para o líder</th><th scope="col" class="num">Pontos</th></tr></thead><tbody>' +
+      (alguem ? ZONAS.map((z) => { const g = t.filter((x) => x.zona === z[0]); return g.length ? '<tr class="zona z-' + z[0] + '"><th colspan="4" scope="colgroup">' + z[1] + '</th></tr>' + g.map(linha).join('') : ''; }).join('') : t.map(linha).join('')) + '</tbody></table></div>' +
+      '<div class="small muted" style="padding:10px 16px">' + (alguem ? 'Contam só os pontos aprovados pelo gestor. Quem empata fica na mesma posição.' : 'Ninguém pontuou neste período ainda. As zonas aparecem com os primeiros pontos.') + '</div>'
+      : '<div class="vazio">Sem corretores ainda.</div>') + '</div>';
   }
   async function recarregar(silencioso) {
     try { await carregarTudo(); render(); if (!silencioso) toast('Dados atualizados.'); } catch (e) { if (!silencioso) toast(msgErro(e), true); }
@@ -1203,7 +1235,7 @@
       (gest ? '<td>' + (x.status === 'aprovado' && (x.corretor_id !== S.eu.id || ehMestre()) ? '<button type="button" class="btn peq perigo" data-a="ptRetirar" data-id="' + x.id + '">Retirar pontos</button>' : x.status === 'recusado' && (x.corretor_id !== S.eu.id || ehMestre()) ? '<button type="button" class="btn peq" data-a="ptAprovar" data-id="' + x.id + '">Aprovar</button>' : '') + '</td>' : '') + '</tr>';
     if (!pode('pontos')) {
       const meus = lista.filter((x) => x.corretor_id === S.eu.id);
-      return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Pontuação</h1><div class="muted small">Seus pontos do mês: <b style="color:var(--ink);font-size:16px">' + somaDe(S.eu.id) + '</b>. Só contam as ações aprovadas pelo gestor.</div></div>' + formComunicar +
+      return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Pontuação</h1><div class="muted small">Seus pontos do mês: <b style="color:var(--ink);font-size:16px">' + somaDe(S.eu.id) + '</b>. Só contam as ações aprovadas pelo gestor.</div></div>' + tabelaPontos() + formComunicar +
         '<div class="cartao"><div class="pad" style="padding:14px 18px;border-bottom:1px solid var(--line)"><h2>Minhas comunicações</h2></div><div class="tab-wrap"><table class="t"><thead><tr><th scope="col">Quando</th><th scope="col">Ação</th><th scope="col" class="num">Pontos</th><th scope="col">Situação</th></tr></thead><tbody>' +
         (meus.length ? meus.map((x) => linhaHist(x, false)).join('') : '<tr><td colspan="4" class="muted">Você ainda não comunicou nenhuma ação.</td></tr>') + '</tbody></table></div></div>' +
         '<div class="cartao pad"><h2>Quanto vale cada ação</h2><div class="dados" style="margin-top:8px">' + ACOES_PT.map((k) => '<div><span>' + TPT[k][0] + '</span><b>' + ptsDe(k) + ' pt' + (ptsDe(k) === 1 ? '' : 's') + '</b></div>').join('') + '</div><div class="small muted" style="margin-top:8px">O gestor pode ajustar o valor na aprovação.</div></div>';
@@ -1212,13 +1244,12 @@
     const cors = S.perfis.filter((p) => p.ativo && (p.id !== S.eu.id || ehMestre()));
     const f = S.ptFiltro || '';
     const hist = lista.filter((x) => x.status !== 'pendente' && (!f || x.corretor_id === f)).slice(0, 300);
-    return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Pontuação</h1><div class="muted small">Os corretores comunicam o que fizeram; você aprova e os pontos entram no ranking na hora. Você também pode dar ou retirar pontos.</div></div>' +
+    return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Pontuação</h1><div class="muted small">Os corretores comunicam o que fizeram; você aprova e os pontos entram no ranking na hora. Você também pode dar ou retirar pontos.</div></div>' + tabelaPontos() +
       '<div class="cartao"><div class="pad" style="padding:14px 18px;border-bottom:1px solid var(--line)"><h2>Aguardando aprovação' + (pend.length ? ' (' + pend.length + ')' : '') + '</h2></div><div class="lista">' +
       (pend.length ? pend.map((x) => { const meu = x.corretor_id === S.eu.id && !ehMestre(); return '<div class="item" style="flex-wrap:wrap;gap:10px;align-items:center"><div class="cresce" style="min-width:220px"><b>' + esc(nomeDe(x.corretor_id)) + '</b> · ' + esc(nomeTipo(x.tipo)) + '<div class="small muted">' + fmtDH(x.criado_em) + (nomeCli(x.cliente_id) ? ' · Cliente: ' + esc(nomeCli(x.cliente_id)) : '') + (x.descricao ? ' · ' + esc(x.descricao) : '') + '</div></div>' +
         (meu ? '<span class="small muted">Outro gestor aprova as suas.</span>' : '<label class="linha small muted" style="gap:6px">Pontos<input class="inp" type="number" min="-1000" max="1000" value="' + x.pontos + '" id="pt-val-' + x.id + '" style="width:80px;height:38px"></label><input class="inp" id="pt-mot-' + x.id + '" placeholder="Motivo (se recusar)" style="width:200px;height:38px"><button type="button" class="btn peq pri" data-a="ptAprovar" data-id="' + x.id + '">Aprovar</button><button type="button" class="btn peq perigo" data-a="ptRecusar" data-id="' + x.id + '">Recusar</button>') + '</div>'; }).join('')
         : '<div class="vazio">Nenhuma comunicação aguardando. Tudo em dia.</div>') + '</div></div>' +
-      '<div class="dupla">' + formAjuste(cors) + '' +
-      '<div class="cartao"><div class="pad" style="padding:14px 18px;border-bottom:1px solid var(--line)"><h2>Pontos do mês</h2></div><div class="lista">' + S.perfis.filter((p) => p.ativo).map((p) => ({ p, t: somaDe(p.id) })).sort((a, b) => b.t - a.t).map((o) => '<div class="item">' + avatar(o.p, 30) + '<span class="cresce">' + esc(o.p.nome) + selo() + '</span><b>' + o.t + ' pts</b></div>').join('') + '</div></div></div>' +
+      formAjuste(cors) +
       '<div class="cartao"><div class="linha" style="padding:12px 16px;border-bottom:1px solid var(--line);gap:10px"><h2 class="cresce">Histórico</h2><label class="linha small muted" style="gap:8px">Corretor<select class="inp" data-ch="ptFiltro" style="width:auto;height:38px"><option value="">Todos</option>' + S.perfis.map((p) => '<option value="' + p.id + '"' + (f === p.id ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label></div><div class="tab-wrap"><table class="t" style="min-width:720px"><thead><tr><th scope="col">Quando</th><th scope="col">Corretor</th><th scope="col">Ação</th><th scope="col" class="num">Pontos</th><th scope="col">Situação</th><th scope="col"></th></tr></thead><tbody>' +
       (hist.length ? hist.map((x) => linhaHist(x, true)).join('') : '<tr><td colspan="6" class="muted">Nada ainda.</td></tr>') + '</tbody></table></div></div>' +
       (ehGestorReal() ? formComunicar.replace('Comunicar ação ao gestor', 'Comunicar uma ação sua').replace('Quando o gestor aprovar', 'Outro gestor aprova') : '');
@@ -1530,6 +1561,7 @@
     ajMudou: () => ajMudou(),
     waTipo: (el) => { const c = S.clientes.find((x) => x.id === (S.wa || {}).cid); if (!c) return; S.wa.tipo = el.value; S.wa.txt = montarMsg(el.value, c); render(); },
     ajTipo: (el) => { const p = document.getElementById('aj-pts'); if (p) p.value = TPT[el.value] ? ptsDe(el.value) : ''; ajMudou(); },
+    tabPer: async (el) => { S.tabPer = el.value; await carregarTabela(); render(); },
     per: async (el) => { S.f.per = el.value; render(); await carregarRanking(); render(); },
     anPer: (el) => { S.f.anPer = el.value; render(); },
     anCorretor: (el) => { S.f.anCorretor = el.value; render(); },
@@ -1835,6 +1867,7 @@
   }
   setInterval(() => { if (recargaPendente && podeRecarregar()) { recargaPendente = false; recarregar(true); } }, 3000);
   window.addEventListener('hashchange', () => { if (rota() === 'distribuir' && pode('distribuir')) carregarFila().then(render); });
+  window.addEventListener('hashchange', () => { if (rota() === 'pontos' && S.carregado) carregarTabela().then(render); });
   window.addEventListener('hashchange', () => { S.menu = false; if (rota() !== 'funil') S.sel = null; render(); window.scrollTo(0, 0); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel) recarregar(true); });
   setInterval(() => { if (document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel && !S.recorte && rota() !== 'distribuir' && !document.activeElement.matches('input,textarea,select')) recarregar(true); }, 30000);

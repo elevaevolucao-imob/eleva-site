@@ -227,3 +227,15 @@ table.t tr.clica:hover td,table.t tr.clica:hover th{background:var(--soft2)}
 
 /* celular: com o menu aberto, só o menu rola */
 @media (max-width:900px){.app.menu-aberto .lateral{z-index:60}body.menu-travado{overflow:hidden}}
+
+/* Classificação da aba Pontuação */
+.classif .pos{width:64px;font-weight:700;border-left:5px solid transparent}
+.classif .pts{font-weight:750;font-size:17px;color:var(--ink)}
+.classif tr.z-topo .pos{border-left-color:var(--ok)}
+.classif tr.z-baixo .pos{border-left-color:var(--red)}
+.classif tr.z-meio .pos{border-left-color:var(--line2)}
+.classif tr.zona th{padding-top:8px;padding-bottom:8px;font-size:13px;font-weight:700;text-align:left}
+.classif tr.zona.z-topo th{background:var(--okBg);color:var(--ok)}
+.classif tr.zona.z-meio th{background:var(--soft);color:var(--muted)}
+.classif tr.zona.z-baixo th{background:var(--redBg);color:var(--red)}
+.classif tr.eu-linha td,.classif tr.eu-linha th{background:var(--tint)}

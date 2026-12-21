@@ -341,3 +341,41 @@ def test_acao_demorada_mostra_o_simbolo_e_depois_some(navegador, servidor):
     pg.wait_for_selector("#ocupado .pulsa svg", timeout=3000)
     pg.wait_for_selector("#ocupado", state="detached", timeout=8000)
     ctx.close()
+
+
+def _classificacao(navegador, servidor, eu, pontos):
+    db = _db(eu)
+    db["rpc"]["ranking_equipe"] = [{"id": CORRETOR if i == 0 else f"p{i}", "nome": f"Pessoa {i} " + VENENO, "foto": None, "pts": p} for i, p in enumerate(pontos)]
+    ctx = navegador.new_context()
+    pg = ctx.new_page()
+    erros: list[str] = []
+    pg.on("pageerror", lambda e: erros.append(str(e)))
+    pg.add_init_script("window.__DB = " + json.dumps(db) + ";")
+    pg.route("**/sistema/supabase.js*", lambda r: r.fulfill(status=200, content_type="text/javascript", body=FALSO))
+    pg.goto(f"{servidor}/sistema/index.html#/pontos")
+    pg.wait_for_selector("table.classif")
+    _limpo(pg, erros)
+    zonas = {z: pg.locator(f"table.classif tr.z-{z}:not(.zona) .pos").all_inner_texts() for z in ("topo", "meio", "baixo")}
+    return ctx, pg, zonas
+
+
+@pytest.mark.parametrize("eu", [MESTRE, CORRETOR])
+def test_classificacao_com_zonas_para_gestor_e_corretor(navegador, servidor, eu):
+    ctx, pg, z = _classificacao(navegador, servidor, eu, [5, 30, 20, 12, 8, 1])
+    assert z == {"topo": ["1º", "2º", "3º"], "meio": ["4º", "5º"], "baixo": ["6º"]}
+    pg.select_option("#f-tab", "total")
+    pg.wait_for_timeout(200)
+    assert pg.input_value("#f-tab") == "total"
+    ctx.close()
+
+
+@pytest.mark.parametrize("pontos,esperado", [
+    ([10, 0, 0, 0, 0], {"topo": ["1º"], "meio": [], "baixo": ["2º"] * 4}),          # empatados caem juntos
+    ([0, 0, 0, 0], {"topo": [], "meio": ["1º"] * 4, "baixo": []}),                  # ninguém pontuou: sem zonas
+    ([9, 9, 9, 9], {"topo": ["1º"] * 4, "meio": [], "baixo": []}),
+    ([3, 2, 1], {"topo": ["1º", "2º", "3º"], "meio": [], "baixo": []}),             # equipe pequena: ninguém cai
+])
+def test_classificacao_empates_e_equipe_pequena(navegador, servidor, pontos, esperado):
+    ctx, _, z = _classificacao(navegador, servidor, MESTRE, pontos)
+    assert z == esperado
+    ctx.close()

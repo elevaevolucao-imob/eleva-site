@@ -221,7 +221,7 @@
     try { const rc = await sb.from('config_eleva').select('*').eq('id', 1).maybeSingle(); S.cfg = (rc && rc.data) || { meta_docs_semana: 12, meta_visitas_semana: 4 }; } catch (e) { S.cfg = { meta_docs_semana: 12, meta_visitas_semana: 4 }; }
     try { await sb.rpc('liberar_fila'); } catch (e) { /* sem fila ainda */ }
     await carregarBanco();
-    if (pode('distribuir') && rota() === 'distribuir') await carregarFila();
+    if (pode('distribuir') && rota() === 'distribuir') carregarFila().then(() => { if (rota() === 'distribuir' && !S.modal && !document.activeElement.matches('input,textarea,select')) render(); });
     try { const rp = await sb.from('pontos').select('*').gte('criado_em', desde).order('criado_em', { ascending: false }).limit(3000); S.pontos = rp.error ? [] : (rp.data || []); } catch (e) { S.pontos = []; }
     try { const rt = await sb.from('mensagens_padrao').select('id,texto'); S.msgs = {}; if (!rt.error) (rt.data || []).forEach((x) => { S.msgs[x.id] = x.texto; }); } catch (e) { S.msgs = {}; }
     await carregarTentativas();
@@ -298,7 +298,7 @@
       S.eu = eu;
       if (!podeModoCor()) S.modoCor = false;
       sb.rpc('registrar_acesso').then(() => {}, () => {});
-      if (!eu.trocar_senha) { await carregarTudo(); ligarTempoReal(); }
+      if (!eu.trocar_senha) { await carregarTudo(); ligarTempoReal(); setTimeout(retomarEnvio, 0); }
       if (!location.hash || location.hash === '#/') location.hash = ehGestor() ? '#/painel' : '#/inicio';
       render();
     } catch (e) { app.innerHTML = '<div class="carregando">' + esc(msgErro(e)) + '</div>'; }
@@ -1069,7 +1069,7 @@
   }
   function intelHtml() {
     const sd = SD(); const P = planoDist();
-    if (S.filaCarregando && !S.filaOk) return simboloCarregando(40);
+    if (!S.filaOk) return S.filaErro ? '<div class="small muted">Assim que a conexão voltar, os contatos aparecem aqui.</div>' : simboloCarregando(40) + '<div class="small muted" role="status" style="text-align:center">Buscando os contatos guardados no banco de leads… <span id="fila-cont"></span></div>';
     if (!P.todos.length) return '<div class="small muted">O banco de leads está vazio. Carregue uma planilha ou cole contatos para começar.</div>';
     const temData = P.pers.some((p) => p.k !== 'sem');
     const preset = (v, t) => '<button type="button" class="btn peq' + (!sd.cotas && sd.preset === v ? ' pri' : '') + '" data-a="sdPreset" data-k="' + v + '">' + t + '</button>';
@@ -1107,24 +1107,59 @@
     const cors = S.perfis.filter((p) => atendeContatos(p) && p.ativo);
     const hojeDe = (id) => S.clientes.filter((c) => c.corretor_id === id && isoDe(new Date(c.criado_em)) === h).length;
     const r = S.dist;
-    if (!S.filaOk && !S.filaCarregando) { carregarFila().then(render); }
-    if (S.filaOk && S.lote && S.lote.texto && !S.migrando) {
+    if (!S.filaOk && !S.filaCarregando && !S.filaErro) carregarFila().then(() => { if (rota() === 'distribuir') render(); });
+    // lista guardada por versões antigas do sistema: entra no banco uma única vez, pelo mesmo caminho seguro
+    if (S.filaOk && S.lote && S.lote.texto && !S.migrando && !enviando && !S.env) {
       S.migrando = true; const antiga = lerListaCru(S.lote.texto);
-      adicionarAoBanco(antiga, 'Lista').then((r) => { loteGravar(null); S.nova.lista = ''; toast('A lista que estava salva foi movida para o banco de leads (' + r.novos + ' contatos).'); render(); }).catch(() => { S.migrando = false; });
+      Promise.resolve().then(() => prepararEnvio(antiga, 'lista salva', false)).then(() => { if (!S.job) { loteGravar(null); S.nova.lista = ''; } }).catch(() => {});
     }
     const nB = (S.fila || []).filter((f) => f.destino === 'banco').length;
     return '<div style="display:flex;flex-direction:column;gap:4px"><h1>Distribuir contatos</h1><div class="muted">Tudo o que você carrega fica no <b>Banco de leads</b>, represado. Daqui você escolhe quais saem pela roleta (agora ou ao longo do dia) ou para um corretor. Os corretores também podem puxar do banco quando quiserem, na aba Banco de leads.</div></div>' +
-      '<div class="dupla"><form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="distribuir"><h2>Banco de leads</h2>' +
-      '<div class="lote" role="status"><div class="linha" style="gap:16px;flex-wrap:wrap"><span>Represados no banco: <b>' + (S.filaOk ? nB : '…') + '</b></span><span>Programados na roleta: <b>' + (S.filaOk ? (S.fila || []).length - nB : '…') + '</b></span></div></div>' +
-      '<div class="linha" style="gap:10px;align-items:center;flex-wrap:wrap"><label class="btn pri" style="align-self:flex-start">Carregar planilha (Excel ou CSV)<input type="file" accept=".xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" data-ch="csv" class="sr"></label>' + (nB ? '<label class="btn" style="align-self:flex-start">Substituir a lista<input type="file" accept=".xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel" data-ch="csvTrocar" class="sr"></label>' : '') + '<span class="small muted" style="flex:1 1 100%">Colunas lidas: nome, telefone, empreendimento e data do contato. Repetidos e quem já é cliente ficam de fora. "Substituir a lista" apaga só os contatos que ainda estão no banco; os já distribuídos continuam com os corretores.</span></div>' +
-      '<details><summary class="small" style="cursor:pointer;color:var(--accent)">Ou colar contatos (um por linha)</summary><div style="display:flex;flex-direction:column;gap:8px;margin-top:8px"><textarea class="inp" id="d-lista" rows="5" placeholder="Maria Souza; 82 99999-0000; Ilha de Safira; 10/12/2026&#10;João Lima; 82 98888-1111"></textarea><button type="button" class="btn peq" data-a="addColados" style="align-self:flex-start">Adicionar ao banco</button></div></details>' +
-      '<div id="d-intel">' + intelHtml() + '</div>' +
-      '<div class="linha" style="gap:12px;align-items:flex-end"><label class="campo cresce">Origem<select class="inp" id="d-origem">' + ORIGENS.map((o) => '<option' + (o === 'Lista' ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></label><label class="campo cresce">Empreendimento (se o lead não tiver)<input class="inp" id="d-emp"></label></div>' +
+      '<div class="dupla"><div style="display:flex;flex-direction:column;gap:16px"><div class="cartao pad" id="d-solte" style="display:flex;flex-direction:column;gap:12px"><h2>1. Carregar contatos</h2>' +
+      '<div class="lote" role="status"><div class="linha" style="gap:16px;flex-wrap:wrap"><span>Guardados no banco: <b>' + (S.filaOk ? nB : '…') + '</b></span><span>Programados na roleta: <b>' + (S.filaOk ? (S.fila || []).length - nB : '…') + '</b></span></div></div>' +
+      (S.filaErro ? '<div class="aviso erro" role="alert" style="display:flex;flex-direction:column;gap:8px"><span>Não consegui buscar os contatos agora (' + esc(S.filaErro) + '). Eles continuam guardados no servidor.</span><button type="button" class="btn" style="align-self:flex-start" data-a="buscarFila">Tentar de novo</button></div>' : '') +
+      '<div class="linha" style="gap:12px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="flex:1 1 160px">Origem dos contatos<select class="inp" id="d-origem" data-ch="impOrigem">' + ORIGENS.map((o) => '<option' + (o === IMP().origem ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></label><label class="campo" style="flex:1 1 200px">Empreendimento (se a planilha não tiver)<input class="inp" id="d-emp" maxlength="120" data-in="impEmp" value="' + esc(IMP().emp) + '"></label></div>' +
+      '<div class="linha" style="gap:10px;align-items:center;flex-wrap:wrap"><button type="button" class="btn pri" data-a="escolherPlanilha">Carregar planilha (Excel ou CSV)</button>' + (nB ? '<button type="button" class="btn" data-a="escolherPlanilha" data-k="trocar">Substituir a lista</button>' : '') + '<span class="small muted" style="flex:1 1 100%">Clique ou arraste o arquivo para cá. Colunas lidas: nome, telefone, empreendimento e data do contato. Repetidos e quem já é cliente ficam de fora.</span></div>' +
+      '<div id="d-envio">' + envioHtml() + '</div>' + (r && !r.lista && !r.dist ? '<div class="aviso ' + (r.erro ? 'erro' : 'ok') + '" role="status">' + esc(r.msg) + '</div>' : '') +
+      '<details' + (S.colar ? ' open' : '') + '><summary class="small" style="color:var(--accent)">Ou colar contatos (um por linha)</summary><div style="display:flex;flex-direction:column;gap:8px;margin-top:8px"><textarea class="inp" id="d-lista" rows="5" data-in="colar" placeholder="Maria Souza; 82 99999-0000; Ilha de Safira; 10/12/2026&#10;João Lima; 82 98888-1111">' + esc(S.colar || '') + '</textarea><button type="button" class="btn peq" data-a="addColados" style="align-self:flex-start">Adicionar ao banco</button></div></details></div>' +
+      '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px" data-sub="distribuir"><h2>2. Distribuir</h2><div id="d-intel">' + intelHtml() + '</div>' +
       '<button type="submit" class="btn pri">' + (SD().destino === '__dia' ? 'Programar na roleta do dia' : 'Distribuir agora') + '</button>' +
-      (r ? '<div class="aviso ' + (r.erro ? 'erro' : 'ok') + '" role="status">' + esc(r.msg) + '</div>' + (r.lista ? '<div class="dados">' + r.lista.map((x) => '<div><span>' + esc(x[0]) + '</span><b>' + esc(x[1]) + '</b></div>').join('') + '</div>' : '') : '') + '</form>' +
+      (r && (r.lista || r.dist) ? '<div class="aviso ' + (r.erro ? 'erro' : 'ok') + '" role="status">' + esc(r.msg) + '</div>' + (r.lista ? '<div class="dados">' + r.lista.map((x) => '<div><span>' + esc(x[0]) + '</span><b>' + esc(x[1]) + '</b></div>').join('') + '</div>' : '') : '') + '</form></div>' +
       '<div style="display:flex;flex-direction:column;gap:16px">' + cartaoFila() + '<div class="cartao"><div class="pad" style="padding:16px 18px;border-bottom:1px solid var(--line)"><h2>Corretores na roleta</h2></div><div class="lista">' + (cors.length ? cors.map((p) => '<div class="item" style="flex-wrap:wrap"><div class="cresce" style="min-width:140px"><b>' + esc(p.nome) + selo() + '</b><div class="small muted">' + hojeDe(p.id) + ' recebido(s) hoje</div></div><label class="linha small muted" style="gap:6px">Limite/dia<input class="inp" type="number" min="0" max="500" value="' + p.limite_dia + '" data-ch="limite" data-id="' + p.id + '" style="width:80px;height:40px"></label><button type="button" class="switch" role="switch" aria-checked="' + p.recebe_contatos + '" data-a="roleta" data-id="' + p.id + '" aria-label="Receber contatos: ' + esc(p.nome) + '"><span class="trilho"></span><span class="small">' + (p.recebe_contatos ? 'Recebendo' : 'Off') + '</span></button></div>').join('') : '<div class="vazio">Nenhum corretor ativo. Crie os acessos em <a href="#/equipe">Acessos da equipe</a>.</div>') + '</div></div></div></div>';
   }
   // ---------- leitura da lista / planilha ----------
+  async function lerArquivo(f, trocar) {
+    if (enviando || (S.env && (S.env.fase === 'lendo' || S.env.fase === 'conferindo'))) { toast('Já existe uma planilha sendo carregada. Espere terminar.', true); return; }
+    if (S.job) { toast('Termine o envio anterior antes: clique em "Continuar o envio".', true); return; }
+    const falhou = (m) => { S.env = { fase: 'erro', msg: m }; mostrarEnvio(); toast(m, true); };
+    S.dist = null; S.env = { fase: 'lendo', nome: f.name }; render(); await espera(40);   // deixa o aviso aparecer antes do trabalho pesado
+    try {
+      const nomeArq = f.name.toLowerCase(); const buf = await f.arrayBuffer(); const b = new Uint8Array(buf.slice(0, 8)); let lista = [];
+      if (!buf.byteLength) { falhou('Esse arquivo está vazio.'); return; }
+      if (b[0] === 0xD0 && b[1] === 0xCF && b[2] === 0x11 && b[3] === 0xE0) { falhou('Esse é o formato antigo do Excel (.xls) ou está com senha. Abra no Excel e use "Salvar como" > Pasta de Trabalho do Excel (.xlsx), sem senha.'); return; }
+      if (b[0] === 0x50 && b[1] === 0x4B) {
+        if (/\.numbers$/.test(nomeArq)) { falhou('Arquivo do Numbers: use Arquivo > Exportar para > Excel (.xlsx) ou CSV.'); return; }
+        let falha = '';
+        try { lista = linhasParaContatos(await comPrazo(lerXlsxProprio(buf), 60000)); } catch (e1) { falha = String((e1 && e1.message) || e1); console.error('leitor proprio', e1); }
+        if (!lista.length) {
+          try {
+            if (!window.readXlsxFile) await new Promise((ok2, erro) => { const sc = document.createElement('script'); sc.src = 'ler-planilha.js?v=1'; sc.onload = ok2; sc.onerror = () => erro(new Error('leitor não carregou')); document.head.appendChild(sc); });
+            const res = await comPrazo(window.readXlsxFile(new Blob([buf])), 30000);
+            const abas = Array.isArray(res) && res.length && res[0] && res[0].data ? res : [{ data: res }];
+            abas.forEach((a) => { if (!lista.length) lista = linhasParaContatos(a.data || []); });
+          } catch (e2) { falha += ' / ' + String((e2 && e2.message) || e2); console.error('leitor 2', e2); }
+        }
+        if (!lista.length && falha) { falhou('Não consegui ler essa planilha (' + falha.slice(0, 120) + '). Tente salvar como CSV e carregar de novo.'); return; }
+      } else {
+        let txt = b[0] === 0xFF && b[1] === 0xFE ? new TextDecoder('utf-16le').decode(buf) : new TextDecoder('utf-8').decode(buf);
+        if (txt.indexOf('\uFFFD') >= 0) txt = new TextDecoder('windows-1252').decode(buf);
+        if (pareceBinario(txt)) { falhou('Esse arquivo não é uma planilha que eu consiga ler. Salve como Excel (.xlsx) ou CSV e carregue de novo.'); return; }
+        lista = lerListaCru(txt.replace(/^\uFEFF/, ''));
+      }
+      if (!lista.length) { falhou('Não encontrei contatos nessa planilha. Confira se há colunas de nome e telefone.'); return; }
+      await prepararEnvio(lista, f.name, trocar);
+    } catch (e) { falhou('Não consegui abrir essa planilha (' + msgErro(e) + '). Tente de novo ou salve como .xlsx ou CSV.'); }
+  }
   // Leitor próprio de .xlsx (reserva, caso a biblioteca não consiga): abre o zip e lê a primeira aba
   async function lerXlsxProprio(buf) {
     const u8 = new Uint8Array(buf); const dv = new DataView(buf);
@@ -1179,9 +1214,9 @@
     if (v instanceof Date && !isNaN(v)) return isoDe(new Date(v.getTime() + v.getTimezoneOffset() * 60000));
     if (typeof v === 'number' && v > 20000 && v < 80000) { const d = new Date(Math.round((v - 25569) * 864e5)); return isoDe(new Date(d.getTime() + d.getTimezoneOffset() * 60000)); }
     const t = String(v).trim(); let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-    if (m) return m[1] + '-' + two(+m[2]) + '-' + two(+m[3]);
+    if (m) return +m[2] >= 1 && +m[2] <= 12 && +m[3] >= 1 && +m[3] <= new Date(+m[1], +m[2], 0).getDate() ? m[1] + '-' + two(+m[2]) + '-' + two(+m[3]) : '';
     m = t.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/);
-    if (m) { let a = +m[3]; if (a < 100) a += 2000; const d = +m[1], me = +m[2]; if (me >= 1 && me <= 12 && d >= 1 && d <= 31) return a + '-' + two(me) + '-' + two(d); }
+    if (m) { let a = +m[3]; if (a < 100) a += 2000; const d = +m[1], me = +m[2]; if (me >= 1 && me <= 12 && d >= 1 && d <= new Date(a, me, 0).getDate()) return a + '-' + two(me) + '-' + two(d); }
     return '';
   }
   const pareceTel = (v) => { const d = soDigitos(v); return typeof v !== 'object' && d.length >= 8 && d.length <= 15 && !/[a-zA-Z]/.test(String(v)) && !/^\d{1,2}[\/.]\d{1,2}[\/.]\d{2,4}$/.test(String(v).trim()); };
@@ -1189,9 +1224,13 @@
     rows = rows.filter((r) => r && r.some((c) => c != null && String(c).trim() !== ''));
     if (!rows.length) return [];
     const norm = (x) => String(x == null ? '' : x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-    const cab = rows[0].map(norm); const col = { nome: -1, tel: -1, emp: -1, data: -1 };
+    // planilha com título em cima: o cabeçalho é a primeira linha (das 10 iniciais) que tem nome e telefone
+    const RE_TEL = /telefone|celular|whats|fone|phone|contato tel|^tel\b|^cel\b|^numero|numero de contato/;
+    const ic0 = rows.slice(0, 10).findIndex((r) => { const l = Array.from(r, norm); return l.some((c) => RE_TEL.test(c)) && l.some((c) => /nome|cliente|lead/.test(c)); });
+    if (ic0 > 0) rows = rows.slice(ic0);
+    const cab = Array.from(rows[0], norm); const col = { nome: -1, tel: -1, emp: -1, data: -1 };
     cab.forEach((c, i) => {
-      if (col.tel < 0 && /telefone|celular|whats|fone|phone|contato tel/.test(c)) col.tel = i;
+      if (col.tel < 0 && RE_TEL.test(c)) col.tel = i;
       else if (col.data < 0 && /data|dia|cadastro|criado|entrada/.test(c)) col.data = i;
       else if (col.emp < 0 && /empreend|produto|imovel|projeto|condominio|residencial|interesse/.test(c)) col.emp = i;
       else if (col.nome < 0 && /nome|cliente|lead/.test(c)) col.nome = i;
@@ -1208,6 +1247,7 @@
         nome = textos[0] || ''; emp = textos[1] || '';
       }
       nome = String(nome == null ? '' : nome).trim(); tel = String(tel == null ? '' : tel).trim(); emp = String(emp == null ? '' : emp).trim();
+      [nome, tel, emp] = [nome, tel, emp].map((x) => x.replace(/[\u0000-\u001F\uFFFE\uFFFF]+/g, ' ').trim());   // o banco recusa caractere de controle
       if (!nome && soDigitos(tel).length >= 8) nome = 'Contato sem nome';
       return { nome: nome.slice(0, 120), telefone: tel.slice(0, 40), emp: emp.slice(0, 120), data };
     }).filter((x) => x.nome && (x.telefone || x.nome !== 'Contato sem nome'));
@@ -1242,27 +1282,107 @@
   async function carregarBanco() {
     try { const rb = await sb.rpc('listar_banco', { p_busca: S.bancoBusca || null, p_pagina: S.bancoPag || 1 }); S.banco = rb.error ? [] : (rb.data || []); } catch (e) { S.banco = []; }
   }
-  async function carregarFila() {
+  const comPrazo = (q, ms) => Promise.race([Promise.resolve(q), new Promise((x, erro) => setTimeout(() => erro(new Error('A internet demorou para responder.')), ms))]);
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  let filaEmCurso = null;
+  function carregarFila() {
+    if (!filaEmCurso) filaEmCurso = buscarFila().finally(() => { filaEmCurso = null; });
+    return filaEmCurso;
+  }
+  // Depois de gravar: espera a busca que já estava rodando e busca de novo, para não ficar com dado velho
+  async function recarregarFila() { if (filaEmCurso) await filaEmCurso; return carregarFila(); }
+  async function buscarFila() {
     const todos = []; S.filaCarregando = true;
     try {
       let ultimo = 0;
-      for (let volta = 0; volta < 80; volta++) {
-        const r = await sb.from('leads_fila').select('id,nome,telefone,empreendimento,data_contato,origem,destino,liberar_em').eq('status', 'aguardando').gt('id', ultimo).order('id', { ascending: true }).limit(1000);
-        if (r.error || !r.data.length) break; todos.push(...r.data); ultimo = r.data[r.data.length - 1].id; if (r.data.length < 1000) break;
+      for (let volta = 0; volta < 200; volta++) {
+        let l = null;
+        for (let t = 0; l == null; t++) {
+          try { l = ok(await comPrazo(sb.from('leads_fila').select('id,nome,telefone,empreendimento,data_contato,origem,destino,liberar_em').eq('status', 'aguardando').gt('id', ultimo).order('id', { ascending: true }).limit(1000), 20000)) || []; }
+          catch (e) { if (t >= 2) throw e; await espera(700 * (t + 1)); }
+        }
+        todos.push(...l); if (l.length < 1000) break; ultimo = l[l.length - 1].id;
+        const c = document.getElementById('fila-cont'); if (c) c.textContent = todos.length.toLocaleString('pt-BR') + ' até agora';
       }
-    } catch (e) { /* mantém o que veio */ }
-    S.fila = todos; S.filaVer = (S.filaVer || 0) + 1; S.filaCarregando = false; S.filaOk = true;
+      S.fila = todos; S.filaVer = (S.filaVer || 0) + 1; S.filaOk = true; S.filaErro = '';
+    } catch (e) { S.filaErro = msgErro(e); }   // mantém na tela o que já tinha: erro de conexão não é lista vazia
+    S.filaCarregando = false; return !S.filaErro;
   }
   const contatosBanco = () => (S.fila || []).filter((f) => f.destino === 'banco').map((f) => ({ id: f.id, nome: f.nome, telefone: f.telefone || '', emp: f.empreendimento || '', data: f.data_contato || '', origem: f.origem }));
-  async function adicionarAoBanco(lista, origem) {
-    const ja = new Set((S.fila || []).map((f) => soDigitos(f.telefone).slice(-8)).filter((d) => d.length === 8));
-    const sis = fonesSistema(); let repetidos = 0, noSistema = 0; const regs = [];
-    lista.forEach((c) => { const d = soDigitos(c.telefone).slice(-8); if (d.length === 8 && ja.has(d)) { repetidos++; return; } if (d.length === 8 && sis.has(d)) { noSistema++; return; } if (d.length === 8) ja.add(d); regs.push({ nome: c.nome, telefone: c.telefone || null, empreendimento: c.emp || null, data_contato: c.data || null, origem: origem || 'Lista', destino: 'banco', status: 'aguardando' }); });
-    let entrou = 0;
-    for (let i = 0; i < regs.length; i += 500) { const r = ok(await sb.from('leads_fila').insert(regs.slice(i, i + 500)).select('id')); entrou += (r || []).length; }
-    await carregarFila(); await carregarBanco();
-    return { novos: entrou, repetidos: repetidos + Math.max(0, regs.length - entrou), noSistema };
+  const ENVIO = 'eleva-envio';
+  const envioLer = () => { try { const j = JSON.parse(localStorage.getItem(ENVIO) || 'null'); if (j) j.i = Math.max(0, parseInt(localStorage.getItem(ENVIO + '-i'), 10) || 0); return j; } catch (e) { return null; } };
+  const envioGuardar = (j) => { try { localStorage.setItem(ENVIO, JSON.stringify(j)); localStorage.setItem(ENVIO + '-i', '0'); } catch (e) { /* lista grande demais para o aparelho: segue só na memória */ } };
+  const envioLimpar = () => { try { localStorage.removeItem(ENVIO); localStorage.removeItem(ENVIO + '-i'); } catch (e) { /* nada */ } };
+  const tel8 = (t) => { const d = soDigitos(t).slice(-8); return d.length === 8 ? d : ''; };
+  const IMP = () => (S.imp = S.imp || { origem: 'Lista', emp: '' });
+  function envioHtml() {
+    const e = S.env; if (!e) return '';
+    if (e.fase === 'lendo') return '<div class="aviso info" role="status">Lendo a planilha ' + esc(e.nome) + '…</div>';
+    if (e.fase === 'conferindo') return '<div class="aviso info" role="status">Conferindo repetidos em ' + esc(e.nome) + '…</div>';
+    if (e.fase === 'erro') return '<div class="aviso erro" role="alert">' + esc(e.msg) + '</div>';
+    const pc = e.total ? Math.round(100 * e.i / e.total) : 100;
+    return '<div class="aviso ' + (e.fase === 'parado' ? 'erro' : 'info') + '" role="status" style="display:flex;flex-direction:column;gap:8px"><span>' + (e.fase === 'parado' ? 'O envio parou em ' + e.i + ' de ' + e.total + ' (' + esc(e.msg) + '). Nada se perdeu: o restante está guardado neste aparelho.' : 'Guardando no banco de leads: ' + e.i + ' de ' + e.total + ' contatos (' + pc + '%)') + '</span>' +
+      '<span class="barra-envio"><i style="width:' + pc + '%"></i></span>' + (e.fase === 'parado' ? '<button type="button" class="btn pri" style="align-self:flex-start" data-a="continuarEnvio">Continuar o envio</button>' : '') + '</div>';
   }
+  const mostrarEnvio = () => { const d = document.getElementById('d-envio'); if (d) d.innerHTML = envioHtml(); };
+  // Compara a planilha com o que já existe. Trocar a lista nunca apaga antes de guardar a nova.
+  async function prepararEnvio(lista, nome, trocar) {
+    S.env = { fase: 'conferindo', nome }; mostrarEnvio();
+    const buscou = await recarregarFila();
+    if (trocar && !buscou) { S.env = { fase: 'erro', msg: 'Não consegui conferir a lista atual (' + S.filaErro + '). Nada foi trocado. Tente de novo.' }; mostrarEnvio(); return; }
+    const fila = S.fila || []; const ja = new Set(fila.map((f) => tel8(f.telefone)).filter(Boolean)); const sis = fonesSistema(); const vistos = new Set();
+    const imp = IMP(); let repetidos = 0, noSistema = 0; const regs = [];
+    lista.forEach((c) => {
+      const d = tel8(c.telefone);
+      if (d) { if (vistos.has(d)) { repetidos++; return; } vistos.add(d); if (sis.has(d)) { noSistema++; return; } if (ja.has(d)) { repetidos++; return; } }
+      regs.push({ nome: c.nome, telefone: c.telefone || null, empreendimento: c.emp || imp.emp.trim().slice(0, 120) || null, data_contato: c.data || null, origem: imp.origem || 'Lista', destino: 'banco', status: 'aguardando' });
+    });
+    const apagar = trocar ? fila.filter((f) => f.destino === 'banco' && !vistos.has(tel8(f.telefone))).map((f) => f.id) : [];
+    const job = { uid: S.eu.id, nome, regs, apagar, repetidos, noSistema, i: 0, novos: 0 };
+    if (trocar) { S.troca = { job, ficam: fila.filter((f) => f.destino === 'banco').length - apagar.length }; S.env = null; S.modal = janelaTroca(); render(); return; }
+    await enviarJob(job, true);
+  }
+  function janelaTroca() {
+    return () => { const t = S.troca; if (!t) return ''; const j = t.job;
+      return '<div class="janela" role="dialog" aria-label="Substituir a lista"><h2>Substituir a lista do banco?</h2><div class="dados"><div><span>Entram da planilha nova</span><b>' + j.regs.length + '</b></div><div><span>Continuam (estão nas duas listas)</span><b>' + t.ficam + '</b></div><div><span>Saem do banco</span><b style="color:var(--red)">' + j.apagar.length + '</b></div></div>' +
+        '<div class="small muted">Primeiro o sistema guarda os novos; só depois tira os antigos. Os contatos já distribuídos e os programados na roleta não mudam.</div><div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="button" class="btn pri" data-a="confirmarTroca">Substituir</button></div></div>'; };
+  }
+  function janelaEsvaziar() {
+    return () => '<form class="janela" role="dialog" aria-label="Esvaziar o banco" data-sub="esvaziar"><h2>Apagar ' + contatosBanco().length + ' contatos do banco de leads?</h2><div class="small muted">Os contatos que ainda não foram distribuídos somem para toda a equipe. Para confirmar, escreva APAGAR.</div><label class="campo">Confirmação<input class="inp" id="es-conf" autocomplete="off" required></label><div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn perigo">Apagar contatos</button></div></form>';
+  }
+  const erroDeDado = (e) => /^(22|23|57014)/.test(String((e && e.code) || ''));
+  // Uma linha com problema não derruba as outras: divide o lote até isolar a linha ruim
+  async function inserirLote(l) {
+    for (let t = 0; ; t++) {
+      try { return { n: (ok(await comPrazo(sb.from('leads_fila').insert(l).select('id'), 30000)) || []).length, ruins: 0 }; }
+      catch (e) {
+        if (erroDeDado(e)) { if (l.length === 1) return { n: 0, ruins: 1 }; const m = l.length >> 1; const a = await inserirLote(l.slice(0, m)); const b = await inserirLote(l.slice(m)); return { n: a.n + b.n, ruins: a.ruins + b.ruins }; }
+        if (e && e.code === '42501') throw new Error('sua conta não tem permissão para distribuir contatos');
+        if (t >= 2) throw e; await espera(1000 * (t + 1));
+      }
+    }
+  }
+  let enviando = false;
+  async function enviarJob(job, novo) {
+    if (enviando) return; enviando = true; if (novo) envioGuardar(job);
+    let ruins = 0; S.env = { fase: 'enviando', nome: job.nome, i: job.i, total: job.regs.length }; mostrarEnvio();
+    try {
+      while (job.i < job.regs.length) {
+        const l = job.regs.slice(job.i, job.i + 250); const r = await inserirLote(l);
+        job.i += l.length; job.novos += r.n; ruins += r.ruins; S.env.i = job.i; mostrarEnvio();
+        try { localStorage.setItem(ENVIO + '-i', String(job.i)); } catch (e) { /* nada */ }
+      }
+      for (let k = 0; k < job.apagar.length; k += 200) ok(await comPrazo(sb.from('leads_fila').delete().in('id', job.apagar.slice(k, k + 200)).eq('status', 'aguardando').eq('destino', 'banco'), 30000));
+    } catch (e) { enviando = false; S.job = job; S.env = { fase: 'parado', nome: job.nome, i: job.i, total: job.regs.length, msg: msgErro(e) }; if (rota() === 'distribuir') mostrarEnvio(); else toast('O envio da planilha parou. Abra Distribuir contatos para continuar.', true); return; }
+    envioLimpar(); enviando = false; S.job = null; S.env = null; S.sd = null;
+    await recarregarFila(); await carregarBanco();
+    const rep = job.repetidos + Math.max(0, job.regs.length - job.novos - ruins);
+    S.dist = { msg: (job.apagar.length ? 'Lista substituída. ' : '') + job.novos + ' contato(s) novos guardados no banco de leads.' + (rep ? ' ' + rep + ' já estavam na lista.' : '') + (job.noSistema ? ' ' + job.noSistema + ' já são clientes no sistema (ficaram de fora).' : '') + (ruins ? ' ' + ruins + ' linha(s) com dados inválidos ficaram de fora.' : '') + (S.filaErro ? '' : ' Total no banco agora: ' + contatosBanco().length + '. Eles ficam salvos mesmo se você sair ou desligar.') };
+    if (rota() === 'distribuir') render(); else toast(S.dist.msg);
+  }
+  // Fechou a página no meio do envio? Na próxima entrada ele continua sozinho.
+  function retomarEnvio() { const j = envioLer(); if (j && S.eu && j.uid === S.eu.id && Array.isArray(j.regs) && !enviando) enviarJob(j, false); }
+  window.addEventListener('beforeunload', (ev) => { if (enviando) { ev.preventDefault(); ev.returnValue = ''; } });
 
   // ---------- fila: roleta ao longo do dia e banco de leads ----------
   const horasLote = () => { const sd = SD(); if (!sd.horas || !sd.horas.length) sd.horas = ['09:00', '14:00']; return sd.horas; };
@@ -1287,7 +1407,7 @@
     const sd = SD(); const horas = (sd.modoHora || 'lotes') === 'lotes' ? horariosLotes(P.sel.length, horasLote()) : horariosFila(P.sel.length, sd.hIni, sd.hFim);
     try {
       for (let i = 0; i < P.sel.length; i += 500) ok(await sb.rpc('programar_leads', { p_ids: P.sel.slice(i, i + 500).map((c) => c.id), p_horas: horas.slice(i, i + 500) }));
-      sd.qtd = ''; sd.cotas = null; await carregarFila(); await carregarBanco();
+      sd.qtd = ''; sd.cotas = null; await recarregarFila(); await carregarBanco();
       S.dist = { msg: P.sel.length + ' contato(s) programados na roleta. O primeiro sai ' + relHora(horas[0]) + ' e o último ' + relHora(horas[horas.length - 1]) + '.' };
       render();
     } catch (e) { S.dist = { erro: true, msg: /programar_leads|function/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para a roleta do dia.' : msgErro(e) }; render(); }
@@ -1512,7 +1632,7 @@
     setTema: (el) => { aplicarTema(el.dataset.k); render(); },
     verSenha: () => { S.login.ver = !S.login.ver; const u = document.getElementById('usuario'); const v = u ? u.value : ''; render(); const u2 = document.getElementById('usuario'); if (u2) u2.value = v; },
     esqueci: () => { S.login.esqueci = !S.login.esqueci; render(); },
-    sair: async () => { clearTimeout(loteSalvaTimer); loteLimparLocal(); await sb.auth.signOut(); S.sel = null; S.modal = null; location.hash = ''; },
+    sair: async () => { if (enviando || S.job) { if (!confirm('Ainda há contatos de uma planilha que não foram guardados. Sair mesmo assim e perder esses contatos?')) return; } envioLimpar(); S.job = null; S.env = null; S.fila = []; S.filaOk = false; clearTimeout(loteSalvaTimer); loteLimparLocal(); await sb.auth.signOut(); S.sel = null; S.modal = null; location.hash = ''; },
     menu: () => { if (celular()) S.menu = !S.menu; else { S.recolhido = false; salvarRecolhido(); } render(); },
     esconderMenu: () => { if (celular()) S.menu = false; else { S.recolhido = true; salvarRecolhido(); } render(); },
     fecharMenu: (el) => { const estava = S.menu; S.menu = false; S.sel = null; if (estava && el && el.getAttribute('href') === location.hash) render(); },
@@ -1610,21 +1730,22 @@
     },
     filaAgora: async () => {
       if (!confirm('Soltar agora todos os contatos programados pela roleta?')) return;
-      try { ok(await sb.from('leads_fila').update({ liberar_em: new Date().toISOString() }).eq('status', 'aguardando').eq('destino', 'roleta')); const r = await sb.rpc('liberar_fila'); ok(r); await recarregar(true); await carregarFila(); render(); toast(r.data + ' contato(s) entregues agora.' + ((S.fila || []).some((f) => f.destino === 'roleta') ? ' O restante espera vaga no limite dos corretores.' : '')); } catch (e) { toast(msgErro(e), true); }
+      try { ok(await sb.from('leads_fila').update({ liberar_em: new Date().toISOString() }).eq('status', 'aguardando').eq('destino', 'roleta')); const r = await sb.rpc('liberar_fila'); ok(r); await recarregar(true); await recarregarFila(); render(); toast(r.data + ' contato(s) entregues agora.' + ((S.fila || []).some((f) => f.destino === 'roleta') ? ' O restante espera vaga no limite dos corretores.' : '')); } catch (e) { toast(msgErro(e), true); }
     },
     filaDevolver: async () => {
       const itens = (S.fila || []).filter((f) => f.destino === 'roleta'); if (!itens.length) return;
       if (!confirm('Devolver ' + itens.length + ' contato(s) programados para o banco de leads?')) return;
-      try { ok(await sb.from('leads_fila').update({ destino: 'banco', liberar_em: null }).eq('status', 'aguardando').eq('destino', 'roleta')); await carregarFila(); await carregarBanco(); render(); toast(itens.length + ' contato(s) voltaram para o banco.'); } catch (e) { toast(msgErro(e), true); }
+      try { ok(await sb.from('leads_fila').update({ destino: 'banco', liberar_em: null }).eq('status', 'aguardando').eq('destino', 'roleta')); await recarregarFila(); await carregarBanco(); render(); toast(itens.length + ' contato(s) voltaram para o banco.'); } catch (e) { toast(msgErro(e), true); }
     },
-    esvaziarBanco: async () => {
-      const n = contatosBanco().length; if (!n) return;
-      if (!confirm('Apagar os ' + n + ' contatos represados no banco de leads? Isso não pode ser desfeito.')) return;
-      try { ok(await sb.from('leads_fila').delete().eq('status', 'aguardando').eq('destino', 'banco')); await carregarFila(); await carregarBanco(); render(); toast('Banco de leads esvaziado.'); } catch (e) { toast(msgErro(e), true); }
-    },
+    esvaziarBanco: () => { if (contatosBanco().length) { S.modal = janelaEsvaziar(); render(); } },
+    escolherPlanilha: (el) => { const i = document.getElementById('arq-planilha'); i.dataset.trocar = el.dataset.k === 'trocar' ? '1' : ''; i.click(); },
+    confirmarTroca: () => { const t = S.troca; S.troca = null; S.modal = null; render(); if (t) enviarJob(t.job, true); },
+    continuarEnvio: () => { if (S.job) enviarJob(S.job, false); },
+    buscarFila: () => { S.filaErro = ''; const p = carregarFila().then(render); render(); return p; },
     addColados: async () => {
-      const lista = lerListaCru(val('d-lista')); if (!lista.length) { toast('Cole pelo menos um contato: nome; telefone.', true); return; }
-      try { const r = await adicionarAoBanco(lista, val('d-origem') || 'Lista'); S.dist = { msg: r.novos + ' contato(s) entraram no banco de leads.' + (r.repetidos ? ' ' + r.repetidos + ' já estavam no banco.' : '') + (r.noSistema ? ' ' + r.noSistema + ' já são clientes.' : '') }; render(); } catch (e) { toast(msgErro(e), true); }
+      const lista = lerListaCru(S.colar || val('d-lista')); if (!lista.length) { toast('Cole pelo menos um contato: nome; telefone.', true); return; }
+      if (enviando || S.job) { toast('Termine o envio anterior antes.', true); return; }
+      S.dist = null; S.colar = ''; await prepararEnvio(lista, 'contatos colados', false);
     },
 
     verLista: () => { S.verLista = true; render(); },
@@ -1708,41 +1829,8 @@
     trocarCorretor: async (el) => { const p = perfil(el.value); try { await atualizarCliente(S.sel, { corretor_id: el.value }, 'Cliente passado para ' + (p ? p.nome : '') + '.'); render(); } catch (e) { toast(msgErro(e), true); } },
     retorno: async (el) => { try { await atualizarCliente(S.sel, { retorno_em: el.value || null }, el.value ? 'Retorno marcado para ' + fmtD(dataDe(el.value)) + '.' : 'Retorno retirado.'); render(); } catch (e) { toast(msgErro(e), true); } },
     limite: async (el) => { const p = perfil(el.dataset.id); const v = Math.max(0, Math.min(500, parseInt(el.value, 10) || 0)); try { ok(await sb.rpc('ajustar_corretor', { p_id: p.id, p_recebe: p.recebe_contatos, p_limite: v })); p.limite_dia = v; toast('Limite de ' + p.nome.split(' ')[0] + ': ' + v + ' por dia.'); } catch (e) { toast(msgErro(e), true); } },
-    csvTrocar: (el) => { const f = el.files && el.files[0]; if (!f) return; const n = contatosBanco().length; if (!confirm('Substituir a lista? Os ' + n + ' contatos que ainda estão no banco serão apagados e entram os da planilha nova. Os já distribuídos continuam com os corretores.')) { el.value = ''; return; } S.trocarLista = true; CH.csv(el); },
-    csv: async (el) => {
-      const f = el.files && el.files[0]; el.value = ''; if (!f) return;
-      const nomeArq = f.name.toLowerCase();
-      const aplicar = (lista) => {
-        if (!lista.length) { toast('Não encontrei contatos nessa planilha. Confira se há colunas de nome e telefone.', true); return; }
-        const trocar = S.trocarLista; S.trocarLista = false;
-        toast((trocar ? 'Substituindo a lista: ' : 'Enviando ') + lista.length + ' contatos para o banco de leads…');
-        (trocar ? Promise.resolve().then(async () => { const rr = await sb.from('leads_fila').delete().eq('status', 'aguardando').eq('destino', 'banco'); if (rr.error) throw rr.error; }) : Promise.resolve()).then(() => adicionarAoBanco(lista, val('d-origem') || 'Lista')).then((r) => { S.sd = null; S.dist = { msg: (trocar ? 'Lista substituída. ' : '') + r.novos + ' contato(s) entraram no banco de leads.' + (r.repetidos ? ' ' + r.repetidos + ' estavam repetidos.' : '') + (r.noSistema ? ' ' + r.noSistema + ' já são clientes no sistema (ficaram de fora).' : '') }; render(); }).catch((e) => toast(/leads_fila|exist|relation/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para o banco de leads.' : msgErro(e), true));
-      };
-      try {
-        const buf = await f.arrayBuffer(); const b = new Uint8Array(buf.slice(0, 8));
-        const zip = b[0] === 0x50 && b[1] === 0x4B; const ole = b[0] === 0xD0 && b[1] === 0xCF && b[2] === 0x11 && b[3] === 0xE0;
-        if (ole) { toast('Esse é o formato antigo do Excel (.xls). Abra no Excel e use "Salvar como" > Pasta de Trabalho do Excel (.xlsx) ou CSV.', true); return; }
-        if (zip) {
-          if (/\.numbers$/.test(nomeArq)) { toast('Arquivo do Numbers: use Arquivo > Exportar para > Excel (.xlsx) ou CSV.', true); return; }
-          let lista = []; let falha = '';
-          try { lista = linhasParaContatos(await lerXlsxProprio(buf)); } catch (e1) { falha = String((e1 && e1.message) || e1); console.error('leitor proprio', e1); }
-          if (!lista.length) {
-            try {
-              if (!window.readXlsxFile) await new Promise((ok2, erro) => { const sc = document.createElement('script'); sc.src = 'ler-planilha.js?v=1'; sc.onload = ok2; sc.onerror = () => erro(new Error('leitor não carregou')); document.head.appendChild(sc); });
-              const res = await Promise.race([window.readXlsxFile(new Blob([buf])), new Promise((x, erro) => setTimeout(() => erro(new Error('tempo esgotado')), 20000))]);
-              const abas = Array.isArray(res) && res.length && res[0] && res[0].data ? res : [{ data: res }];
-              abas.forEach((a) => { if (!lista.length) lista = linhasParaContatos(a.data || []); });
-            } catch (e2) { falha += ' / ' + String((e2 && e2.message) || e2); console.error('leitor 2', e2); }
-          }
-          if (!lista.length && falha) { toast('Não consegui ler essa planilha (' + falha.slice(0, 120) + '). Tente salvar como CSV e carregar de novo.', true); return; }
-          aplicar(lista); return;
-        }
-        let txt = new TextDecoder('utf-8').decode(buf);
-        if (txt.indexOf('\uFFFD') >= 0) txt = new TextDecoder('windows-1252').decode(buf);
-        if (pareceBinario(txt)) { toast('Esse arquivo não é uma planilha que eu consiga ler. Salve como Excel (.xlsx) ou CSV e carregue de novo.', true); return; }
-        aplicar(lerLista(txt.replace(/^\uFEFF/, '')));
-      } catch (e) { toast('Não consegui abrir essa planilha. Tente salvar como .xlsx ou CSV e carregar de novo.', true); }
-    },
+    csv: (el) => { const f = el.files && el.files[0]; const trocar = el.dataset.trocar === '1'; el.value = ''; el.dataset.trocar = ''; if (f) lerArquivo(f, trocar); },
+    impOrigem: (el) => { IMP().origem = el.value; },
     ptFiltro: (el) => { S.ptFiltro = el.value; render(); },
     pdPapel: (el) => { const l = document.getElementById('pd-lista'); if (l) l.style.display = el.value === 'gestor' ? 'flex' : 'none'; },
     sdEmp: (el) => { SD().emp = el.value; SD().cotas = null; redesenharIntel(); },
@@ -1771,6 +1859,8 @@
     prazoEtapa: async (el) => { const v = el.value === '' ? null : Math.max(0, Math.min(60, parseInt(el.value, 10) || 0)); try { ok(await sb.from('etapas').update({ prazo_dias: v }).eq('id', +el.dataset.id)); etapa(+el.dataset.id).prazo_dias = v; } catch (e) { toast(msgErro(e), true); } }
   };
   const IN = {
+    colar: (el) => { S.colar = el.value; },
+    impEmp: (el) => { IMP().emp = el.value; },
     encMudou: () => encMudou(),
     waTxt: (el) => { if (!S.wa) return; S.wa.txt = el.value; const l = document.getElementById('wa-link'); if (l) l.href = linkWa(); },
     ajMudou: () => ajMudou(),
@@ -1861,6 +1951,10 @@
       const txt = w.motivo === 'Outro motivo' ? det : w.motivo + (det ? ': ' + det : '');
       S.modal = null; if (await moverCliente(w.cid, w.eid, txt)) { S.enc = null; toast('Cliente encerrado.'); } else { S.modal = janelaEncerrar(); render(); }
     },
+    esvaziar: async () => {
+      if (val('es-conf').trim().toUpperCase() !== 'APAGAR') { toast('Escreva APAGAR para confirmar.', true); return; }
+      try { ok(await sb.from('leads_fila').delete().eq('status', 'aguardando').eq('destino', 'banco')); S.modal = null; S.dist = null; await recarregarFila(); await carregarBanco(); render(); toast('Banco de leads esvaziado.'); } catch (e) { toast(msgErro(e), true); }
+    },
     salvarMsgs: async () => {
       const linhas = tiposMsg().map((k) => ({ id: k, texto: val('mp-' + k).trim() }));
       if (linhas.some((x) => !x.texto)) { toast('Nenhum texto pode ficar em branco.', true); return; }
@@ -1912,12 +2006,12 @@
     },
     distribuir: async () => {
       const P = planoDist();
-      if (!P.todos.length) { S.dist = { erro: true, msg: 'O banco de leads está vazio. Carregue uma planilha primeiro.' }; render(); return; }
-      if (!P.sel.length) { S.dist = { erro: true, msg: 'Nenhum contato atende aos filtros escolhidos. Mude o empreendimento, o período ou a quantidade.' }; render(); return; }
+      if (!P.todos.length) { S.dist = { dist: true, erro: true, msg: 'O banco de leads está vazio. Carregue uma planilha primeiro.' }; render(); return; }
+      if (!P.sel.length) { S.dist = { dist: true, erro: true, msg: 'Nenhum contato atende aos filtros escolhidos. Mude o empreendimento, o período ou a quantidade.' }; render(); return; }
       if (SD().destino === '__dia') { await enfileirar(P); return; }
       const h = hoje(); const dest = SD().destino ? perfil(SD().destino) : null;
       const cors = dest ? [{ p: Object.assign({}, dest, { limite_dia: Infinity }), ja: 0 }] : S.perfis.filter((p) => atendeContatos(p) && p.ativo && p.recebe_contatos).map((p) => ({ p, ja: S.clientes.filter((c) => c.corretor_id === p.id && isoDe(new Date(c.criado_em)) === h).length }));
-      if (!cors.length) { S.dist = { erro: true, msg: 'Nenhum corretor está recebendo contatos agora. Ligue a roleta de alguém ao lado.' }; render(); return; }
+      if (!cors.length) { S.dist = { dist: true, erro: true, msg: 'Nenhum corretor está recebendo contatos agora. Ligue a roleta de alguém ao lado.' }; render(); return; }
       const itens = []; let i = 0;
       for (const ct of P.sel) {
         let achou = null;
@@ -1925,15 +2019,15 @@
         if (!achou) break;
         achou.ja++; itens.push({ id: ct.id, cor: achou.p.id });
       }
-      if (!itens.length) { S.dist = { erro: true, msg: 'Todos os corretores já chegaram ao limite de hoje. Aumente o limite ao lado ou use a roleta ao longo do dia.' }; render(); return; }
+      if (!itens.length) { S.dist = { dist: true, erro: true, msg: 'Todos os corretores já chegaram ao limite de hoje. Aumente o limite ao lado ou use a roleta ao longo do dia.' }; render(); return; }
       try {
         const r = await sb.rpc('distribuir_leads', { p_itens: itens, p_texto: dest ? 'Contato enviado manualmente pelo gestor.' : 'Contato recebido pela roleta.' }); ok(r);
         const cont = {}; itens.forEach((x) => { cont[x.cor] = (cont[x.cor] || 0) + 1; });
         SD().qtd = ''; SD().cotas = null;
-        await recarregar(true); await carregarFila();
+        await recarregar(true); await recarregarFila();
         S.dist = { msg: r.data + ' contato(s) distribuído(s).' + (r.data < itens.length ? ' ' + (itens.length - r.data) + ' já eram clientes de alguém e saíram da lista sem duplicar.' : '') + ' Ficam ' + contatosBanco().length + ' no banco de leads.', lista: Object.keys(cont).map((id) => [perfil(id).nome, cont[id] + ' contato(s)']) };
         render();
-      } catch (e) { S.dist = { erro: true, msg: msgErro(e) }; render(); }
+      } catch (e) { S.dist = { dist: true, erro: true, msg: msgErro(e) }; render(); }
     },
     criarAcesso: async () => {
       const nome = val('e-nome').trim().replace(/\s+/g, ' '); const u = (val('e-usuario').trim() || sugUsuario(nome)).toLowerCase(); const papel = val('e-papel');
@@ -1969,6 +2063,11 @@
     const fn = SUB[f.dataset.sub]; if (!fn) return;
     comEspera(Promise.resolve(fn(f, ev))).catch((e) => toast(msgErro(e), true));
   });
+
+  // campo de arquivo fixo, fora da parte que é redesenhada: escolher o arquivo nunca "cai no vazio"
+  { const i = document.createElement('input'); i.type = 'file'; i.id = 'arq-planilha'; i.className = 'sr'; i.tabIndex = -1; i.setAttribute('aria-hidden', 'true'); i.dataset.ch = 'csv'; i.accept = '.xlsx,.csv,.txt,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel'; document.body.appendChild(i); }
+  document.addEventListener('dragover', (ev) => { if (!ev.dataTransfer || Array.from(ev.dataTransfer.types).indexOf('Files') < 0) return; ev.preventDefault(); const z = document.getElementById('d-solte'); if (z) z.classList.toggle('sobre', !!ev.target.closest('#d-solte')); });
+  document.addEventListener('drop', (ev) => { const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0]; if (!f) return; ev.preventDefault(); const z = document.getElementById('d-solte'); if (z) { z.classList.remove('sobre'); if (ev.target.closest('#d-solte')) lerArquivo(f, false); } });
 
   // arrastar cartões com o mouse
   const arrasto = { fim: 0 };
@@ -2009,7 +2108,7 @@
     } catch (e) { /* sem tempo real: a atualização a cada 30 segundos continua */ }
   }
   setInterval(() => { if (recargaPendente && podeRecarregar()) { recargaPendente = false; recarregar(true); } }, 3000);
-  window.addEventListener('hashchange', () => { if (rota() === 'distribuir' && pode('distribuir')) carregarFila().then(render); });
+  window.addEventListener('hashchange', () => { if (rota() === 'distribuir' && pode('distribuir')) carregarFila().then(() => { if (rota() === 'distribuir' && !S.modal && !document.activeElement.matches('input,textarea,select')) render(); }); });
   window.addEventListener('hashchange', () => { if (rota() === 'pontos' && S.carregado) carregarTabela().then(render); });
   window.addEventListener('hashchange', () => { S.menu = false; if (rota() !== 'funil') S.sel = null; render(); window.scrollTo(0, 0); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel) recarregar(true); });

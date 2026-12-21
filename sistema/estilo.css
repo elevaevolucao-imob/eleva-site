@@ -301,3 +301,13 @@ table.t tr.clica:hover td,table.t tr.clica:hover th{background:var(--soft2)}
 .cf-perg{border-top:1px solid #B9C6EA;padding-top:3.4cqw;font-size:max(15px,4.5cqw);line-height:1.35}
 .cf-perg b{display:block;font-size:max(13px,3.5cqw);margin-bottom:4px;color:#1F3A8A}
 .cf-leg a{text-decoration:underline}
+
+/* Distribuir contatos */
+.barra-envio{display:block;height:8px;border-radius:4px;background:var(--card);overflow:hidden}
+.barra-envio i{display:block;height:100%;background:var(--accent);transition:width .3s}
+#d-solte.sobre{outline:2px dashed var(--accent);outline-offset:-6px;background:var(--tint)}
+
+/* Tudo que dá para clicar mostra a mãozinha; bloqueado mostra o sinal de proibido */
+a[href],button,summary,select,label.btn,label:has(>input[type=checkbox]),label:has(>input[type=radio]),label:has(>input[type=file]),[data-a],[role=button],[role=switch],[role=radio],[role=checkbox],[role=tab],
+input[type=checkbox],input[type=radio],input[type=file],input[type=range],input[type=submit],input[type=button],input[type=color],input[type=date],input[type=time],input[type=datetime-local]{cursor:pointer}
+button:disabled,select:disabled,input:disabled,[aria-disabled=true]{cursor:not-allowed}

@@ -515,3 +515,174 @@ def test_cafe_fica_logo_abaixo_do_inicio(navegador, servidor, eu):
     itens = pg.locator("#menu-lateral nav a").evaluate_all("(l) => l.map((a) => a.getAttribute('href'))")
     assert itens[1] == "#/cafe" and itens.count("#/cafe") == 1
     ctx.close()
+
+
+# ---------- Distribuir contatos: a planilha entra, fica guardada e nunca some ----------
+# banco de mentira que guarda de verdade a fila de leads; __falha e __demora simulam a internet
+VIVO=FALSO.replace("function consulta(tabela) {","""function fila() {
+    let f = [], modo = 'sel', dado = null, lim = 1e9;
+    const api = { select() { return api; }, order() { return api; }, limit(n) { lim = n; return api; },
+      eq(k, v) { f.push((r) => r[k] === v); return api; }, gt(k, v) { f.push((r) => r[k] > v); return api; }, in(k, v) { f.push((r) => v.includes(r[k])); return api; },
+      insert(x) { modo = 'ins'; dado = [].concat(x); return api; }, delete() { modo = 'del'; return api; }, update(x) { modo = 'upd'; dado = x; return api; },
+      then(a, b) { return new Promise((ok) => setTimeout(ok, window.__demora || 0)).then(() => {
+        if (window.__falha && window.__falha(modo, dado)) return { data: null, error: window.__falha(modo, dado) };
+        const T = DB.leads_fila;
+        if (modo === 'ins') { const novos = dado.filter((d) => !T.some((r) => r.telefone && r.telefone === d.telefone)).map((d) => Object.assign({ id: (DB.seq = (DB.seq || 100) + 1) }, d)); T.push(...novos); return { data: novos, error: null }; }
+        const alvo = T.filter((r) => f.every((g) => g(r)));
+        if (modo === 'del') { DB.leads_fila = T.filter((r) => !alvo.includes(r)); return { data: [], error: null }; }
+        if (modo === 'upd') { alvo.forEach((r) => Object.assign(r, dado)); return { data: alvo, error: null }; }
+        return { data: alvo.slice(0, lim).map((r) => Object.assign({}, r)), error: null }; }).then(a, b); } };
+    return api;
+  }
+  function consulta(tabela) { if (tabela === 'leads_fila') return fila();""")
+
+
+def _lead(i):
+    return {"id": i, "nome": f"Lead {i}", "telefone": f"8299999{i:04d}", "destino": "banco", "status": "aguardando"}
+
+
+def _csv(ids, cab="nome;telefone\n"):
+    return {"name": "lista.csv", "mimeType": "text/csv", "buffer": (cab + "\n".join(f"Lead {i};8299999{i:04d}" for i in ids)).encode()}
+
+
+def _distribuir(navegador, servidor, banco, extra="", ctx=None, eu=MESTRE):
+    db = _db(eu)
+    db["leads_fila"] = banco
+    db["clientes"] = []
+    ctx = ctx or navegador.new_context()
+    pg = ctx.new_page()
+    pg.erros = []
+    pg.on("pageerror", lambda e: pg.erros.append(str(e)))
+    pg.add_init_script("window.__DB = " + json.dumps(db) + ";" + extra)
+    pg.route("**/sistema/supabase.js*", lambda r: r.fulfill(status=200, content_type="text/javascript", body=VIVO))
+    pg.goto(f"{servidor}/sistema/index.html#/distribuir")
+    pg.wait_for_selector("#d-solte")
+    return ctx, pg
+
+
+def _guardados(pg):
+    return pg.evaluate("window.__DB.leads_fila.map((r) => r.nome)")
+
+
+def _carregar(pg, arquivo, trocar=False):
+    with pg.expect_file_chooser() as fc:
+        pg.click("[data-a='escolherPlanilha'][data-k='trocar']" if trocar else "[data-a='escolherPlanilha']:not([data-k])")
+    fc.value.set_files(arquivo)
+
+
+def test_planilha_entra_no_banco_e_diz_o_total(navegador, servidor):
+    ctx, pg = _distribuir(navegador, servidor, [_lead(1)])
+    pg.wait_for_timeout(200)
+    _carregar(pg, _csv(range(1, 601)))
+    pg.wait_for_selector("text=599 contato(s) novos guardados")
+    assert len(_guardados(pg)) == 600 and pg.locator("text=1 já estavam na lista").count() == 1
+    assert pg.evaluate("localStorage.getItem('eleva-envio')") is None and pg.erros == []
+    ctx.close()
+
+
+def test_planilha_escolhida_enquanto_a_tela_ainda_busca(navegador, servidor):
+    ctx, pg = _distribuir(navegador, servidor, [], "window.__demora = 1200;")
+    with pg.expect_file_chooser() as fc:
+        pg.click("[data-a='escolherPlanilha']")
+    pg.wait_for_timeout(1800)   # a tela é redesenhada com a janela de arquivo aberta
+    fc.value.set_files(_csv(range(1, 4)))
+    pg.wait_for_selector("text=3 contato(s) novos guardados", timeout=15000)
+    ctx.close()
+
+
+def test_substituir_pela_mesma_lista_nao_apaga(navegador, servidor):
+    ctx, pg = _distribuir(navegador, servidor, [_lead(i) for i in range(1, 6)])
+    pg.wait_for_selector("[data-k='trocar']")
+    _carregar(pg, _csv([2, 3, 4, 5, 6]), trocar=True)
+    pg.wait_for_selector("text=Substituir a lista do banco?")
+    assert len(_guardados(pg)) == 5, "mexeu antes de confirmar"
+    pg.click("[data-a='confirmarTroca']")
+    pg.wait_for_selector("text=Lista substituída")
+    assert sorted(_guardados(pg)) == [f"Lead {i}" for i in range(2, 7)]
+    ctx.close()
+
+
+def test_substituir_com_arquivo_ruim_nao_contamina_a_proxima_carga(navegador, servidor):
+    ctx, pg = _distribuir(navegador, servidor, [_lead(i) for i in range(1, 6)])
+    pg.wait_for_selector("[data-k='trocar']")
+    _carregar(pg, {"name": "x.csv", "mimeType": "text/csv", "buffer": b"\n"}, trocar=True)
+    pg.wait_for_selector("#d-envio .erro")
+    _carregar(pg, _csv([50]))
+    pg.wait_for_selector("text=1 contato(s) novos guardados")
+    assert len(_guardados(pg)) == 6
+    ctx.close()
+
+
+def test_troca_que_falha_no_meio_nao_perde_a_lista_antiga(navegador, servidor):
+    ctx, pg = _distribuir(navegador, servidor, [_lead(1), _lead(2)])
+    pg.wait_for_selector("[data-k='trocar']")
+    pg.evaluate("window.__falha = (m) => (m === 'ins' ? { message: 'Failed to fetch' } : null)")
+    _carregar(pg, _csv([7, 8]), trocar=True)
+    pg.click("[data-a='confirmarTroca']")
+    pg.wait_for_selector("text=O envio parou em 0 de 2", timeout=15000)
+    assert _guardados(pg) == ["Lead 1", "Lead 2"]
+    pg.evaluate("window.__falha = null")
+    pg.click("[data-a='continuarEnvio']")
+    pg.wait_for_selector("text=Lista substituída")
+    assert _guardados(pg) == ["Lead 7", "Lead 8"]
+    ctx.close()
+
+
+def test_fechar_no_meio_continua_ao_abrir_de_novo(navegador, servidor):
+    ctx, pg = _distribuir(navegador, servidor, [], "window.__falha = (m) => (m === 'ins' ? { message: 'Failed to fetch' } : null);")
+    pg.wait_for_timeout(200)
+    _carregar(pg, _csv(range(1, 11)))
+    pg.wait_for_selector("text=O envio parou", timeout=15000)
+    pg.close()
+    ctx, pg = _distribuir(navegador, servidor, [], ctx=ctx)
+    pg.wait_for_selector("text=10 contato(s) novos guardados")
+    assert len(_guardados(pg)) == 10
+    ctx.close()
+
+
+def test_erro_de_conexao_nao_aparece_como_banco_vazio(navegador, servidor):
+    ctx, pg = _distribuir(navegador, servidor, [_lead(1)], "window.__falha = () => ({ message: 'Failed to fetch' });")
+    pg.wait_for_selector("text=Eles continuam guardados no servidor", timeout=15000)
+    assert pg.locator("text=está vazio").count() == 0 and pg.locator("#d-intel .pulsa").count() == 0, "a logo ficou piscando"
+    pg.evaluate("window.__falha = null")
+    pg.click("[data-a='buscarFila']")
+    pg.wait_for_selector("text=Guardados no banco: 1")
+    ctx.close()
+
+
+def test_linha_invalida_nao_derruba_a_planilha(navegador, servidor):
+    ctx, pg = _distribuir(navegador, servidor, [], "window.__falha = (m, d) => (m === 'ins' && d.some((x) => x.nome === 'Lead 3') ? { code: '22008', message: 'x' } : null);")
+    pg.wait_for_timeout(200)
+    _carregar(pg, {"name": "l.csv", "mimeType": "text/csv", "buffer": ("Lista de dezembro\n\nNome completo;Número;Data\nAna;82988880001;31/02/2026\nLead 3;82988880003;01/12/2026\nBia;82988880004;02/12/2026").encode()})
+    pg.wait_for_selector("text=1 linha(s) com dados inválidos")
+    assert _guardados(pg) == ["Ana", "Bia"]
+    assert pg.evaluate("window.__DB.leads_fila.map((r) => r.data_contato)") == [None, "2026-12-02"]
+    ctx.close()
+
+
+def test_colar_contatos_sobrevive_e_esvaziar_pede_confirmacao(navegador, servidor):
+    ctx, pg = _distribuir(navegador, servidor, [_lead(1)])
+    pg.wait_for_selector("[data-a='esvaziarBanco']")
+    pg.click("#d-solte summary")
+    pg.fill("#d-emp", "Ilha de Safira")
+    pg.fill("#d-lista", "Caio; 82 97777-0001")
+    pg.locator("[data-ch='sdDestino']").select_option("__dia")   # redesenha a tela
+    assert pg.input_value("#d-lista") == "Caio; 82 97777-0001"
+    pg.click("[data-a='addColados']")
+    pg.wait_for_selector("text=1 contato(s) novos guardados")
+    assert pg.evaluate("window.__DB.leads_fila[1].empreendimento") == "Ilha de Safira"
+    pg.click("[data-a='esvaziarBanco']")
+    pg.fill("#es-conf", "sim")
+    pg.click("form[data-sub='esvaziar'] button[type='submit']")
+    pg.wait_for_timeout(200)
+    assert len(_guardados(pg)) == 2
+    ctx.close()
+
+
+@pytest.mark.parametrize("rota", ["#/painel", "#/funil", "#/distribuir", "#/agenda", "#/pontos", "#/equipe", "#/config", "#/cafe", "#/analises", "#/tarefas"])
+def test_tudo_que_e_clicavel_mostra_a_maozinha(navegador, servidor, rota):
+    ctx, pg, _ = _abrir(navegador, servidor, MESTRE, rota)
+    ruins = pg.evaluate("""() => Array.from(document.querySelectorAll('a[href],button:not(:disabled),select,summary,[data-a],[role=switch],input[type=checkbox],input[type=radio],label.btn'))
+        .filter((e) => e.offsetParent && e.getAttribute('aria-disabled') !== 'true' && getComputedStyle(e).cursor !== 'pointer').map((e) => e.outerHTML.slice(0, 100))""")
+    assert ruins == []
+    ctx.close()

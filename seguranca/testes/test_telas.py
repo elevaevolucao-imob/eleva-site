@@ -167,7 +167,7 @@ def _funil(navegador, servidor, eu, etapas, notas, etapa_atual, nome="MARIA da S
     return ctx, pg, erros
 
 
-TRES = [("Novo", 0, "novo"), ("1ª tentativa", 1, "normal"), ("2ª tentativa", 2, "normal"), ("3ª tentativa", 3, "normal"),
+TRES = [("Novo", 0, "novo"), ("Em tentativa", 1, "normal"), ("2ª tentativa", 2, "normal"), ("3ª tentativa", 3, "normal"),
         ("Em conversa", 4, "normal"), ("Encerrado", 99, "encerrado")]
 
 
@@ -204,6 +204,36 @@ def test_segunda_tentativa_avisa_para_mudar_de_etapa(navegador, servidor):
     assert pg.evaluate("window.__gravacoes.filter((g) => g[0] === 'update' && g[1] === 'clientes').pop()[2].etapa_id") == 3
     assert pg.locator("text=Mude o cliente de etapa").count() == 0
     assert erros == []
+    ctx.close()
+
+
+def test_encerrar_antes_das_tentativas_pede_motivo(navegador, servidor):
+    ctx, pg, erros = _funil(navegador, servidor, CORRETOR, TRES, 1, 2)
+    ups = lambda: pg.evaluate("window.__gravacoes.filter((g) => g[0] === 'update' && g[1] === 'clientes').map((g) => g[2])")
+    pg.click("aside.painel button:text-is('Encerrar')")
+    pg.wait_for_selector("text=Ainda por fazer: 2 tentativas por WhatsApp e 1 ligação")
+    pg.select_option("#en-mot", "Outro motivo")
+    pg.click("form[data-sub='encerrar'] button[type='submit']")
+    pg.wait_for_timeout(200)
+    assert ups() == [], "encerrou sem explicar"
+    pg.select_option("#en-mot", "Cliente desistiu")
+    pg.fill("#en-det", "Vai esperar <b>2028</b>")
+    pg.click("form[data-sub='encerrar'] button[type='submit']")
+    pg.wait_for_timeout(300)
+    assert ups()[-1]["etapa_id"] == 6 and ups()[-1]["encerrado_motivo"] == "Cliente desistiu: Vai esperar <b>2028</b>"
+    assert pg.locator("aside.painel .aviso >> text=Motivo do encerramento: Cliente desistiu").count() == 1
+    assert pg.locator("aside.painel .aviso b").count() == 0
+    assert erros == []
+    ctx.close()
+
+
+def test_encerrar_pela_lista_e_cancelar_nao_muda_nada(navegador, servidor):
+    ctx, pg, erros = _funil(navegador, servidor, CORRETOR, TRES, 0, 1)
+    pg.select_option("#p-etapa", "6")
+    pg.wait_for_selector("form[data-sub='encerrar']")
+    pg.click("form[data-sub='encerrar'] [data-a='fecharModal']")
+    assert pg.input_value("#p-etapa") == "1"
+    assert pg.evaluate("window.__gravacoes.filter((g) => g[0] === 'update' && g[1] === 'clientes').length") == 0
     ctx.close()
 
 

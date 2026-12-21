@@ -189,10 +189,26 @@ class TestCorretor:
             s.cur.execute("update public.clientes set criado_em = '2020-01-01', criado_por = %s where id = %s", (ids["leo"], ids["cliente_bruno"]))
             assert s.um("select criado_em from public.clientes where id = %s", (ids["cliente_bruno"],)) == antes
 
+    def test_encerra_sem_tentativas_so_com_motivo(self, como, ids):
+        enc = "etapa_id = (select id from public.etapas where tipo = 'encerrado' limit 1)"
+        cid = (ids["cliente_bruno"],)
+        with como("bruno") as s:
+            assert "motivo" in s.erro(f"update public.clientes set {enc}, encerrado_motivo = '   ' where id = %s", cid)
+            assert s.linhas(f"update public.clientes set {enc}, encerrado_motivo = 'Cliente desistiu' where id = %s", cid) == 1
+            s.cur.execute("update public.clientes set encerrado_motivo = 'outra coisa' where id = %s", cid)
+            assert s.um("select encerrado_motivo from public.clientes where id = %s", cid) == "Cliente desistiu"
+            s.cur.execute("update public.clientes set etapa_id = (select id from public.etapas where tipo = 'novo' limit 1) where id = %s", cid)
+            assert s.um("select encerrado_motivo from public.clientes where id = %s", cid) is None
+
+    def test_primeira_etapa_se_chama_em_tentativa(self, como):
+        with como("bruno") as s:
+            nomes = [r[0] for r in s.todos("select nome from public.etapas")]
+        assert "Em tentativa" in nomes and "1ª tentativa" not in nomes
+
     def test_nao_encerra_sem_tentar_whatsapp_e_ligacao(self, como, ids):
         with como("bruno") as s:
             msg = s.erro("update public.clientes set etapa_id = (select id from public.etapas where tipo = 'encerrado' limit 1) where id = %s", (ids["cliente_bruno"],))
-        assert "falta tentar" in msg
+        assert "informe o motivo" in msg
 
     @pytest.mark.parametrize("campo", ["papel = 'gestor'", "mestre = true", "ativo = true", "permissoes = array['acessos']", "limite_dia = 500"])
     def test_nao_se_promove(self, como, ids, campo):

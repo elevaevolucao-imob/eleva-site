@@ -597,7 +597,7 @@
     const ant = [addDias(iv[0], -dias), addDias(iv[0], -1)];
     const eDoc = S.etapas.find((e) => /document/i.test(e.nome)); const eVis = S.etapas.find((e) => /visita/i.test(e.nome) && /agend/i.test(e.nome)) || S.etapas.find((e) => /visita/i.test(e.nome));
     const alvo = (t) => { const k = t.lastIndexOf(' para '); return k >= 0 ? t.slice(k + 6).replace(/\.$/, '').trim() : ''; };
-    const movsPara = (e) => (e ? (S.movs || []).filter((m) => alvo(m.texto) === e.nome) : []);
+    const movsPara = (e) => (e ? (S.movs || []).filter((m) => alvo(m.texto) === e.nome || (numTent(e) && numNome(alvo(m.texto)) === numTent(e))) : []);
     const dDe = (iso) => isoDe(new Date(iso));
     const contarMov = (lista, a, b) => new Set(lista.filter((m) => { const d = dDe(m.criado_em); return d >= a && d <= b; }).map((m) => m.cliente_id)).size;
     const somaReg = (a, b) => S.registros.filter((r) => r.dia >= a && r.dia <= b).reduce((t, r) => t + (r.ligacoes || 0) + (r.whatsapp || 0) + (r.instagram || 0), 0);
@@ -675,7 +675,9 @@
     documentos: 'Olá, {nome}! Tudo bem? Para seguir com a sua análise de crédito, ainda faltam alguns documentos. Consegue me enviar hoje?',
     visita: 'Olá, {nome}! Passando para confirmar a nossa visita. Qual horário fica melhor para você?'
   };
-  const numTent = (e) => { const m = e && e.tipo === 'normal' && /^\s*([1-5])\s*[ªºa]?\s*tentativa/i.exec(e.nome || ''); return m ? +m[1] : 0; };
+  // "Em tentativa" é a primeira; "2ª tentativa", "3ª tentativa"... são as seguintes
+  const numNome = (t) => { const m = /^\s*([1-5])\s*[ªºa]?\s*tentativa/i.exec(t || ''); return m ? +m[1] : /^\s*em tentativa/i.test(t || '') ? 1 : 0; };
+  const numTent = (e) => (e && e.tipo === 'normal' ? numNome(e.nome) : 0);
   const etapaTent = (n) => etapasOrd().find((e) => numTent(e) === n) || null;
   const maxTent = () => Math.max(3, ...S.etapas.map(numTent));
   const faltamEtapasTent = () => [1, 2, 3].filter((n) => !etapaTent(n));
@@ -726,6 +728,23 @@
       tiposMsg().map((k) => '<label class="campo">' + nomeMsg(k) + '<textarea class="inp" id="mp-' + k + '" rows="3" maxlength="1500" required style="height:auto;padding:10px 12px;line-height:1.5;resize:vertical">' + esc(textoMsg(k)) + '</textarea></label>').join('') +
       '<div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn pri">Salvar textos</button></div></form>';
   }
+  // O que ainda falta da sequência ('' quando já tentou tudo e pode encerrar sem explicar)
+  function faltaTentar(c) {
+    const n = Math.max(0, maxTent() - nTent(c)); const p = [];
+    if (n) p.push(n + (n === 1 ? ' tentativa' : ' tentativas') + ' por WhatsApp');
+    if (!c.tentou_ligacao) p.push('1 ligação');
+    return p.join(' e ');
+  }
+  const MOTIVOS_ENC = ['Cliente desistiu', 'Comprou em outro lugar', 'Sem condições de compra agora', 'Pediu para não receber contato', 'Número errado ou não existe', 'Contato repetido', 'Outro motivo'];
+  const encTxt = (m) => (m === 'Outro motivo' ? 'Qual foi o motivo?' : 'Detalhes (opcional)');
+  function janelaEncerrar() {
+    return () => { const w = S.enc || {}; const c = S.clientes.find((x) => x.id === w.cid); if (!c) return '';
+      return '<form class="janela" role="dialog" aria-label="Encerrar cliente" data-sub="encerrar"><h2>Encerrar ' + esc(c.nome) + '</h2><div class="aviso info">Ainda por fazer: ' + faltaTentar(c) + '. Para encerrar agora, informe o motivo.</div>' +
+        '<label class="campo">Motivo<select class="inp" id="en-mot" data-ch="encMudou" required><option value="">Selecione o motivo</option>' + MOTIVOS_ENC.map((m) => '<option' + (m === w.motivo ? ' selected' : '') + '>' + m + '</option>').join('') + '</select></label>' +
+        '<label class="campo"><span id="en-det-txt">' + esc(encTxt(w.motivo)) + '</span><textarea class="inp" id="en-det" data-in="encMudou" rows="3" maxlength="400" style="height:auto;padding:10px 12px;line-height:1.5;resize:vertical">' + esc(w.det) + '</textarea></label>' +
+        '<div class="small muted">O motivo fica no histórico do cliente.</div><div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn pri">Encerrar cliente</button></div></form>'; };
+  }
+  function encMudou() { if (!S.enc) return; S.enc.motivo = val('en-mot'); S.enc.det = val('en-det'); const t = document.getElementById('en-det-txt'); if (t) t.textContent = encTxt(S.enc.motivo); }
   function painelCliente() {
     const c = S.clientes.find((x) => x.id === S.sel); if (!c) return '';
     const e = etapa(c.etapa_id) || { nome: '—', cor: '#8791A5', tipo: 'normal' };
@@ -733,7 +752,6 @@
     const prox = ord.slice(i + 1).find((x) => x.tipo === 'normal' || x.tipo === 'concluido');
     const ant = ord.slice(0, Math.max(0, i)).reverse().find((x) => x.tipo !== 'encerrado');
     const enc = etapaTipo('encerrado');
-    const podeEnc = c.tentou_whatsapp && c.tentou_ligacao;
     const fone = fone55(c.telefone);
     const notas = S.notas[c.id];
     const etqs = Object.keys(TAGC).concat((c.etiquetas || []).filter((t) => !TAGC[t]));
@@ -749,8 +767,9 @@
       (prox && aberto(c) ? '<button type="button" class="btn pri" data-a="mover" data-eid="' + prox.id + '">Mover para ' + esc(prox.nome) + '</button>' : '') +
       '<label class="campo"><span class="small muted" style="font-weight:400">Ou escolha a etapa</span><select class="inp" id="p-etapa" data-ch="moverPara">' + ord.map((x) => '<option value="' + x.id + '"' + (x.id === c.etapa_id ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('') + '</select></label>' +
       '<div class="linha" style="gap:8px">' + (ant ? '<button type="button" class="btn cresce" data-a="mover" data-eid="' + ant.id + '">' + (e.tipo === 'encerrado' || e.tipo === 'concluido' ? 'Reabrir' : 'Voltar etapa') + '</button>' : '') +
-      (enc && e.tipo !== 'encerrado' ? '<button type="button" class="btn cresce perigo" data-a="mover" data-eid="' + enc.id + '" aria-disabled="' + !podeEnc + '" title="' + (podeEnc ? 'Encerrar este contato' : 'Só libera depois de tentar WhatsApp e ligação') + '">' + (podeEnc ? 'Encerrar' : 'Encerrar (bloqueado)') + '</button>' : '') + '</div>' +
-      (!podeEnc && e.tipo !== 'encerrado' ? '<div class="small muted">Encerrar só libera depois da tentativa por WhatsApp e da tentativa por ligação.</div>' : '') + '</div>' +
+      (enc && e.tipo !== 'encerrado' ? '<button type="button" class="btn cresce perigo" data-a="mover" data-eid="' + enc.id + '">Encerrar</button>' : '') + '</div>' +
+      (faltaTentar(c) && e.tipo !== 'encerrado' && e.tipo !== 'concluido' ? '<div class="small muted">Por fazer: ' + faltaTentar(c) + '. Para encerrar agora, o sistema pede o motivo.</div>' : '') +
+      (e.tipo === 'encerrado' && c.encerrado_motivo ? '<div class="aviso info">Motivo do encerramento: ' + esc(c.encerrado_motivo) + '</div>' : '') + '</div>' +
       '<div style="display:flex;flex-direction:column;gap:8px"><div class="rotulo">Próximo retorno</div><div class="linha" style="gap:8px"><input class="inp" type="date" id="p-ret" data-ch="retorno" value="' + (c.retorno_em || '') + '" style="flex:1 1 160px">' + (c.retorno_em ? '<button type="button" class="btn peq" data-a="adiar">Adiar 1 dia</button><button type="button" class="btn peq" data-a="semRetorno">Sem retorno</button>' : '') + '</div></div>' +
       '<div style="display:flex;flex-direction:column;gap:8px"><div class="rotulo">Etiquetas</div><div class="linha" style="gap:6px">' + etqs.map((t) => { const on = (c.etiquetas || []).indexOf(t) >= 0; return '<button type="button" class="btn peq" aria-pressed="' + on + '" data-a="etiqueta" data-t="' + esc(t) + '" style="border-radius:18px;' + (on ? 'background:' + tagCor(t)[0] + ';color:' + tagCor(t)[1] + ';border-color:' + tagCor(t)[1] : '') + '">' + (on ? '✓ ' : '') + esc(t) + '</button>'; }).join('') + '</div>' +
       '<form class="linha" style="gap:6px" data-sub="novaEtiqueta"><label class="sr" for="n-etq">Nova etiqueta</label><input class="inp" id="n-etq" maxlength="24" placeholder="Criar etiqueta" style="flex:1 1 140px"><button class="btn peq" type="submit">Criar</button></form><div class="small muted">Toque em quantas etiquetas quiser. Todas aparecem no cartão.</div></div>' +
@@ -773,18 +792,18 @@
     if (textoNota) await nota(id, textoNota, true);
     return r.data;
   }
-  async function moverCliente(id, eid) {
+  async function moverCliente(id, eid, motivo) {
     const c = S.clientes.find((x) => x.id === id); const e = etapa(eid);
     if (!c || !e || c.etapa_id === eid) return;
-    if (e.tipo === 'encerrado' && !(c.tentou_whatsapp && c.tentou_ligacao)) {
-      const falta = [c.tentou_whatsapp ? '' : 'WhatsApp', c.tentou_ligacao ? '' : 'ligação'].filter(Boolean).join(' e ');
-      S.bloqueio = c.nome + ': para encerrar, falta a tentativa por ' + falta + '.'; render(); return;
-    }
+    if (e.tipo === 'encerrado' && faltaTentar(c) && !motivo) { S.enc = { cid: id, eid, motivo: '', det: '' }; S.modal = janelaEncerrar(); render(); return; }
     const de = etapa(c.etapa_id);
     try {
-      await atualizarCliente(id, { etapa_id: eid, retorno_em: e.prazo_dias == null ? null : addDias(hoje(), e.prazo_dias) }, 'Etapa: ' + (de ? de.nome : '—') + ' para ' + e.nome + '.');
-      S.bloqueio = ''; render();
-    } catch (er) { toast(msgErro(er), true); render(); }
+      const campos = { etapa_id: eid, retorno_em: e.prazo_dias == null ? null : addDias(hoje(), e.prazo_dias) };
+      if (motivo) campos.encerrado_motivo = motivo;
+      await atualizarCliente(id, campos, 'Etapa: ' + (de ? de.nome : '—') + ' para ' + e.nome + '.');
+      if (motivo) await nota(id, 'Encerrado antes das tentativas. Motivo: ' + motivo, true);
+      S.bloqueio = ''; render(); return true;
+    } catch (er) { toast(/encerrado_motivo/i.test(String(er && er.message)) ? 'Falta atualizar o banco de dados para encerrar com motivo.' : msgErro(er), true); render(); return false; }
   }
 
   // ---------- TAREFAS ----------
@@ -1515,7 +1534,7 @@
       try {
         const meio = etapasOrd().filter((e) => e.tipo === 'normal');
         for (const n of faltamEtapasTent()) {
-          const nova = ok(await sb.from('etapas').insert({ nome: n + 'ª tentativa', cor: CORES[n], ordem: 89, prazo_dias: 1, tipo: 'normal' }).select().single());
+          const nova = ok(await sb.from('etapas').insert({ nome: n === 1 ? 'Em tentativa' : n + 'ª tentativa', cor: CORES[n], ordem: 89, prazo_dias: 1, tipo: 'normal' }).select().single());
           meio.splice(n === 1 ? 0 : meio.findIndex((e) => numTent(e) === n - 1) + 1, 0, nova); S.etapas.push(nova);
         }
         for (let i = 0; i < meio.length; i++) if (meio[i].ordem !== i + 1) { ok(await sb.from('etapas').update({ ordem: i + 1 }).eq('id', meio[i].id)); meio[i].ordem = i + 1; }
@@ -1631,6 +1650,7 @@
     ajMudou: () => ajMudou(),
     waTipo: (el) => { const c = S.clientes.find((x) => x.id === (S.wa || {}).cid); if (!c) return; S.wa.tipo = el.value; S.wa.txt = montarMsg(el.value, c); render(); },
     ajTipo: (el) => { const p = document.getElementById('aj-pts'); if (p) p.value = TPT[el.value] ? ptsDe(el.value) : ''; ajMudou(); },
+    encMudou: () => encMudou(),
     tabPer: async (el) => { S.tabPer = el.value; await carregarTabela(); render(); },
     per: async (el) => { S.f.per = el.value; render(); await carregarRanking(); render(); },
     anPer: (el) => { S.f.anPer = el.value; render(); },
@@ -1706,6 +1726,7 @@
     prazoEtapa: async (el) => { const v = el.value === '' ? null : Math.max(0, Math.min(60, parseInt(el.value, 10) || 0)); try { ok(await sb.from('etapas').update({ prazo_dias: v }).eq('id', +el.dataset.id)); etapa(+el.dataset.id).prazo_dias = v; } catch (e) { toast(msgErro(e), true); } }
   };
   const IN = {
+    encMudou: () => encMudou(),
     waTxt: (el) => { if (!S.wa) return; S.wa.txt = el.value; const l = document.getElementById('wa-link'); if (l) l.href = linkWa(); },
     ajMudou: () => ajMudou(),
     bancoBusca: (el) => { S.bancoBusca = el.value; S.bancoPag = 1; clearTimeout(intelTimer); intelTimer = setTimeout(async () => { await carregarBanco(); render(); const i = document.querySelector('[data-in=bancoBusca]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 300); },
@@ -1787,6 +1808,13 @@
       if (tipo === 'outro' && !det) { toast('Escreva qual foi o motivo.', true); return; }
       const v = tirar ? -n : n;
       try { const r = ok(await sb.from('pontos').insert({ corretor_id: cor, tipo, pontos: v, descricao: det || null, status: 'aprovado' }).select().single()); S.pontos.unshift(r); S.aj = { cor }; await carregarRanking(); render(); toast((v > 0 ? '+' : '') + v + (n === 1 ? ' ponto' : ' pontos') + ' para ' + nomeDe(cor) + '.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    encerrar: async () => {
+      encMudou(); const w = S.enc || {}; const det = String(w.det || '').trim();
+      if (MOTIVOS_ENC.indexOf(w.motivo) < 0) { toast('Escolha o motivo.', true); return; }
+      if (w.motivo === 'Outro motivo' && det.length < 5) { toast('Escreva qual foi o motivo.', true); return; }
+      const txt = w.motivo === 'Outro motivo' ? det : w.motivo + (det ? ': ' + det : '');
+      S.modal = null; if (await moverCliente(w.cid, w.eid, txt)) { S.enc = null; toast('Cliente encerrado.'); } else { S.modal = janelaEncerrar(); render(); }
     },
     salvarMsgs: async () => {
       const linhas = tiposMsg().map((k) => ({ id: k, texto: val('mp-' + k).trim() }));

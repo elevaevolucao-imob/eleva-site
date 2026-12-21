@@ -95,11 +95,13 @@ create table if not exists public.analises (
   atualizado_em timestamptz not null default now()
 );
 
+-- A etapa "1ª tentativa" passou a se chamar "Em tentativa"
+update public.etapas set nome = 'Em tentativa' where tipo = 'normal' and nome ~* '^\s*1\s*[ªºa]?\s*tentativa\s*$';
 -- Etapas iniciais (só se ainda não houver nenhuma)
 insert into public.etapas (nome, cor, ordem, prazo_dias, tipo)
 select * from (values
   ('Novo', '#8791A5', 0, 0, 'novo'),
-  ('1ª tentativa', '#4A86C5', 1, 1, 'normal'),
+  ('Em tentativa', '#4A86C5', 1, 1, 'normal'),
   ('Em conversa', '#2FA39A', 2, 1, 'normal'),
   ('Documentação enviada', '#D9A32B', 3, 3, 'normal'),
   ('Aprovado', '#6AAE3F', 4, 1, 'normal'),
@@ -148,17 +150,20 @@ language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.perfis where id = auth.uid() and ativo and papel = 'gestor' and (mestre or p = any(permissoes)));
 $$;
 
--- Regra do funil: só encerra depois de tentar WhatsApp e ligação
+-- Regra do funil: encerra depois de tentar WhatsApp e ligação, ou antes disso com o motivo escrito
+alter table public.clientes add column if not exists encerrado_motivo text check (length(encerrado_motivo) <= 500);
 create or replace function public.checar_encerramento() returns trigger
-language plpgsql set search_path = public as $$
+language plpgsql set search_path = public, pg_temp as $$
 begin
-  if new.etapa_id is distinct from old.etapa_id
-     and exists (select 1 from public.etapas where id = new.etapa_id and tipo = 'encerrado')
-     and not (new.tentou_whatsapp and new.tentou_ligacao) then
-    raise exception 'Para encerrar, falta tentar WhatsApp e ligação.';
-  end if;
   if new.etapa_id is distinct from old.etapa_id then
     new.etapa_desde := now();
+    if not exists (select 1 from public.etapas where id = new.etapa_id and tipo = 'encerrado') then
+      new.encerrado_motivo := null;  -- reabriu ou andou no funil: o motivo antigo fica só no histórico
+    elsif not (new.tentou_whatsapp and new.tentou_ligacao) and length(trim(coalesce(new.encerrado_motivo, ''))) < 5 then
+      raise exception 'Para encerrar sem tentar WhatsApp e ligação, informe o motivo.';
+    end if;
+  else
+    new.encerrado_motivo := old.encerrado_motivo;  -- depois de encerrado, ninguém reescreve o motivo
   end if;
   return new;
 end $$;
@@ -769,7 +774,7 @@ begin
     delete from auth.users where id in (select id from public.perfis where not mestre);
     delete from public.etapas where true;
     insert into public.etapas (nome, cor, ordem, prazo_dias, tipo) values
-      ('Novo', '#8791A5', 0, 0, 'novo'), ('1ª tentativa', '#4A86C5', 1, 1, 'normal'), ('Em conversa', '#2FA39A', 2, 1, 'normal'),
+      ('Novo', '#8791A5', 0, 0, 'novo'), ('Em tentativa', '#4A86C5', 1, 1, 'normal'), ('Em conversa', '#2FA39A', 2, 1, 'normal'),
       ('Documentação enviada', '#D9A32B', 3, 3, 'normal'), ('Aprovado', '#6AAE3F', 4, 1, 'normal'), ('Visita agendada', '#E27A3B', 5, 0, 'normal'),
       ('Concluído', '#1F8A52', 90, null, 'concluido'), ('Encerrado', '#C0574B', 99, null, 'encerrado');
     update public.config_eleva set meta_docs_semana = 12, meta_visitas_semana = 4, max_puxar_dia = 10 where id = 1;

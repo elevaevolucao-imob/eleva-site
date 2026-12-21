@@ -124,4 +124,18 @@ jobs:
               - sistema/ler-planilha.js
               - imoveis
       - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
-        with: { category: "/linguagem:${{ matrix.linguagem }}" }
+        with: { category: "/linguagem:${{ matrix.linguagem }}", output: codeql-saida }
+      - name: Resumo dos achados (para ler sem abrir a aba Security)
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import glob, json
+          n = 0
+          for f in glob.glob("codeql-saida/*.sarif"):
+              for run in json.load(open(f))["runs"]:
+                  for r in run.get("results", []):
+                      loc = r["locations"][0]["physicalLocation"]
+                      print(f"ACHADO CodeQL | {r['ruleId']} | {loc['artifactLocation']['uri']}:{loc.get('region', {}).get('startLine')} | {r['message']['text'][:160]}")
+                      n += 1
+          print(f"CodeQL: {n} achado(s)")
+          EOF

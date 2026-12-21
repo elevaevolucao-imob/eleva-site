@@ -198,6 +198,8 @@
     await carregarBanco();
     if (pode('distribuir') && rota() === 'distribuir') await carregarFila();
     try { const rp = await sb.from('pontos').select('*').gte('criado_em', desde).order('criado_em', { ascending: false }).limit(3000); S.pontos = rp.error ? [] : (rp.data || []); } catch (e) { S.pontos = []; }
+    try { const rt = await sb.from('mensagens_padrao').select('id,texto'); S.msgs = {}; if (!rt.error) (rt.data || []).forEach((x) => { S.msgs[x.id] = x.texto; }); } catch (e) { S.msgs = {}; }
+    await carregarTentativas();
     try { const rv = await sb.from('pontos_valores').select('id,pontos'); S.ptVal = {}; if (!rv.error) (rv.data || []).forEach((x) => { S.ptVal[x.id] = x.pontos; }); } catch (e) { S.ptVal = {}; }
     const eu = S.perfis.find((p) => p.id === S.sessao.user.id);
     if (eu) S.eu = eu;
@@ -208,6 +210,18 @@
       else if (!rl.error && rl.data) { const primeira = !S.carregado || !S.lote; S.lote = { total: rl.data.total, enviados: rl.data.enviados, texto: rl.data.texto || '' }; if (primeira) S.nova.lista = S.lote.texto; try { localStorage.setItem('eleva-lote', JSON.stringify(S.lote)); } catch (e) { /* sem armazenamento */ } }
     } catch (e) { /* tabela ainda não criada: segue só com o navegador */ }
     S.carregado = true;
+  }
+  // Quantas mensagens de tentativa cada cliente já recebeu (vem do histórico, em páginas de mil)
+  async function carregarTentativas() {
+    const t = {}; let ult = 0;
+    try {
+      for (let pg = 0; pg < 30; pg++) {
+        const l = ok(await sb.from('notas').select('id,cliente_id,criado_em').eq('auto', true).like('texto', 'Tentativa por WhatsApp%').gt('id', ult).order('id').limit(1000)) || [];
+        l.forEach((x) => { const y = t[x.cliente_id] = t[x.cliente_id] || { n: 0, em: '' }; y.n++; y.em = x.criado_em; });
+        if (l.length < 1000) break; ult = l[l.length - 1].id;
+      }
+      S.tent = t;
+    } catch (e) { S.tent = S.tent || {}; }
   }
   async function carregarRanking() {
     const iv = intervalo(ehGestor() ? S.f.per : 'mes');
@@ -514,7 +528,7 @@
     const cs = clientesVisiveis(); const h = hoje();
     const todasEtq = Object.keys(TAGC).concat(...S.clientes.map((c) => (c.etiquetas || []).filter((t) => !TAGC[t]))).filter((v, i, a) => a.indexOf(v) === i);
     const filtro = !!(S.f.busca || S.f.origem || S.f.etiqueta || S.f.corretor);
-    return '<div class="linha"><div class="cresce" style="display:flex;flex-direction:column;gap:4px"><h1>Funil de clientes</h1><div class="muted small">Clique no cliente para ver os detalhes. Arraste o cartão para mudar de etapa.</div></div><button type="button" class="btn pri" data-a="novoCliente">+ Novo cliente</button>' + (pode('etapas') ? '<button type="button" class="btn" data-a="etapas">Personalizar etapas</button>' : '') + '</div>' +
+    return '<div class="linha"><div class="cresce" style="display:flex;flex-direction:column;gap:4px"><h1>Funil de clientes</h1><div class="muted small">Clique no cliente para ver os detalhes. Arraste o cartão para mudar de etapa.</div></div><button type="button" class="btn pri" data-a="novoCliente">+ Novo cliente</button>' + (pode('etapas') ? '<button type="button" class="btn" data-a="etapas">Personalizar etapas</button><button type="button" class="btn" data-a="abrirTextos">Mensagens do WhatsApp</button>' + (faltamEtapasTent().length ? '<button type="button" class="btn" data-a="criarEtapasTent">Criar etapas de tentativa</button>' : '') : '') + '</div>' +
       '<div class="cartao linha" style="padding:10px 14px"><div style="flex:1 1 240px"><label class="sr" for="f-busca">Buscar cliente</label><input class="inp" id="f-busca" data-in="busca" value="' + esc(S.f.busca) + '" placeholder="Buscar por nome, telefone ou empreendimento"></div>' +
       '<label class="linha small muted" style="gap:8px">Origem<select class="inp" id="f-origem" data-ch="origem" style="width:auto;height:40px"><option value="">Todas</option>' + ORIGENS.map((o) => '<option' + (o === S.f.origem ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></label>' +
       '<label class="linha small muted" style="gap:8px">Etiqueta<select class="inp" id="f-etq" data-ch="etiqueta" style="width:auto;height:40px"><option value="">Todas</option>' + todasEtq.map((o) => '<option' + (o === S.f.etiqueta ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select></label>' +
@@ -530,18 +544,75 @@
   }
   function cardCliente(c, e, h) {
     const t = (c.etiquetas || [])[0];
-    const late = aberto(c) && c.retorno_em && c.retorno_em < h;
+    const late = aberto(c) && c.retorno_em && c.retorno_em < h; const st = sinalTent(c);
     return '<button type="button" class="card' + (S.sel === c.id ? ' sel' : '') + '" data-cid="' + c.id + '" data-a="abrirCliente" style="background:color-mix(in srgb,' + corOk(e.cor) + ' 11%,var(--card));border:1px solid color-mix(in srgb,' + corOk(e.cor) + ' 32%,var(--line));border-left:4px solid ' + corOk(e.cor) + '" aria-label="' + esc(c.nome + ', ' + e.nome + (late ? ', retorno atrasado' : '')) + '">' +
       '<span class="nome"><span style="flex:1;min-width:0">' + esc(c.nome) + '</span>' + (late ? '<span class="atraso" title="Retorno atrasado"></span>' : '') + '</span>' +
       (t ? '<span style="display:flex;flex-wrap:wrap;gap:4px">' + (c.etiquetas || []).slice(0, 4).map((x) => '<span class="etq" style="background:' + tagCor(x)[0] + ';color:' + tagCor(x)[1] + '">' + esc(x) + '</span>').join('') + ((c.etiquetas || []).length > 4 ? '<span class="etq" style="background:var(--soft);color:var(--muted)">+' + ((c.etiquetas || []).length - 4) + '</span>' : '') + '</span>' : '') +
+      (st ? '<span class="etq" style="align-self:flex-start;' + (st.t === 'feita' ? 'background:var(--soft);color:var(--muted)' : 'background:var(--warnBg);color:var(--warn)') + '">' + esc(st.curto) + '</span>' : '') +
       (ehGestor() ? '<span class="sub">' + esc(nomeDe(c.corretor_id)) + '</span>' : '') + '</button>';
   }
-  const MSGS = (c) => {
-    const eu = S.eu.nome.split(' ')[0]; const em = c.empreendimento ? ' no ' + c.empreendimento : ' em um dos nossos imóveis';
-    return [['Primeira tentativa', 'Olá, ' + c.nome.split(' ')[0] + '! Aqui é o ' + eu + ', da Eleva Evolução Imobiliária. Vi o seu interesse' + em + '. Posso te ajudar a encontrar o imóvel ideal?'],
-      ['Cobrar documentos', 'Olá, ' + c.nome.split(' ')[0] + '! Tudo bem? Para seguir com a sua análise de crédito, ainda faltam alguns documentos. Consegue me enviar hoje?'],
-      ['Confirmar visita', 'Olá, ' + c.nome.split(' ')[0] + '! Passando para confirmar a nossa visita' + (c.empreendimento ? ' ao ' + c.empreendimento : '') + '. Qual horário fica melhor para você?']];
+  // ---------- mensagens prontas e sequência de tentativas ----------
+  // O gestor muda os textos na tela; sem texto salvo, vale o padrão daqui.
+  const MSG_PADRAO = {
+    tentativa_1: 'Olá, {nome}! Aqui é {corretor}, da Eleva Evolução Imobiliária. Vi o seu interesse {imovel}. Posso te ajudar a encontrar o imóvel ideal?',
+    tentativa_2: 'Oi, {nome}! Aqui é {corretor}, da Eleva. Te mandei uma mensagem sobre o seu interesse {imovel} e ainda não conseguimos conversar. Qual é o melhor horário para falar com você?',
+    tentativa_3: 'Olá, {nome}! Aqui é {corretor}, da Eleva. Tentei falar com você algumas vezes e não quero incomodar. Você ainda está procurando imóvel? Me responde com um sim ou um não, que eu sigo daqui.',
+    tentativa_4: 'Oi, {nome}! Aqui é {corretor}, da Eleva. Surgiram novas opções de imóveis e lembrei de você. Quer que eu te mande?',
+    tentativa_5: 'Olá, {nome}! Aqui é {corretor}, da Eleva. Esta é a minha última mensagem por enquanto. Quando quiser retomar a busca pelo seu imóvel, é só me chamar aqui.',
+    documentos: 'Olá, {nome}! Tudo bem? Para seguir com a sua análise de crédito, ainda faltam alguns documentos. Consegue me enviar hoje?',
+    visita: 'Olá, {nome}! Passando para confirmar a nossa visita. Qual horário fica melhor para você?'
   };
+  const numTent = (e) => { const m = e && e.tipo === 'normal' && /^\s*([1-5])\s*[ªºa]?\s*tentativa/i.exec(e.nome || ''); return m ? +m[1] : 0; };
+  const etapaTent = (n) => etapasOrd().find((e) => numTent(e) === n) || null;
+  const maxTent = () => Math.max(3, ...S.etapas.map(numTent));
+  const faltamEtapasTent = () => [1, 2, 3].filter((n) => !etapaTent(n));
+  const nomeMsg = (k) => (k === 'documentos' ? 'Cobrar documentos' : k === 'visita' ? 'Confirmar visita' : k.slice(-1) + 'ª tentativa');
+  const tiposMsg = () => Array.from({ length: maxTent() }, (_, i) => 'tentativa_' + (i + 1)).concat(['documentos', 'visita']);
+  const textoMsg = (k) => (S.msgs && S.msgs[k]) || MSG_PADRAO[k] || '';
+  function montarMsg(k, c) {
+    let n = String(c.nome || '').trim().split(/\s+/)[0] || '';
+    if (!/^[A-Za-zÀ-ÿ]/.test(n)) n = '';   // contato salvo só com número ou emoji
+    else if (n === n.toUpperCase() || n === n.toLowerCase()) n = n.charAt(0).toUpperCase() + n.slice(1).toLowerCase();
+    const troca = { nome: n, corretor: S.eu.nome.split(' ')[0], imovel: c.empreendimento ? 'no ' + c.empreendimento : 'em um dos nossos imóveis' };
+    return textoMsg(k).replace(/\{(nome|corretor|imovel)\}/g, (_, x) => troca[x]).replace(/,?\s+([!?.,])/g, '$1');
+  }
+  const linkWa = () => { const w = S.wa || {}; const c = S.clientes.find((x) => x.id === w.cid); return 'https://wa.me/' + (c ? fone55(c.telefone) : '') + '?text=' + encodeURIComponent(w.txt || ''); };
+  const nTent = (c) => ((S.tent && S.tent[c.id]) || { n: c.tentou_whatsapp ? 1 : 0 }).n;
+  // O que falta fazer com este contato na sequência; null quando ele já saiu das tentativas (respondeu, visita...)
+  function sinalTent(c) {
+    const e = etapa(c.etapa_id); const n = nTent(c), max = maxTent(), aqui = numTent(e);
+    if (!e || !n || !(e.tipo === 'novo' || aqui)) return null;
+    const alvo = etapaTent(Math.min(n, max));
+    if (alvo && aqui < Math.min(n, max)) return { t: 'mover', alvo, curto: 'Mudar para ' + alvo.nome };
+    if (n >= max) return { t: 'fim', curto: 'Tentativas esgotadas' };
+    if (!alvo && n > aqui) return { t: 'criar', curto: n + 'ª tentativa feita' };
+    if (c.retorno_em && c.retorno_em <= hoje()) return { t: 'fazer', curto: 'Fazer ' + (n + 1) + 'ª tentativa' };
+    return { t: 'feita', curto: n + 'ª tentativa feita' };
+  }
+  function blocoTentativas(c, fone) {
+    if (!fone) return '<div style="display:flex;flex-direction:column;gap:8px"><div class="rotulo">Tentativas de contato</div><span class="muted small">Sem telefone cadastrado.</span></div>';
+    const n = nTent(c), max = maxTent(), prox = Math.min(n + 1, max); const s = sinalTent(c);
+    const passos = Array.from({ length: max }, (_, i) => '<span class="chip" style="' + (i < n ? 'background:var(--okBg);color:var(--ok)' : 'background:var(--soft);color:var(--muted)') + '">' + (i < n ? '✓ ' : '') + (i + 1) + 'ª</span>').join('');
+    let aviso = '';
+    if (s && s.t === 'mover') aviso = '<div class="aviso info" role="status" style="display:flex;flex-direction:column;gap:8px"><span>' + n + 'ª tentativa feita. Mude o cliente de etapa.</span><button type="button" class="btn pri" data-a="mover" data-eid="' + s.alvo.id + '">Mudar para ' + esc(s.alvo.nome) + '</button></div>';
+    else if (s && s.t === 'criar') aviso = '<div class="aviso info" role="status" style="display:flex;flex-direction:column;gap:8px"><span>' + n + 'ª tentativa feita, mas o funil ainda não tem essa etapa.</span>' + (pode('etapas') ? '<button type="button" class="btn pri" data-a="criarEtapasTent">Criar etapas de tentativa</button>' : '<span class="small">Peça ao gestor para criar.</span>') + '</div>';
+    else if (s && s.t === 'fim') aviso = '<div class="aviso info" role="status">As ' + max + ' tentativas foram feitas. Se ele não responder, ' + (c.tentou_ligacao ? 'você já pode encerrar.' : 'tente uma ligação antes de encerrar.') + '</div>';
+    else if (s && s.t === 'fazer') aviso = '<div class="aviso info" role="status">Sem resposta até agora? Está na hora da ' + (n + 1) + 'ª tentativa.</div>';
+    return '<div style="display:flex;flex-direction:column;gap:8px"><div class="rotulo">Tentativas de contato</div><div class="linha" style="gap:6px">' + passos + '<span class="small muted">' + (n > max ? n + ' mensagens enviadas' : n + ' de ' + max + ' por WhatsApp') + '</span></div>' + aviso +
+      '<div class="linha" style="gap:8px"><button type="button" class="btn cresce" data-a="abrirMsg" data-k="tentativa_' + prox + '">' + (n >= max ? 'Enviar outra mensagem' : 'Enviar ' + prox + 'ª tentativa') + '</button><a class="btn cresce" href="tel:+' + fone + '" data-a="tentar" data-k="ligacao" style="' + (c.tentou_ligacao ? 'background:var(--okBg);color:var(--ok);border-color:var(--okBg)' : '') + '">' + (c.tentou_ligacao ? '✓ Ligação' : 'Ligar') + '</a></div>' +
+      '<div class="rotulo" style="margin-top:6px">Outras mensagens prontas</div>' + ['documentos', 'visita'].map((k) => '<button type="button" class="msg" style="background:none;text-align:left;font:inherit;cursor:pointer" data-a="abrirMsg" data-k="' + k + '"><b style="font-size:14px">' + nomeMsg(k) + '</b><span class="small muted">' + esc(montarMsg(k, c).slice(0, 90)) + '…</span></button>').join('') + '</div>';
+  }
+  function janelaMsg() {
+    return () => { const w = S.wa || {}; const c = S.clientes.find((x) => x.id === w.cid); if (!c) return '';
+      return '<div class="janela" role="dialog" aria-label="Mensagem para o WhatsApp"><h2>Mensagem para ' + esc(c.nome) + '</h2><label class="campo">Mensagem pronta<select class="inp" id="wa-tipo" data-ch="waTipo">' + tiposMsg().map((k) => '<option value="' + k + '"' + (k === w.tipo ? ' selected' : '') + '>' + nomeMsg(k) + '</option>').join('') + '</select></label>' +
+        '<label class="campo">Texto que vai para o cliente<textarea class="inp" id="wa-txt" data-in="waTxt" rows="6" maxlength="1500" style="height:auto;padding:10px 12px;line-height:1.5;resize:vertical">' + esc(w.txt) + '</textarea></label><div class="small muted">O que você mudar aqui vale só para esta mensagem.</div>' +
+        '<div class="linha" style="justify-content:flex-end;gap:8px;flex-wrap:wrap">' + (pode('etapas') ? '<button type="button" class="btn lnk" data-a="editarMsgs" style="margin-right:auto">Mudar textos padrão</button>' : '') + '<button type="button" class="btn" data-a="fecharModal">Cancelar</button><a class="btn pri" id="wa-link" href="' + esc(linkWa()) + '" target="_blank" rel="noopener" data-a="enviarWa">Abrir no WhatsApp</a></div></div>'; };
+  }
+  function janelaTextos() {
+    return () => '<form class="janela larga" role="dialog" aria-label="Textos padrão do WhatsApp" data-sub="salvarMsgs"><h2>Textos padrão do WhatsApp</h2><div class="small muted">Valem para toda a equipe. O sistema troca {nome} pelo primeiro nome do cliente, {corretor} pelo nome de quem envia e {imovel} por "no" + empreendimento (ou "em um dos nossos imóveis").</div>' +
+      tiposMsg().map((k) => '<label class="campo">' + nomeMsg(k) + '<textarea class="inp" id="mp-' + k + '" rows="3" maxlength="1500" required style="height:auto;padding:10px 12px;line-height:1.5;resize:vertical">' + esc(textoMsg(k)) + '</textarea></label>').join('') +
+      '<div class="linha" style="justify-content:flex-end;gap:8px"><button type="button" class="btn" data-a="fecharModal">Cancelar</button><button type="submit" class="btn pri">Salvar textos</button></div></form>';
+  }
   function painelCliente() {
     const c = S.clientes.find((x) => x.id === S.sel); if (!c) return '';
     const e = etapa(c.etapa_id) || { nome: '—', cor: '#8791A5', tipo: 'normal' };
@@ -560,9 +631,7 @@
       (late ? '<span class="chip" style="background:var(--redBg);color:var(--red)">Retorno atrasado</span>' : '') + '</div></div><button type="button" class="icone-btn" data-a="fecharCliente" aria-label="Fechar detalhes" style="font-size:22px">×</button></div>' +
       '<div class="dados"><div><span class="muted">Telefone</span><b>' + esc(c.telefone || '—') + '</b></div><div><span class="muted">Empreendimento</span><b style="text-align:right">' + esc(c.empreendimento || '—') + '</b></div><div><span class="muted">Origem</span><b>' + esc(c.origem || '—') + '</b></div><div><span class="muted">Corretor</span><b>' + (perfil(c.corretor_id) ? esc(perfil(c.corretor_id).nome) + selo() : '—') + '</b></div><div><span class="muted">Entrou em</span><b>' + fmtD(new Date(c.criado_em)) + '</b></div></div>' +
       (pode('clientes') ? '<label class="campo">Passar para outro corretor<select class="inp" id="p-cor" data-ch="trocarCorretor">' + S.perfis.filter((p) => p.ativo).map((p) => '<option value="' + p.id + '"' + (p.id === c.corretor_id ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label>' : '') +
-      '<div style="display:flex;flex-direction:column;gap:8px"><div class="rotulo">Tentativas de contato</div><div class="linha" style="gap:8px">' +
-      (fone ? '<a class="btn cresce" href="https://wa.me/' + fone + '" target="_blank" rel="noopener" data-a="tentar" data-k="whatsapp" style="' + (c.tentou_whatsapp ? 'background:var(--okBg);color:var(--ok);border-color:var(--okBg)' : '') + '">' + (c.tentou_whatsapp ? '✓ WhatsApp' : 'WhatsApp') + '</a><a class="btn cresce" href="tel:+' + fone + '" data-a="tentar" data-k="ligacao" style="' + (c.tentou_ligacao ? 'background:var(--okBg);color:var(--ok);border-color:var(--okBg)' : '') + '">' + (c.tentou_ligacao ? '✓ Ligação' : 'Ligar') + '</a>' : '<span class="muted small">Sem telefone cadastrado.</span>') + '</div>' +
-      (fone ? '<div class="rotulo" style="margin-top:6px">Mensagens prontas no WhatsApp</div>' + MSGS(c).map((m) => '<a class="msg" href="https://wa.me/' + fone + '?text=' + encodeURIComponent(m[1]) + '" target="_blank" rel="noopener" data-a="tentar" data-k="whatsapp"><b style="font-size:14px">' + m[0] + '</b><span class="small muted">' + esc(m[1].slice(0, 90)) + '…</span></a>').join('') : '') + '</div>' +
+      blocoTentativas(c, fone) +
       '<div style="display:flex;flex-direction:column;gap:8px"><div class="rotulo">Etapa</div>' +
       (prox && aberto(c) ? '<button type="button" class="btn pri" data-a="mover" data-eid="' + prox.id + '">Mover para ' + esc(prox.nome) + '</button>' : '') +
       '<label class="campo"><span class="small muted" style="font-weight:400">Ou escolha a etapa</span><select class="inp" id="p-etapa" data-ch="moverPara">' + ord.map((x) => '<option value="' + x.id + '"' + (x.id === c.etapa_id ? ' selected' : '') + '>' + esc(x.nome) + '</option>').join('') + '</select></label>' +
@@ -1168,7 +1237,7 @@
 
   // ---------- registro de auditoria (só a conta mestre) ----------
   const ACAO_TXT = { INSERT: 'Criou', UPDATE: 'Alterou', DELETE: 'Apagou', ENTROU: 'Entrou no sistema', 'VIU CHAVE': 'Viu a chave da integração', 'TROCOU CHAVE': 'Trocou a chave da integração' };
-  const TAB_TXT = { clientes: 'cliente', notas: 'anotação', analises: 'análise', compromissos: 'compromisso', pontos: 'pontuação', tarefas: 'tarefa', registros: 'registro do dia', perfis: 'acesso', etapas: 'etapa', config_eleva: 'metas', pontos_valores: 'valor dos pontos', integracoes: '(BotConversa)', integracao_email: '(e-mail)', leads_fila: 'banco de leads', botconversa: '(BotConversa)', email: '(e-mail)' };
+  const TAB_TXT = { clientes: 'cliente', notas: 'anotação', analises: 'análise', compromissos: 'compromisso', pontos: 'pontuação', tarefas: 'tarefa', registros: 'registro do dia', perfis: 'acesso', etapas: 'etapa', config_eleva: 'metas', pontos_valores: 'valor dos pontos', mensagens_padrao: 'texto padrão', integracoes: '(BotConversa)', integracao_email: '(e-mail)', leads_fila: 'banco de leads', botconversa: '(BotConversa)', email: '(e-mail)' };
   const audVal = (v) => {
     if (v == null) return '—';
     if (typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f-]{27}$/.test(v)) { const p = perfil(v); return p ? p.nome.split(' ')[0] : 'pessoa excluída'; }
@@ -1303,11 +1372,43 @@
     mover: (el) => { if (el.getAttribute('aria-disabled') === 'true') { const c = S.clientes.find((x) => x.id === S.sel); moverCliente(c.id, +el.dataset.eid); return; } moverCliente(S.sel, +el.dataset.eid); },
     tentar: async (el) => {
       const c = S.clientes.find((x) => x.id === S.sel); if (!c) return;
-      const k = el.dataset.k; const campo = k === 'whatsapp' ? 'tentou_whatsapp' : 'tentou_ligacao';
+      const k = el.dataset.k; const agora = new Date().toISOString(); const campo = k === 'whatsapp' ? 'tentou_whatsapp' : 'tentou_ligacao';
       const novo = etapaTipo('novo'); const campos = { [campo]: true };
       let txt = k === 'whatsapp' ? 'Tentativa por WhatsApp.' : 'Tentativa por ligação.';
-      if (novo && c.etapa_id === novo.id) { const prox = etapasOrd().find((e) => e.tipo === 'normal'); if (prox) { campos.etapa_id = prox.id; campos.retorno_em = prox.prazo_dias == null ? null : addDias(hoje(), prox.prazo_dias); txt += ' Etapa: ' + novo.nome + ' para ' + prox.nome + '.'; } }
-      try { await atualizarCliente(c.id, campos, txt); render(); } catch (e) { toast(msgErro(e), true); }
+      if (novo && c.etapa_id === novo.id) { const prox = etapaTent(1) || etapasOrd().find((e) => e.tipo === 'normal'); if (prox) { campos.etapa_id = prox.id; campos.retorno_em = prox.prazo_dias == null ? null : addDias(hoje(), prox.prazo_dias); txt += ' Etapa: ' + novo.nome + ' para ' + prox.nome + '.'; } }
+      else if (k === 'whatsapp' && numTent(etapa(c.etapa_id))) { const pz = etapa(c.etapa_id).prazo_dias; campos.retorno_em = addDias(hoje(), pz == null ? 1 : Math.max(1, pz)); }
+      try {
+        const antes = nTent(c); await atualizarCliente(c.id, campos, txt);
+        if (k === 'whatsapp') { S.tent = S.tent || {}; S.tent[c.id] = { n: antes + 1, em: agora }; }
+        render();
+      } catch (e) { toast(msgErro(e), true); }
+    },
+    abrirMsg: (el) => { const c = S.clientes.find((x) => x.id === S.sel); if (!c) return; S.wa = { cid: c.id, tipo: el.dataset.k, txt: montarMsg(el.dataset.k, c) }; S.modal = janelaMsg(); render(); },
+    enviarWa: async (el, ev) => {
+      const w = S.wa || {}; const c = S.clientes.find((x) => x.id === w.cid);
+      if (!c || !String(w.txt || '').trim()) { ev.preventDefault(); toast('Escreva a mensagem.', true); return; }
+      S.modal = null; setTimeout(render, 0);   // o link abre primeiro, depois a janela fecha
+      if (/^tentativa_/.test(w.tipo)) {
+        const u = S.tent && S.tent[c.id];
+        if (u && u.em && Date.now() - new Date(u.em).getTime() < 600000) { toast('Reenvio em menos de 10 minutos: não contei como nova tentativa.'); return; }
+        await A.tentar({ dataset: { k: 'whatsapp' } });
+      } else {
+        try { await atualizarCliente(c.id, { tentou_whatsapp: true }, 'Mensagem enviada: ' + esc(nomeMsg(w.tipo)) + '.'); render(); } catch (e) { toast(msgErro(e), true); }
+      }
+    },
+    abrirTextos: () => { S.wa = null; S.modal = janelaTextos(); render(); },
+    editarMsgs: () => { S.modal = janelaTextos(); render(); },
+    criarEtapasTent: async () => {
+      const CORES = { 1: '#4A86C5', 2: '#7E5BC2', 3: '#C2508A' };
+      try {
+        const meio = etapasOrd().filter((e) => e.tipo === 'normal');
+        for (const n of faltamEtapasTent()) {
+          const nova = ok(await sb.from('etapas').insert({ nome: n + 'ª tentativa', cor: CORES[n], ordem: 89, prazo_dias: 1, tipo: 'normal' }).select().single());
+          meio.splice(n === 1 ? 0 : meio.findIndex((e) => numTent(e) === n - 1) + 1, 0, nova); S.etapas.push(nova);
+        }
+        for (let i = 0; i < meio.length; i++) if (meio[i].ordem !== i + 1) { ok(await sb.from('etapas').update({ ordem: i + 1 }).eq('id', meio[i].id)); meio[i].ordem = i + 1; }
+        render(); toast('Etapas de tentativa criadas no funil.');
+      } catch (e) { toast(msgErro(e), true); await recarregar(true); }
     },
     adiar: async () => { const c = S.clientes.find((x) => x.id === S.sel); try { await atualizarCliente(c.id, { retorno_em: addDias(c.retorno_em < hoje() ? hoje() : c.retorno_em, 1) }, 'Retorno adiado em 1 dia.'); render(); } catch (e) { toast(msgErro(e), true); } },
     semRetorno: async () => { try { await atualizarCliente(S.sel, { retorno_em: null }, 'Retorno retirado.'); render(); } catch (e) { toast(msgErro(e), true); } },
@@ -1406,6 +1507,7 @@
 
   const CH = {
     ajMudou: () => ajMudou(),
+    waTipo: (el) => { const c = S.clientes.find((x) => x.id === (S.wa || {}).cid); if (!c) return; S.wa.tipo = el.value; S.wa.txt = montarMsg(el.value, c); render(); },
     ajTipo: (el) => { const p = document.getElementById('aj-pts'); if (p) p.value = TPT[el.value] ? ptsDe(el.value) : ''; ajMudou(); },
     per: async (el) => { S.f.per = el.value; render(); await carregarRanking(); render(); },
     anPer: (el) => { S.f.anPer = el.value; render(); },
@@ -1481,6 +1583,7 @@
     prazoEtapa: async (el) => { const v = el.value === '' ? null : Math.max(0, Math.min(60, parseInt(el.value, 10) || 0)); try { ok(await sb.from('etapas').update({ prazo_dias: v }).eq('id', +el.dataset.id)); etapa(+el.dataset.id).prazo_dias = v; } catch (e) { toast(msgErro(e), true); } }
   };
   const IN = {
+    waTxt: (el) => { if (!S.wa) return; S.wa.txt = el.value; const l = document.getElementById('wa-link'); if (l) l.href = linkWa(); },
     ajMudou: () => ajMudou(),
     bancoBusca: (el) => { S.bancoBusca = el.value; S.bancoPag = 1; clearTimeout(intelTimer); intelTimer = setTimeout(async () => { await carregarBanco(); render(); const i = document.querySelector('[data-in=bancoBusca]'); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 300); },
     lista: (el) => { S.nova.lista = el.value; const c = document.getElementById('d-cont'); if (c) c.textContent = contInfo(); loteRascunho(); clearTimeout(intelTimer); intelTimer = setTimeout(redesenharIntel, 400); },
@@ -1561,6 +1664,15 @@
       if (tipo === 'outro' && !det) { toast('Escreva qual foi o motivo.', true); return; }
       const v = tirar ? -n : n;
       try { const r = ok(await sb.from('pontos').insert({ corretor_id: cor, tipo, pontos: v, descricao: det || null, status: 'aprovado' }).select().single()); S.pontos.unshift(r); S.aj = { cor }; await carregarRanking(); render(); toast((v > 0 ? '+' : '') + v + (n === 1 ? ' ponto' : ' pontos') + ' para ' + nomeDe(cor) + '.'); } catch (e) { toast(msgErro(e), true); }
+    },
+    salvarMsgs: async () => {
+      const linhas = tiposMsg().map((k) => ({ id: k, texto: val('mp-' + k).trim() }));
+      if (linhas.some((x) => !x.texto)) { toast('Nenhum texto pode ficar em branco.', true); return; }
+      try {
+        ok(await sb.from('mensagens_padrao').upsert(linhas)); S.msgs = S.msgs || {}; linhas.forEach((x) => { S.msgs[x.id] = x.texto; });
+        S.modal = null; const c = S.sel && S.wa && S.clientes.find((x) => x.id === S.wa.cid); if (c && c.id === S.sel) { S.wa.txt = montarMsg(S.wa.tipo, c); S.modal = janelaMsg(); }
+        render(); toast('Textos padrão salvos para toda a equipe.');
+      } catch (e) { toast(/mensagens_padrao/i.test(String(e && e.message)) && /exist|relation|schema cache|find the table/i.test(String(e && e.message)) ? 'Falta atualizar o banco de dados para mudar os textos.' : msgErro(e), true); }
     },
     salvarValores: async () => {
       const linhas = ACOES_PT.map((k) => ({ id: k, pontos: parseInt(val('vl-' + k), 10) }));
@@ -1646,7 +1758,7 @@
     if (S.sino && !ev.target.closest('.sino-wrap')) { S.sino = false; render(); }
     const el = ev.target.closest('[data-a]'); if (!el) return;
     const fn = A[el.dataset.a]; if (!fn) return;
-    if (el.tagName === 'A' && (el.dataset.a === 'tentar' || el.dataset.a === 'fecharMenu' || el.dataset.a === 'fecharSino')) { fn(el, ev); return; }
+    if (el.tagName === 'A' && (el.dataset.a === 'tentar' || el.dataset.a === 'enviarWa' || el.dataset.a === 'fecharMenu' || el.dataset.a === 'fecharSino')) { fn(el, ev); return; }
     if (el.tagName === 'A' && el.getAttribute('href') && el.getAttribute('href').charAt(0) === '#') { fn(el, ev); return; }
     ev.preventDefault(); fn(el, ev);
   });

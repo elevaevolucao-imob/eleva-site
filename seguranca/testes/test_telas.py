@@ -53,6 +53,7 @@ def _db(eu: str) -> dict:
         "registros": [], "notas": [{"id": 1, "cliente_id": 10, "autor_id": CORRETOR, "texto": VENENO, "auto": False, "criado_em": agora}],
         "pontos": [{"id": 1, "corretor_id": CORRETOR, "tipo": "visita", "pontos": 3, "descricao": VENENO, "status": "pendente", "criado_em": agora}],
         "config_eleva": [{"id": 1, "meta_docs_semana": 12, "meta_visitas_semana": 4, "max_puxar_dia": 10}],
+        "mensagens_padrao": [{"id": "documentos", "texto": "Oi {nome} " + VENENO}],
         "pontos_valores": [{"id": "visita_realizada", "pontos": 7}],
         "lote_pendente": [], "leads_fila": [],
         "rpc": {"tem_gestor": True, "ranking_equipe": [{"id": CORRETOR, "nome": VENENO, "foto": None, "pts": 3}],
@@ -140,6 +141,102 @@ def test_registro_de_auditoria_aparece_para_o_mestre(navegador, servidor):
     pg.wait_for_timeout(300)
     assert pg.locator("table.t >> text=Apagou cliente").count() == 1
     _limpo(pg, erros)
+    ctx.close()
+
+
+def _funil(navegador, servidor, eu, etapas, notas, etapa_atual, nome="MARIA da Silva"):
+    """Abre o funil com um cliente limpo, já com o painel dele aberto. As gravações voltam aplicadas."""
+    db = _db(eu)
+    db["etapas"] = [{"id": i + 1, "nome": n, "cor": "#4A86C5", "ordem": o, "prazo_dias": 1, "tipo": t} for i, (n, o, t) in enumerate(etapas)]
+    db["clientes"][0].update(nome=nome, empreendimento="Ilha de Safira", etapa_id=etapa_atual, retorno_em="2099-01-01", tentou_whatsapp=bool(notas))
+    db["notas"] = [{"id": i + 1, "cliente_id": 10, "autor_id": eu, "texto": "Tentativa por WhatsApp.", "auto": True,
+                    "criado_em": "2026-12-01T12:00:00Z"} for i in range(notas)]
+    db["mensagens_padrao"] = []
+    ctx = navegador.new_context()
+    ctx.route("https://wa.me/**", lambda r: r.fulfill(status=200, body="ok"))
+    pg = ctx.new_page()
+    erros: list[str] = []
+    pg.on("pageerror", lambda e: erros.append(str(e)))
+    pg.add_init_script("window.__DB = " + json.dumps(db) + ";")
+    falso = FALSO.replace("update(x) {", "update(x) { if (tabela === 'clientes') linhas.forEach((l) => Object.assign(l, x));")
+    falso = falso.replace("insert(x) {", "insert(x) { linhas = [Object.assign({ id: 900 + window.__gravacoes.length, criado_em: new Date().toISOString() }, x)];")
+    pg.route("**/sistema/supabase.js*", lambda r: r.fulfill(status=200, content_type="text/javascript", body=falso))
+    pg.goto(f"{servidor}/sistema/index.html#/funil")
+    pg.locator("[data-a='abrirCliente']").first.click()
+    pg.wait_for_selector("aside.painel")
+    return ctx, pg, erros
+
+
+TRES = [("Novo", 0, "novo"), ("1ª tentativa", 1, "normal"), ("2ª tentativa", 2, "normal"), ("3ª tentativa", 3, "normal"),
+        ("Em conversa", 4, "normal"), ("Encerrado", 99, "encerrado")]
+
+
+def test_mensagem_ja_vem_com_o_nome_e_pode_ser_mudada(navegador, servidor):
+    ctx, pg, erros = _funil(navegador, servidor, CORRETOR, TRES, 0, 1)
+    pg.click("aside.painel [data-k='tentativa_1']")
+    assert pg.input_value("#wa-txt").startswith("Olá, Maria! Aqui é Bruno") and "no Ilha de Safira" in pg.input_value("#wa-txt")
+    pg.fill("#wa-txt", "Oi Maria & família?")
+    with ctx.expect_page() as nova:
+        pg.click("#wa-link")
+    assert "5582999990001?text=Oi%20Maria%20%26%20fam%C3%ADlia%3F" in nova.value.url
+    pg.wait_for_selector("text=1 de 3 por WhatsApp")
+    ups = pg.evaluate("window.__gravacoes.filter((g) => g[0] === 'update' && g[1] === 'clientes').map((g) => g[2])")
+    assert len(ups) == 1 and ups[0]["etapa_id"] == 2 and ups[0]["tentou_whatsapp"]
+    # reenviar logo em seguida não conta outra tentativa
+    pg.click("aside.painel [data-k='tentativa_2']")
+    with ctx.expect_page():
+        pg.click("#wa-link")
+    pg.wait_for_timeout(300)
+    assert pg.locator("text=1 de 3 por WhatsApp").count() == 1
+    assert erros == []
+    ctx.close()
+
+
+def test_segunda_tentativa_avisa_para_mudar_de_etapa(navegador, servidor):
+    ctx, pg, erros = _funil(navegador, servidor, CORRETOR, TRES, 1, 2)
+    pg.click("aside.painel [data-k='tentativa_2']")
+    with ctx.expect_page():
+        pg.click("#wa-link")
+    pg.wait_for_selector("text=2ª tentativa feita. Mude o cliente de etapa.")
+    assert pg.locator(".card >> text=Mudar para 2ª tentativa").count() == 1
+    pg.click("aside.painel .aviso [data-a='mover']")
+    pg.wait_for_timeout(300)
+    assert pg.evaluate("window.__gravacoes.filter((g) => g[0] === 'update' && g[1] === 'clientes').pop()[2].etapa_id") == 3
+    assert pg.locator("text=Mude o cliente de etapa").count() == 0
+    assert erros == []
+    ctx.close()
+
+
+def test_tentativas_esgotadas_e_cliente_que_respondeu(navegador, servidor):
+    ctx, pg, erros = _funil(navegador, servidor, CORRETOR, TRES, 3, 4)
+    assert pg.locator("text=As 3 tentativas foram feitas").count() == 1
+    ctx.close()
+    ctx, pg, erros = _funil(navegador, servidor, CORRETOR, TRES, 2, 5)
+    assert pg.locator("aside.painel .aviso").count() == 0, "quem já respondeu não recebe aviso de tentativa"
+    ctx.close()
+
+
+def test_gestor_cria_as_etapas_de_tentativa_que_faltam(navegador, servidor):
+    ctx, pg, erros = _funil(navegador, servidor, MESTRE, [TRES[0], TRES[1], ("Em conversa", 2, "normal"), TRES[5]], 2, 2)
+    assert pg.locator("aside.painel [data-a='criarEtapasTent']").count() == 1
+    pg.click("aside.painel [data-a='criarEtapasTent']")
+    pg.wait_for_timeout(300)
+    novas = pg.evaluate("window.__gravacoes.filter((g) => g[0] === 'insert' && g[1] === 'etapas').map((g) => g[2].nome)")
+    assert novas == ["2ª tentativa", "3ª tentativa"]
+    ctx.close()
+
+
+def test_gestor_muda_os_textos_padrao(navegador, servidor):
+    ctx, pg, erros = _abrir(navegador, servidor, MESTRE, "#/funil")
+    pg.click("[data-a='abrirTextos']")
+    _limpo(pg, erros)
+    pg.fill("#mp-tentativa_1", "Bom dia, {nome}!")
+    pg.click("form[data-sub='salvarMsgs'] button[type='submit']")
+    pg.wait_for_timeout(300)
+    assert {"id": "tentativa_1", "texto": "Bom dia, {nome}!"} in pg.evaluate("window.__gravacoes.filter((g) => g[1] === 'mensagens_padrao')[0][2]")
+    ctx.close()
+    ctx, pg, erros = _abrir(navegador, servidor, CORRETOR, "#/funil")
+    assert pg.locator("[data-a='abrirTextos'], [data-a='criarEtapasTent']").count() == 0
     ctx.close()
 
 

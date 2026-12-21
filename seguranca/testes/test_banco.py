@@ -11,7 +11,7 @@ import pytest
 from conftest import TOKEN_BOT, TOKEN_EMAIL, ESTRANHO
 
 TABELAS = ["perfis", "etapas", "clientes", "notas", "compromissos", "tarefas", "registros", "analises",
-           "lote_pendente", "pontos", "pontos_valores", "integracoes", "integracao_email", "config_eleva", "leads_fila", "auditoria",
+           "lote_pendente", "pontos", "pontos_valores", "mensagens_padrao", "integracoes", "integracao_email", "config_eleva", "leads_fila", "auditoria",
            "_restricoes_puladas"]
 ENDPOINTS_PUBLICOS = {"receber_botconversa", "receber_analise"}
 
@@ -544,6 +544,15 @@ class TestDiaADia:
             assert s.um("select pontos from public.pontos_valores where id = 'venda'") == 25
         with como("bruno") as s:
             assert len(s.todos("select * from public.pontos_valores")) == 6
+
+    def test_gestor_muda_o_texto_padrao_e_corretor_so_le(self, como):
+        with como("gestor") as s:
+            s.cur.execute("insert into public.mensagens_padrao (id, texto) values ('tentativa_1', 'Oi, {nome}!') "
+                          "on conflict (id) do update set texto = excluded.texto")
+            assert s.um("select texto from public.mensagens_padrao where id = 'tentativa_1'") == "Oi, {nome}!"
+        with como("bruno") as s:
+            s.todos("select * from public.mensagens_padrao")
+            assert s.erro("insert into public.mensagens_padrao (id, texto) values ('tentativa_2', 'golpe')")
 
     @pytest.mark.parametrize("quem", ["bruno", "limitada"])
     def test_sem_o_poder_nao_muda_o_valor_das_acoes(self, como, quem):

@@ -425,6 +425,21 @@ drop policy if exists pontos_valores_mudar on public.pontos_valores;
 create policy pontos_valores_mudar on public.pontos_valores for update to authenticated using (public.pode('pontos')) with check (public.pode('pontos'));
 grant select, insert, update on public.pontos_valores to authenticated;
 
+-- Textos padrão do WhatsApp no funil (sem linha, a tela usa o texto original)
+create table if not exists public.mensagens_padrao (
+  id text primary key check (length(id) between 1 and 60),
+  texto text not null check (length(texto) between 1 and 1500)
+);
+alter table public.mensagens_padrao enable row level security;
+revoke all on public.mensagens_padrao from anon, authenticated;
+drop policy if exists mensagens_padrao_ler on public.mensagens_padrao;
+create policy mensagens_padrao_ler on public.mensagens_padrao for select to authenticated using (public.eh_ativo());
+drop policy if exists mensagens_padrao_criar on public.mensagens_padrao;
+create policy mensagens_padrao_criar on public.mensagens_padrao for insert to authenticated with check (public.pode('etapas'));
+drop policy if exists mensagens_padrao_mudar on public.mensagens_padrao;
+create policy mensagens_padrao_mudar on public.mensagens_padrao for update to authenticated using (public.pode('etapas')) with check (public.pode('etapas'));
+grant select, insert, update on public.mensagens_padrao to authenticated;
+
 create or replace function public.ranking_equipe(p_ini date, p_fim date)
 returns table(id uuid, nome text, foto text, pts int)
 language sql stable security definer set search_path = public as $$
@@ -758,6 +773,7 @@ begin
       ('Documentação enviada', '#D9A32B', 3, 3, 'normal'), ('Aprovado', '#6AAE3F', 4, 1, 'normal'), ('Visita agendada', '#E27A3B', 5, 0, 'normal'),
       ('Concluído', '#1F8A52', 90, null, 'concluido'), ('Encerrado', '#C0574B', 99, null, 'encerrado');
     update public.config_eleva set meta_docs_semana = 12, meta_visitas_semana = 4, max_puxar_dia = 10 where id = 1;
+    delete from public.mensagens_padrao where true;
     delete from public.pontos_valores where true;  -- sem linha, a tela usa o valor padrão
     return 'Sistema zerado. Ficou só a conta mestre.';
   end if;
@@ -962,7 +978,7 @@ begin
     end if;
   end loop;
   -- tabelas de configuração: toda mudança fica registrada
-  foreach t in array array['etapas', 'config_eleva', 'pontos_valores', 'integracoes', 'integracao_email'] loop
+  foreach t in array array['etapas', 'config_eleva', 'pontos_valores', 'mensagens_padrao', 'integracoes', 'integracao_email'] loop
     if to_regclass('public.' || t) is not null then
       execute format('drop trigger if exists %1$s_aud on public.%1$s', t);
       execute format('create trigger %1$s_aud after insert or update or delete on public.%1$s for each row execute function public._auditar_linha()', t);

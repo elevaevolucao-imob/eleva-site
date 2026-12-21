@@ -682,6 +682,12 @@
 
   // ---------- ANÁLISES ----------
   const PER_AN = [['todos', 'Todas as datas'], ['hoje', 'Hoje'], ['7d', 'Últimos 7 dias'], ['30d', 'Últimos 30 dias'], ['90d', 'Últimos 90 dias']];
+  function respostaAn(a) {
+    const via = a.origem === 'email' ? '<div class="muted" style="font-size:11px">Lido do e-mail</div>' : '';
+    if (a.respondido_em) return '<div style="font-weight:600;white-space:nowrap">' + fmtDH(a.respondido_em) + '</div>' + (a.resposta ? '<div>' + esc(a.resposta) + '</div>' : '') + via;
+    const h = Math.max(0, Math.floor((Date.now() - new Date(a.enviado_em).getTime()) / 3600000));
+    return '<span class="muted">Sem resposta' + (h >= 1 ? ' há ' + (h >= 24 ? Math.floor(h / 24) + (Math.floor(h / 24) === 1 ? ' dia' : ' dias') : h + ' h') : ' ainda') + '</span>' + via;
+  }
   function pgAnalises() {
     let base = S.analises.filter((a) => ehGestor() ? (!S.f.anCorretor || a.corretor_id === S.f.anCorretor) : a.corretor_id === S.eu.id);
     if (S.f.anPer !== 'todos') { const iv = intervalo(S.f.anPer); base = base.filter((a) => noIntervalo(a.enviado_em, iv)); }
@@ -692,8 +698,8 @@
       '<div class="linha">' + (ehGestor() ? '<label class="linha small muted" style="gap:8px">Ver<select class="inp" id="f-anc" data-ch="anCorretor" style="width:auto;height:40px"><option value="">Toda a equipe</option>' + S.perfis.map((p) => '<option value="' + p.id + '"' + (p.id === S.f.anCorretor ? ' selected' : '') + '>' + esc(p.nome) + '</option>').join('') + '</select></label>' : '') + '<div class="cresce"></div>' + selectPeriodo('f-anper', S.f.anPer, PER_AN, 'anPer') + '</div>' +
       '<div class="kpis">' + kpi('Em análise', cnt(['enviado', 'aguardando', 'forasistema']), '#/analises') + kpi('Aprovadas', cnt(['aprovado', 'condicionado', 'formularios']), '#/analises') + kpi('Pendências com o corretor', cnt(['pendente', 'scr']), '#/analises', cnt(['pendente', 'scr']) > 0) + kpi('Sem retorno ou reprovadas', cnt(['semretorno', 'reprovado', 'restricao']), '#/analises') + '</div>' +
       '<div class="cartao"><div class="linha" style="padding:12px 16px;border-bottom:1px solid var(--line);gap:8px"><button type="button" class="btn peq" aria-pressed="' + !S.f.anSit + '" data-a="anSit" data-k="" style="' + (!S.f.anSit ? 'background:var(--accent);color:var(--onAccent);border-color:var(--accent)' : '') + '">Todas (' + base.length + ')</button>' + usadas.map((k) => '<button type="button" class="btn peq" aria-pressed="' + (S.f.anSit === k) + '" data-a="anSit" data-k="' + k + '" style="' + (S.f.anSit === k ? 'background:var(--accent);color:var(--onAccent);border-color:var(--accent)' : '') + '">' + SIT[k][0] + ' (' + cnt([k]) + ')</button>').join('') + '</div>' +
-      '<div class="tab-wrap"><table class="t" style="min-width:760px"><thead><tr><th scope="col">Cliente</th><th scope="col">Corretor</th><th scope="col">Analista</th><th scope="col">Enviado em</th><th scope="col">Situação</th><th scope="col">Observação</th></tr></thead><tbody>' +
-      (lista.length ? lista.map((a) => '<tr class="clica" data-a="editarAnalise" data-id="' + a.id + '" tabindex="0"><th scope="row">' + esc(a.cliente_nome) + '</th><td>' + esc(nomeDe(a.corretor_id)) + '</td><td>' + esc(a.analista || '—') + '</td><td><div style="font-weight:600;white-space:nowrap">' + fmtDH(a.enviado_em) + '</div><div class="small muted">' + relDia(isoDe(new Date(a.enviado_em))) + '</div></td><td><span class="chip" style="background:' + SIT[a.situacao][1] + ';color:' + SIT[a.situacao][2] + '">' + SIT[a.situacao][0] + '</span></td><td class="small">' + esc(a.observacao || '') + '</td></tr>').join('') : '<tr><td colspan="6" class="muted">Nenhuma análise ' + (S.f.anPer !== 'todos' || S.f.anSit ? 'com esses filtros.' : 'registrada ainda.') + '</td></tr>') +
+      '<div class="tab-wrap"><table class="t" style="min-width:900px"><thead><tr><th scope="col">Cliente</th><th scope="col">Corretor</th><th scope="col">Analista</th><th scope="col">Enviado em</th><th scope="col">Situação</th><th scope="col">Resposta do analista</th><th scope="col">Observação</th></tr></thead><tbody>' +
+      (lista.length ? lista.map((a) => '<tr class="clica" data-a="editarAnalise" data-id="' + a.id + '" tabindex="0"><th scope="row">' + esc(a.cliente_nome) + '</th><td>' + esc(nomeDe(a.corretor_id)) + '</td><td>' + esc(a.analista || '—') + '</td><td><div style="font-weight:600;white-space:nowrap">' + fmtDH(a.enviado_em) + '</div><div class="small muted">' + relDia(isoDe(new Date(a.enviado_em))) + '</div></td><td><span class="chip" style="background:' + SIT[a.situacao][1] + ';color:' + SIT[a.situacao][2] + '">' + SIT[a.situacao][0] + '</span></td><td class="small">' + respostaAn(a) + '</td><td class="small">' + esc(a.observacao || '') + '</td></tr>').join('') : '<tr><td colspan="7" class="muted">Nenhuma análise ' + (S.f.anPer !== 'todos' || S.f.anSit ? 'com esses filtros.' : 'registrada ainda.') + '</td></tr>') +
       '</tbody></table></div></div>';
   }
   function janelaAnalise(a) {
@@ -1111,13 +1117,19 @@
     const op = (v, t, d) => '<button type="button" role="radio" aria-checked="' + (p === v) + '" data-a="setTema" data-k="' + v + '" class="cartao" style="flex:1 1 180px;text-align:left;padding:16px;border:' + (p === v ? '2px solid var(--accent)' : '1px solid var(--line2)') + ';display:flex;flex-direction:column;gap:4px;color:var(--txt)"><b>' + t + '</b><span class="small muted">' + d + '</span></button>';
     return '<h1>Configurações</h1><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Foto de perfil</h2><div class="linha" style="gap:16px">' + avatar(S.eu, 84) + '<div style="display:flex;flex-direction:column;gap:8px"><label class="btn pri" style="align-self:flex-start">Escolher foto<input type="file" accept="image/*" class="sr" data-ch="foto" data-id="' + S.eu.id + '"></label>' + (S.eu.foto ? '<button type="button" class="btn lnk perigo" data-a="tirarFoto" data-id="' + S.eu.id + '" style="align-self:flex-start;padding:0">Tirar foto</button>' : '') + '<span class="small muted">A foto aparece no menu, no painel e no ranking.</span></div></div></div><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2 id="t-ap">Aparência</h2><div class="small muted">A escolha fica salva neste aparelho.</div><div role="radiogroup" aria-labelledby="t-ap" class="linha">' + op('light', 'Claro', 'Fundo branco-gelo e letras azuis.') + op('dark', 'Escuro', 'Fundo azul-marinho, bom para a noite.') + op('auto', 'Automático', 'Segue o modo do aparelho.') + '</div></div>' +
       '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;max-width:560px" data-sub="minhaSenha"><h2>Trocar minha senha</h2><label class="campo">Nova senha (mínimo 8 caracteres)<input class="inp" type="password" id="c-senha" autocomplete="new-password" minlength="8" required></label><label class="campo">Repita a nova senha<input class="inp" type="password" id="c-senha2" autocomplete="new-password" minlength="8" required></label><button type="submit" class="btn pri" style="align-self:flex-start">Salvar nova senha</button></form>' +
-      (pode('integracao') ? cartaoBot() : '') + (ehMestre() && ehGestor() ? cartaoReset() : '') +
+      (pode('integracao') ? cartaoBot() + cartaoEmail() : '') + (ehMestre() && ehGestor() ? cartaoReset() : '') +
       '<div class="cartao pad"><h2>Conta</h2><div class="muted" style="margin-top:6px">' + esc(S.eu.nome) + ' · usuário <span class="mono">' + esc(S.eu.usuario) + '</span> · ' + (ehGestor() ? 'Gestor' : 'Corretor') + '</div><button type="button" class="btn" data-a="sair" style="margin-top:12px">Sair do sistema</button></div>';
   }
 
   // ---------- integração BotConversa ----------
   const urlBot = () => CFG.url + '/rest/v1/rpc/receber_botconversa?apikey=' + encodeURIComponent(CFG.chave);
   const corpoBot = (nomeAt) => JSON.stringify({ token: S.chaveBot || '', nome: '{{nome}}', telefone: '{{telefone}}', atendente: nomeAt || 'Nome do corretor' }, null, 2);
+  function cartaoEmail() {
+    return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Análises lidas do e-mail</h2>' +
+      '<div class="small muted">Uma tarefa automática lê o e-mail da Eleva (documentação enviada aos analistas e as respostas) e atualiza a tela Análises de crédito: cliente, corretor, dia e hora do envio, situação e a resposta do analista. A chave abaixo é secreta e só é usada por essa tarefa.</div>' +
+      (S.chaveEmail ? '<code class="mono small" style="overflow-wrap:anywhere;background:var(--soft2);border:1px solid var(--line);border-radius:8px;padding:8px 10px">' + esc(S.chaveEmail) + '</code>'
+        : '<button type="button" class="btn" data-a="verEmail" style="align-self:flex-start">Mostrar chave</button>') + '</div>';
+  }
   function cartaoBot() {
     const lin = (t, v, a) => '<div style="display:flex;flex-direction:column;gap:4px"><span class="small muted">' + t + '</span><div class="linha" style="gap:8px;flex-wrap:nowrap"><code class="mono small" style="flex:1;min-width:0;overflow-wrap:anywhere;background:var(--soft2);border:1px solid var(--line);border-radius:8px;padding:8px 10px;white-space:pre-wrap">' + esc(v) + '</code>' + (a ? '<button type="button" class="btn" data-a="copiarBot" data-k="' + a + '">Copiar</button>' : '') + '</div></div>';
     return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Integração com o BotConversa</h2>' +
@@ -1303,6 +1315,7 @@
     },
     ativo: async (el) => { const p = perfil(el.dataset.id); const v = !p.ativo; if (!v && !confirm('Bloquear o acesso de ' + p.nome + '? O histórico continua guardado.')) return; try { ok(await sb.rpc('definir_ativo', { p_id: p.id, p_ativo: v })); p.ativo = v; render(); toast(v ? 'Acesso liberado.' : 'Acesso bloqueado.'); } catch (e) { toast(msgErro(e), true); } },
     tirarFoto: async (el) => { const id = el.dataset.id; try { ok(await sb.rpc('definir_foto', { p_id: id, p_foto: null })); const p = perfil(id); if (p) p.foto = null; if (id === S.eu.id) S.eu.foto = null; render(); } catch (e) { toast(msgErro(e), true); } },
+    verEmail: async () => { const r = await sb.rpc('chave_email'); if (r.error) { toast('Não deu para carregar a chave. Rode o arquivo analises_email.sql no Supabase.', true); return; } S.chaveEmail = r.data; render(); },
     verBot: async () => { const r = await sb.rpc('chave_botconversa'); if (r.error) { toast('Não deu para carregar a integração. Rode a atualização do banco.', true); return; } S.chaveBot = r.data; render(); },
     copiarBot: async (el) => { try { await navigator.clipboard.writeText(el.dataset.k === 'url' ? urlBot() : corpoBot()); toast('Copiado.'); } catch (e) { toast('Não deu para copiar. Selecione o texto e copie.', true); } },
     copiarMsg: async () => { try { await navigator.clipboard.writeText(S.emitido.msg); toast('Mensagem copiada.'); } catch (e) { toast('Não deu para copiar. Selecione o texto e copie.', true); } },
@@ -1592,7 +1605,7 @@
       if (tempoReal) { sb.removeChannel(tempoReal); tempoReal = null; }
       if (!S.sessao) return;
       tempoReal = sb.channel('eleva-mudancas');
-      ['clientes', 'pontos', 'compromissos', 'leads_fila'].forEach((t) => tempoReal.on('postgres_changes', { event: '*', schema: 'public', table: t }, agendarRecarga));
+      ['clientes', 'pontos', 'compromissos', 'leads_fila', 'analises'].forEach((t) => tempoReal.on('postgres_changes', { event: '*', schema: 'public', table: t }, agendarRecarga));
       tempoReal.subscribe();
     } catch (e) { /* sem tempo real: a atualização a cada 30 segundos continua */ }
   }

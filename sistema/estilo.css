@@ -316,3 +316,40 @@ table.t tr.clica:hover td,table.t tr.clica:hover th{background:var(--soft2)}
 a[href],button,summary,select,label.btn,label:has(>input[type=checkbox]),label:has(>input[type=radio]),label:has(>input[type=file]),[data-a],[role=button],[role=switch],[role=radio],[role=checkbox],[role=tab],
 input[type=checkbox],input[type=radio],input[type=file],input[type=range],input[type=submit],input[type=button],input[type=color],input[type=date],input[type=time],input[type=datetime-local]{cursor:pointer}
 button:disabled,select:disabled,input:disabled,[aria-disabled=true]{cursor:not-allowed}
+
+/* ---------- Telefone ---------- */
+.tit-barra{font-size:16px;font-weight:650;color:var(--ink);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.so-cel{display:none}
+a,button,select,summary,label,[data-a]{touch-action:manipulation}
+.card{touch-action:pan-x pan-y pinch-zoom;-webkit-touch-callout:none}
+.kanban{overscroll-behavior-x:contain;-webkit-overflow-scrolling:touch}
+.painel,.janela{overscroll-behavior:contain}
+@media (max-width:900px){
+  .so-pc{display:none!important}
+  .so-cel{display:block}
+  .app{overflow-x:clip}
+  .barra{gap:6px;padding:0 10px}
+  .barra .cresce{flex:1 1 0}
+  .lateral{height:auto;width:min(284px,86vw)}
+  .lateral .eu{padding-bottom:max(12px,env(safe-area-inset-bottom))}
+  .conteudo{padding-bottom:max(40px,calc(24px + env(safe-area-inset-bottom)))}
+  /* letra de 16px nos campos: com menos que isso o iPhone dá zoom sozinho e a tela fica torta */
+  .inp,select.inp,textarea.inp,input,select,textarea{font-size:16px!important}
+  .kanban{scroll-snap-type:x proximity;scroll-padding-left:14px;margin:0 -14px;padding:0 14px 12px}
+  .kanban.arrastando{scroll-snap-type:none}
+  .coluna{scroll-snap-align:start;min-height:300px}
+  .painel{width:100%;border-left:0;padding:16px 16px max(32px,env(safe-area-inset-bottom))}
+  .janela{max-height:calc(100dvh - 24px);width:calc(100% - 20px);padding:18px 16px}
+}
+@media (max-width:700px){
+  table.ficha{min-width:0!important;display:block}
+  table.ficha thead{position:absolute;left:-9999px}
+  table.ficha tbody,table.ficha tr{display:block}
+  table.ficha tr{padding:12px 16px;border-bottom:1px solid var(--line)}
+  table.ficha tbody tr:last-child{border-bottom:0}
+  table.t.ficha tbody th,table.t.ficha tbody td{display:flex;justify-content:space-between;align-items:center;gap:16px;padding:5px 0;border:0;text-align:right;background:transparent;white-space:normal!important}
+  table.t.ficha tbody th:first-child,table.t.ficha tbody td:first-child{justify-content:flex-start;text-align:left;font-size:15px;padding-bottom:7px}
+  table.ficha td[data-l]:not(:first-child)::before{content:attr(data-l);color:var(--muted);font-size:13px;font-weight:500;text-align:left;flex:0 0 auto;max-width:45%}
+  table.ficha td:empty{display:none!important}
+  table.ficha td .linha{justify-content:flex-end}
+}

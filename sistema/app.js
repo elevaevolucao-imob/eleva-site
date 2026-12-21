@@ -208,6 +208,25 @@
   // ---------- dados ----------
   async function carregarTudo() {
     const desde = addDias(hoje(), -120);
+    const resto = Promise.all([
+      (async () => { try { const rm = await sb.from('notas').select('cliente_id,texto,criado_em').eq('auto', true).like('texto', 'Etapa:%').gte('criado_em', addDias(hoje(), -200)).order('criado_em', { ascending: false }).limit(8000); S.movs = rm.error ? [] : (rm.data || []); } catch (e) { S.movs = []; } })(),
+      (async () => { try { const rc = await sb.from('config_eleva').select('*').eq('id', 1).maybeSingle(); S.cfg = (rc && rc.data) || { meta_docs_semana: 12, meta_visitas_semana: 4 }; } catch (e) { S.cfg = { meta_docs_semana: 12, meta_visitas_semana: 4 }; } })(),
+      (async () => { try { const ev = await sb.from('analises_envio').select('ultimo_envio').eq('id', 1).maybeSingle(); S.envioAn = ev && ev.data ? ev.data.ultimo_envio : null; } catch (e) { S.envioAn = null; } })(),
+      (async () => { try { const rp = await sb.from('pontos').select('*').gte('criado_em', desde).order('criado_em', { ascending: false }).limit(3000); S.pontos = rp.error ? [] : (rp.data || []); } catch (e) { S.pontos = []; } })(),
+      (async () => { try { const rt = await sb.from('mensagens_padrao').select('id,texto'); S.msgs = {}; if (!rt.error) (rt.data || []).forEach((x) => { S.msgs[x.id] = x.texto; }); } catch (e) { S.msgs = {}; } })(),
+      (async () => { try { const rv = await sb.from('pontos_valores').select('id,pontos'); S.ptVal = {}; if (!rv.error) (rv.data || []).forEach((x) => { S.ptVal[x.id] = x.pontos; }); } catch (e) { S.ptVal = {}; } })(),
+      carregarBanco(), carregarTentativas(), carregarCurtidas(), carregarRanking(),
+      (async () => {
+        try {
+          const rl = await sb.from('lote_pendente').select('*').eq('dono', S.sessao.user.id).maybeSingle();
+          if (!rl.error && rl.data && pareceBinario(rl.data.texto)) { loteGravar(null); S.nova.lista = ''; toast('A lista anterior estava com caracteres ilegíveis e foi limpa. Carregue a planilha de novo.', true); }
+          else if (!rl.error && rl.data) { const primeira = !S.carregado || !S.lote; S.lote = { total: rl.data.total, enviados: rl.data.enviados, texto: rl.data.texto || '' }; if (primeira) S.nova.lista = S.lote.texto; try { localStorage.setItem('eleva-lote', JSON.stringify(S.lote)); } catch (e) { /* sem armazenamento */ } }
+        } catch (e) { /* tabela ainda não criada: segue só com o navegador */ }
+      })()
+    ]);
+    // solta os contatos programados sem segurar a abertura; se saiu algum, atualiza a tela
+    Promise.resolve(sb.rpc('liberar_fila')).then((r) => { if (r && r.data > 0) agendarRecarga(); }, () => {});
+    if (pode('distribuir') && rota() === 'distribuir') carregarFila().then(() => { if (rota() === 'distribuir' && !S.modal && !document.activeElement.matches('input,textarea,select')) render(); });
     const [pf, et, cl, co, ta, re, an] = await Promise.all([
       sb.from('perfis').select('*').order('nome'),
       sb.from('etapas').select('*'),
@@ -217,26 +236,16 @@
       sb.from('registros').select('*').gte('dia', desde).limit(5000),
       sb.from('analises').select('*').order('enviado_em', { ascending: false }).limit(3000)
     ]);
+    // o servidor entrega no máximo mil por vez: se vier cheio, busca o resto
+    if (cl.data && cl.data.length === 1000) {
+      for (let v = 1; v < 10; v++) { const m = ok(await sb.from('clientes').select('*').order('criado_em', { ascending: false }).range(v * 1000, v * 1000 + 999)) || []; cl.data.push(...m); if (m.length < 1000) break; }
+      const vi = new Set(); cl.data = cl.data.filter((c) => !vi.has(c.id) && vi.add(c.id));
+    }
     S.perfis = ok(pf) || []; S.etapas = ok(et) || []; S.clientes = ok(cl) || []; S.compromissos = ok(co) || [];
     S.tarefas = ok(ta) || []; S.registros = ok(re) || []; S.analises = ok(an) || [];
-    try { const rm = await sb.from('notas').select('cliente_id,texto,criado_em').eq('auto', true).like('texto', 'Etapa:%').gte('criado_em', addDias(hoje(), -200)).order('criado_em', { ascending: false }).limit(8000); S.movs = rm.error ? [] : (rm.data || []); } catch (e) { S.movs = []; }
-    try { const rc = await sb.from('config_eleva').select('*').eq('id', 1).maybeSingle(); S.cfg = (rc && rc.data) || { meta_docs_semana: 12, meta_visitas_semana: 4 }; } catch (e) { S.cfg = { meta_docs_semana: 12, meta_visitas_semana: 4 }; }
-    try { const ev = await sb.from('analises_envio').select('ultimo_envio').eq('id', 1).maybeSingle(); S.envioAn = ev && ev.data ? ev.data.ultimo_envio : null; } catch (e) { S.envioAn = null; }
-    try { await sb.rpc('liberar_fila'); } catch (e) { /* sem fila ainda */ }
-    await carregarBanco();
-    if (pode('distribuir') && rota() === 'distribuir') carregarFila().then(() => { if (rota() === 'distribuir' && !S.modal && !document.activeElement.matches('input,textarea,select')) render(); });
-    try { const rp = await sb.from('pontos').select('*').gte('criado_em', desde).order('criado_em', { ascending: false }).limit(3000); S.pontos = rp.error ? [] : (rp.data || []); } catch (e) { S.pontos = []; }
-    try { const rt = await sb.from('mensagens_padrao').select('id,texto'); S.msgs = {}; if (!rt.error) (rt.data || []).forEach((x) => { S.msgs[x.id] = x.texto; }); } catch (e) { S.msgs = {}; }
-    await Promise.all([carregarTentativas(), carregarCurtidas()]);
-    try { const rv = await sb.from('pontos_valores').select('id,pontos'); S.ptVal = {}; if (!rv.error) (rv.data || []).forEach((x) => { S.ptVal[x.id] = x.pontos; }); } catch (e) { S.ptVal = {}; }
     const eu = S.perfis.find((p) => p.id === S.sessao.user.id);
     if (eu) S.eu = eu;
-    await carregarRanking();
-    try {
-      const rl = await sb.from('lote_pendente').select('*').eq('dono', S.sessao.user.id).maybeSingle();
-      if (!rl.error && rl.data && pareceBinario(rl.data.texto)) { loteGravar(null); S.nova.lista = ''; toast('A lista anterior estava com caracteres ilegíveis e foi limpa. Carregue a planilha de novo.', true); }
-      else if (!rl.error && rl.data) { const primeira = !S.carregado || !S.lote; S.lote = { total: rl.data.total, enviados: rl.data.enviados, texto: rl.data.texto || '' }; if (primeira) S.nova.lista = S.lote.texto; try { localStorage.setItem('eleva-lote', JSON.stringify(S.lote)); } catch (e) { /* sem armazenamento */ } }
-    } catch (e) { /* tabela ainda não criada: segue só com o navegador */ }
+    await resto;
     S.carregado = true;
   }
   // Quantas mensagens de tentativa cada cliente já recebeu (vem do histórico, em páginas de mil)
@@ -289,7 +298,7 @@
       : '<div class="vazio">Sem corretores ainda.</div>') + '</div>';
   }
   async function recarregar(silencioso) {
-    try { await carregarTudo(); render(); if (!silencioso) toast('Dados atualizados.'); } catch (e) { if (!silencioso) toast(msgErro(e), true); }
+    try { await carregarTudo(); if (silencioso) renderLeve(); else render(); if (!silencioso) toast('Dados atualizados.'); } catch (e) { if (!silencioso) toast(msgErro(e), true); }
   }
   async function iniciarSessao(sessao) {
     S.sessao = sessao;
@@ -308,17 +317,47 @@
   }
 
   // ---------- render com foco preservado ----------
-  function render() {
+  // A tela tem duas partes: a página e o que abre por cima (painel do cliente, janelas).
+  // No redesenho leve, se a página não mudou, só a parte de cima é trocada: abre na hora e nada pula.
+  const CAMADAS = '<!--camadas-->'; const LEVE = {}; let paginaHtml = '', paginaRota = '';
+  const renderLeve = () => render(LEVE);
+  function guardarRolagem() {
+    const r = []; const g = (el, chave) => { if (el && (el.scrollLeft || el.scrollTop)) r.push([chave, el.scrollLeft, el.scrollTop]); };
+    if (paginaRota === rota()) { g(document.getElementById('kanban'), '#kanban'); app.querySelectorAll('.conteudo .tab-wrap').forEach((el, i) => g(el, i)); }
+    g(app.querySelector('.lateral nav'), '.lateral nav');
+    ['.painel', '.janela'].forEach((c) => { const el = app.querySelector(c); if (el) g(el, c + '[data-rol="' + (el.dataset.rol || '') + '"]'); });
+    return r;
+  }
+  function voltarRolagem(r) { r.forEach((x) => { const el = typeof x[0] === 'number' ? app.querySelectorAll('.conteudo .tab-wrap')[x[0]] : app.querySelector(x[0]); if (el) { el.scrollLeft = x[1]; el.scrollTop = x[2]; } }); }
+  // cada janela só volta para a rolagem dela mesma
+  function marcarJanelas() {
+    const pn = app.querySelector('.painel'); if (pn) pn.dataset.rol = 'c' + S.sel;
+    const jn = app.querySelector('.janela'); if (jn) jn.dataset.rol = String(jn.getAttribute('aria-label') || '').replace(/[^\wÀ-ÿ ]/g, '');
+    app.querySelectorAll('.card.sel').forEach((c) => c.classList.remove('sel'));
+    const cd = S.sel && app.querySelector('.card[data-cid="' + (+S.sel) + '"]'); if (cd) cd.classList.add('sel');
+  }
+  // no telefone, tabela larga vira ficha: cada célula leva o nome da coluna
+  function fichas() {
+    app.querySelectorAll('table.t:not(.classif)').forEach((t) => {
+      const cab = Array.from(t.querySelectorAll('thead th')).map((x) => x.textContent.trim()); if (cab.length < 4) return;
+      t.classList.add('ficha');
+      t.querySelectorAll('tbody tr').forEach((l) => { if (l.children.length === cab.length) Array.from(l.children).forEach((c, i) => { c.dataset.l = cab[i]; }); });
+    });
+  }
+  function render(modo) {
     try { document.body.classList.toggle('menu-travado', !!(S.menu && celular())); } catch (e) { /* nada */ }
     const at = document.activeElement; const fid = at && at.id; let s0 = null, s1 = null;
     try { if (fid && at.selectionStart != null) { s0 = at.selectionStart; s1 = at.selectionEnd; } } catch (e) { /* sem seleção */ }
     const y = window.scrollY;
     const nova = tela(); if (nova === TELA_CARREGANDO && app.querySelector('.pulsa')) return;   // já está na tela: não reinicia a animação
-    // no Café, a atualização automática só redesenha se algo mudou (senão as fotos piscam)
-    if (rota() === 'cafe' && nova === CF.html && app.querySelector('.cf')) return;
-    CF.html = nova; app.innerHTML = nova;
-    if (fid) { const el = document.getElementById(fid); if (el) { el.focus({ preventScroll: true }); try { if (s0 != null) el.setSelectionRange(s0, s1); } catch (e) { /* tipo sem seleção */ } } }
-    window.scrollTo(0, y);
+    const k = nova.indexOf(CAMADAS); const pagina = k < 0 ? nova : nova.slice(0, k); const cima = k < 0 ? '' : nova.slice(k + CAMADAS.length);
+    const rol = guardarRolagem(); const lugar = document.getElementById('camadas');
+    // no Café, a página só é refeita se algo mudou (senão as fotos piscam)
+    if ((modo === LEVE || rota() === 'cafe') && k >= 0 && lugar && pagina === paginaHtml) { if (lugar.innerHTML || cima) lugar.innerHTML = cima; }
+    else { app.innerHTML = pagina + '<div id="camadas">' + cima + '</div>'; paginaHtml = pagina; paginaRota = rota(); ligarArrasteToque(); if (window.innerWidth <= 700) fichas(); }
+    marcarJanelas(); voltarRolagem(rol);
+    if (fid) { const el = document.getElementById(fid); if (el && el !== document.activeElement) { el.focus({ preventScroll: true }); try { if (s0 != null) el.setSelectionRange(s0, s1); } catch (e) { /* tipo sem seleção */ } } }
+    if (window.scrollY !== y) window.scrollTo(0, y);
     if (S.recorte) desenharRecorte();
   }
   const rota = () => (location.hash.replace(/^#\/?/, '').split('?')[0] || '');
@@ -418,11 +457,11 @@
     return '<div class="app' + (S.menu ? ' menu-aberto' : '') + (S.recolhido ? ' recolhido' : '') + '">' + '<div class="veu-menu" data-a="esconderMenu" aria-hidden="true"></div>' +
       '<aside class="lateral" id="menu-lateral"><div class="topo">' + logoH() + '<button type="button" class="icone-btn" data-a="esconderMenu" aria-label="Esconder o menu" title="Esconder o menu" style="margin-left:auto">' + ic('recolher') + '</button></div><nav aria-label="Menu principal">' +
       nav.map((n) => '<a href="#/' + n[0] + '" class="' + (n[0] === atual ? 'ativo' : '') + '"' + (n[0] === atual ? ' aria-current="page"' : '') + ' data-a="fecharMenu">' + ic(n[2]) + n[1] + (n[0] === 'banco' && (S.banco || []).length ? '<span class="qtd" style="background:var(--accent)">' + ((S.banco[0].total || S.banco.length) > 99 ? '99+' : (S.banco[0].total || S.banco.length)) + '</span>' : '') + (n[0] === 'pontos' && pode('pontos') && pendPontos() ? '<span class="qtd">' + pendPontos() + '</span>' : '') + (n[0] === 'cafe' && cafeNovas() ? '<span class="qtd" style="background:var(--accent);color:var(--onAccent)" title="Publicações novas">' + cafeNovas() + '</span>' : '') + (n[0] === 'tarefas' && atrasados && !ehGestor() ? '<span class="qtd">' + atrasados + '</span>' : '') + '</a>').join('') +
-      '</nav><div class="eu">' + avatar(S.eu, 38) + '<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:650;display:flex;align-items:center;min-width:0"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(S.eu.nome) + '</span>' + selo() + '</div><div class="small muted">' + (ehMestre() && ehGestor() ? 'Gestor · conta mestre' : ehGestor() ? 'Gestor' : 'Corretor') + '</div></div><button type="button" class="icone-btn" data-a="sair" aria-label="Sair" title="Sair">' + ic('sair') + '</button></div></aside>' +
-      '<div class="principal">' + marcaDagua() + '<header class="barra"><button type="button" class="icone-btn menu" data-a="menu" aria-label="Mostrar o menu" aria-controls="menu-lateral" aria-expanded="' + (celular() ? S.menu : !S.recolhido) + '">' + ic('menu') + '</button><div style="font-size:16px;font-weight:650;color:var(--ink)">' + esc(TIT[atual] || '') + '</div><div class="cresce"></div>' +
-      (podeModoCor() ? '<button type="button" class="btn peq" data-a="modo" title="Alternar entre gestor e corretor">' + (S.modoCor ? 'Voltar ao modo gestor' : 'Modo corretor') + '</button>' : '') +
+      '</nav>' + (podeModoCor() ? '<div class="so-cel" style="padding:0 12px 12px"><button type="button" class="btn" style="width:100%" data-a="modo">' + (S.modoCor ? 'Voltar ao modo gestor' : 'Modo corretor') + '</button></div>' : '') + '<div class="eu">' + avatar(S.eu, 38) + '<div style="flex:1;min-width:0"><div style="font-size:14px;font-weight:650;display:flex;align-items:center;min-width:0"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + esc(S.eu.nome) + '</span>' + selo() + '</div><div class="small muted">' + (ehMestre() && ehGestor() ? 'Gestor · conta mestre' : ehGestor() ? 'Gestor' : 'Corretor') + '</div></div><button type="button" class="icone-btn" data-a="sair" aria-label="Sair" title="Sair">' + ic('sair') + '</button></div></aside>' +
+      '<div class="principal">' + marcaDagua() + '<header class="barra"><button type="button" class="icone-btn menu" data-a="menu" aria-label="Mostrar o menu" aria-controls="menu-lateral" aria-expanded="' + (celular() ? S.menu : !S.recolhido) + '">' + ic('menu') + '</button><div class="tit-barra">' + esc(TIT[atual] || '') + '</div><div class="cresce"></div>' +
+      (podeModoCor() ? '<button type="button" class="btn peq so-pc" data-a="modo" title="Alternar entre gestor e corretor">' + (S.modoCor ? 'Voltar ao modo gestor' : 'Modo corretor') + '</button>' : '') +
       '<button type="button" class="icone-btn" data-a="atualizar" aria-label="Atualizar dados" title="Atualizar">' + ic('atualizar') + '</button>' + sinoHtml() + botaoTema() + '</header>' +
-      '<main class="conteudo">' + corpo + '</main></div></div>' + camadas();
+      '<main class="conteudo">' + corpo + '</main></div></div>' + CAMADAS + camadas();
   }
   function camadas() {
     let h = '';
@@ -564,8 +603,14 @@
   }
   let cafeToque = null;
   document.addEventListener('touchstart', (ev) => { const j = ev.target.closest && ev.target.closest('.cf-janela'); cafeToque = j && ev.touches.length === 1 ? { id: j.closest('[data-cafe]').dataset.cafe, x: ev.touches[0].clientX, y: ev.touches[0].clientY } : null; }, { passive: true });
+  document.addEventListener('touchmove', (ev) => {
+    const t = cafeToque; if (!t || ev.touches.length !== 1) return; const dx = ev.touches[0].clientX - t.x, dy = ev.touches[0].clientY - t.y;
+    if (!t.vai) { if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return; if (Math.abs(dy) > Math.abs(dx)) { cafeToque = null; return; } t.vai = true; t.el = document.querySelector('[data-cafe="' + t.id + '"] .cf-trilho'); if (t.el) t.el.style.transition = 'none'; }
+    if (t.el) t.el.style.transform = 'translateX(calc(-' + (CF.card[t.id] || 0) * 100 + '% + ' + Math.round(dx) + 'px))';
+  }, { passive: true });
+  document.addEventListener('touchcancel', () => { const t = cafeToque; cafeToque = null; if (t && t.el) { t.el.style.transition = ''; cafeIr(t.id, 0); } }, { passive: true });
   document.addEventListener('touchend', (ev) => {
-    const t = cafeToque; cafeToque = null; if (!t) return;
+    const t = cafeToque; cafeToque = null; if (!t) return; if (t.el) { t.el.style.transition = ''; cafeIr(t.id, 0); }
     const dx = ev.changedTouches[0].clientX - t.x; const dy = ev.changedTouches[0].clientY - t.y;
     if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy) * 1.3) cafeIr(t.id, dx < 0 ? 1 : -1);
   }, { passive: true });
@@ -730,7 +775,7 @@
     const cs = clientesVisiveis(); const h = hoje();
     const todasEtq = Object.keys(TAGC).concat(...S.clientes.map((c) => (c.etiquetas || []).filter((t) => !TAGC[t]))).filter((v, i, a) => a.indexOf(v) === i);
     const filtro = !!(S.f.busca || S.f.origem || S.f.etiqueta || S.f.corretor);
-    return '<div class="linha"><div class="cresce" style="display:flex;flex-direction:column;gap:4px"><h1>Funil de clientes</h1><div class="muted small">Clique no cliente para ver os detalhes. Arraste o cartão para mudar de etapa.</div></div><button type="button" class="btn pri" data-a="novoCliente">+ Novo cliente</button>' + (pode('etapas') ? '<button type="button" class="btn" data-a="etapas">Personalizar etapas</button><button type="button" class="btn" data-a="abrirTextos">Mensagens do WhatsApp</button>' + (faltamEtapasTent().length ? '<button type="button" class="btn" data-a="criarEtapasTent">Criar etapas de tentativa</button>' : '') : '') + '</div>' +
+    return '<div class="linha"><div class="cresce" style="display:flex;flex-direction:column;gap:4px"><h1>Funil de clientes</h1><div class="muted small"><span class="so-pc">Clique no cliente para ver os detalhes. Arraste o cartão para mudar de etapa.</span><span class="so-cel">Toque no cliente para ver os detalhes. Segure o cartão e arraste para mudar de etapa.</span></div></div><button type="button" class="btn pri" data-a="novoCliente">+ Novo cliente</button>' + (pode('etapas') ? '<button type="button" class="btn" data-a="etapas">Personalizar etapas</button><button type="button" class="btn" data-a="abrirTextos">Mensagens do WhatsApp</button>' + (faltamEtapasTent().length ? '<button type="button" class="btn" data-a="criarEtapasTent">Criar etapas de tentativa</button>' : '') : '') + '</div>' +
       '<div class="cartao linha" style="padding:10px 14px"><div style="flex:1 1 240px"><label class="sr" for="f-busca">Buscar cliente</label><input class="inp" id="f-busca" data-in="busca" value="' + esc(S.f.busca) + '" placeholder="Buscar por nome, telefone ou empreendimento"></div>' +
       '<label class="linha small muted" style="gap:8px">Origem<select class="inp" id="f-origem" data-ch="origem" style="width:auto;height:40px"><option value="">Todas</option>' + ORIGENS.map((o) => '<option' + (o === S.f.origem ? ' selected' : '') + '>' + o + '</option>').join('') + '</select></label>' +
       '<label class="linha small muted" style="gap:8px">Etiqueta<select class="inp" id="f-etq" data-ch="etiqueta" style="width:auto;height:40px"><option value="">Todas</option>' + todasEtq.map((o) => '<option' + (o === S.f.etiqueta ? ' selected' : '') + '>' + esc(o) + '</option>').join('') + '</select></label>' +
@@ -740,14 +785,16 @@
       '<div class="kanban" id="kanban">' + etapasOrd().map((e) => {
         const lista = cs.filter((c) => c.etapa_id === e.id);
         return '<section class="coluna" data-eid="' + e.id + '" aria-label="' + esc(e.nome) + '"><div class="faixa" style="background:' + corOk(e.cor) + '"></div><div class="cab"><span>' + esc(e.nome) + '</span><span class="n">' + lista.length + '</span></div><div class="cards">' +
-          (lista.length ? lista.map((c) => cardCliente(c, e, h)).join('') : '<div class="solte">Solte um cartão aqui</div>') + '</div></section>';
+          (lista.length ? lista.slice(0, limiteCol(e.id)).map((c) => cardCliente(c, e, h)).join('') + (lista.length > limiteCol(e.id) ? '<button type="button" class="btn peq" data-a="maisCol" data-id="' + e.id + '">Mostrar mais (' + (lista.length - limiteCol(e.id)) + ')</button>' : '') : '<div class="solte">Solte um cartão aqui</div>') + '</div></section>';
       }).join('') + '</div>' +
       '<div class="linha small muted"><span class="atraso" style="margin:0"></span>Retorno atrasado</div>';
   }
+  // coluna com centenas de cartões deixava o celular lento: mostra 40 e o resto a pedido (a busca acha todos)
+  const limiteCol = (id) => (S.maisCol && S.maisCol[id]) || 40;
   function cardCliente(c, e, h) {
     const t = (c.etiquetas || [])[0];
     const late = aberto(c) && c.retorno_em && c.retorno_em < h; const st = sinalTent(c);
-    return '<button type="button" class="card' + (S.sel === c.id ? ' sel' : '') + '" data-cid="' + c.id + '" data-a="abrirCliente" style="background:color-mix(in srgb,' + corOk(e.cor) + ' 11%,var(--card));border:1px solid color-mix(in srgb,' + corOk(e.cor) + ' 32%,var(--line));border-left:4px solid ' + corOk(e.cor) + '" aria-label="' + esc(c.nome + ', ' + e.nome + (late ? ', retorno atrasado' : '')) + '">' +
+    return '<button type="button" class="card" data-cid="' + c.id + '" data-a="abrirCliente" style="background:color-mix(in srgb,' + corOk(e.cor) + ' 11%,var(--card));border:1px solid color-mix(in srgb,' + corOk(e.cor) + ' 32%,var(--line));border-left:4px solid ' + corOk(e.cor) + '" aria-label="' + esc(c.nome + ', ' + e.nome + (late ? ', retorno atrasado' : '')) + '">' +
       '<span class="nome"><span style="flex:1;min-width:0">' + esc(c.nome) + '</span>' + (late ? '<span class="atraso" title="Retorno atrasado"></span>' : '') + '</span>' +
       (t ? '<span style="display:flex;flex-wrap:wrap;gap:4px">' + (c.etiquetas || []).slice(0, 4).map((x) => '<span class="etq" style="background:' + tagCor(x)[0] + ';color:' + tagCor(x)[1] + '">' + esc(x) + '</span>').join('') + ((c.etiquetas || []).length > 4 ? '<span class="etq" style="background:var(--soft);color:var(--muted)">+' + ((c.etiquetas || []).length - 4) + '</span>' : '') + '</span>' : '') +
       (st ? '<span class="etq" style="align-self:flex-start;' + (st.t === 'feita' ? 'background:var(--soft);color:var(--muted)' : 'background:var(--warnBg);color:var(--warn)') + '">' + esc(st.curto) + '</span>' : '') +
@@ -868,7 +915,7 @@
   }
   async function carregarNotas(id) {
     try { const r = await sb.from('notas').select('*').eq('cliente_id', id).order('criado_em', { ascending: false }).limit(200); S.notas[id] = ok(r) || []; } catch (e) { S.notas[id] = []; toast(msgErro(e), true); }
-    render();
+    renderLeve();
   }
   async function nota(id, texto, auto) {
     const r = await sb.from('notas').insert({ cliente_id: id, texto, auto: !!auto, autor_id: S.eu.id }).select().single();
@@ -908,11 +955,12 @@
     const atras = itens.filter((x) => x.atras); const hojeI = itens.filter((x) => !x.atras);
     const feitas = itens.filter((x) => x.feito).length;
     const linha = (x) => '<div class="item"><button type="button" role="checkbox" aria-checked="' + x.feito + '" data-a="concluir" data-tipo="' + x.tipo + '" data-id="' + x.id + '" aria-label="Marcar como feita: ' + esc(x.titulo) + '" style="width:44px;height:44px;border:0;background:transparent;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-left:-10px"><span style="width:24px;height:24px;border-radius:7px;border:2px solid ' + (x.feito ? 'var(--accent)' : 'var(--line2)') + ';background:' + (x.feito ? 'var(--accent)' : 'transparent') + ';color:var(--onAccent);display:flex;align-items:center;justify-content:center;font-size:15px">' + (x.feito ? '✓' : '') + '</span></button><div class="cresce" style="display:flex;flex-direction:column;gap:2px"><span style="font-weight:500;' + (x.feito ? 'text-decoration:line-through;color:var(--muted)' : '') + '">' + esc(x.titulo) + '</span><span class="small muted">' + esc(x.quando) + (x.sub ? ' · ' + esc(x.sub) : '') + '</span>' + (x.tipo === 'ret' ? '<button type="button" class="btn lnk small" data-a="abrirCliente" data-cid="' + x.id + '" style="align-self:flex-start;padding:0;min-height:30px">Abrir cliente →</button>' : '') + '</div><span class="chip" style="background:' + x.tag[1] + ';color:' + x.tag[2] + '">' + x.tag[0] + '</span></div>';
+    const comLimite = (l, k) => { const n = (S.maisTar && S.maisTar[k]) || 50; return l.slice(0, n).map(linha).join('') + (l.length > n ? '<div class="item"><button type="button" class="btn peq" data-a="maisTar" data-k="' + k + '">Mostrar mais (' + (l.length - n) + ')</button></div>' : ''); };
     return '<div style="display:flex;flex-direction:column;gap:4px"><h1>' + (ehGestor() ? 'Minhas tarefas' : 'Tarefas do dia') + '</h1><div class="muted">Retornos do funil, compromissos da agenda e tarefas que você anotar.</div></div>' +
       '<div class="cartao pad" style="display:flex;flex-direction:column;gap:10px"><div class="linha" style="justify-content:space-between"><b>' + feitas + ' de ' + itens.length + ' feitas</b><span class="small" style="color:' + (atras.length ? 'var(--red)' : 'var(--muted)') + '">' + (atras.length ? atras.length + ' atrasada(s)' : 'Nada atrasado') + '</span></div><div style="height:8px;border-radius:4px;background:var(--soft)"><div style="width:' + (itens.length ? Math.round(100 * feitas / itens.length) : 0) + '%;height:8px;border-radius:4px;background:var(--accent)"></div></div>' +
       '<form class="linha" style="gap:8px" data-sub="novaTarefa"><label class="sr" for="n-tar">Nova tarefa</label><input class="inp" id="n-tar" placeholder="Anotar uma tarefa para hoje" style="flex:1 1 220px"><button type="submit" class="btn pri">Adicionar</button></form></div>' +
-      (atras.length ? '<div class="cartao"><div class="pad" style="padding:14px 18px 4px"><div class="rotulo" style="color:var(--red)">Atrasadas</div></div><div class="lista">' + atras.map(linha).join('') + '</div></div>' : '') +
-      '<div class="cartao"><div class="pad" style="padding:14px 18px 4px"><div class="rotulo">Hoje</div></div><div class="lista">' + (hojeI.length ? hojeI.map(linha).join('') : '<div class="vazio">Nenhuma tarefa para hoje.</div>') + '</div></div>';
+      (atras.length ? '<div class="cartao"><div class="pad" style="padding:14px 18px 4px"><div class="rotulo" style="color:var(--red)">Atrasadas</div></div><div class="lista">' + comLimite(atras, 'atras') + '</div></div>' : '') +
+      '<div class="cartao"><div class="pad" style="padding:14px 18px 4px"><div class="rotulo">Hoje</div></div><div class="lista">' + (hojeI.length ? comLimite(hojeI, 'hoje') : '<div class="vazio">Nenhuma tarefa para hoje.</div>') + '</div></div>';
   }
 
   // ---------- AGENDA ----------
@@ -1711,7 +1759,7 @@
     modo: () => { S.modoCor = !S.modoCor; try { localStorage.setItem('eleva-modo', S.modoCor ? 'corretor' : 'gestor'); } catch (e) { /* sem armazenamento */ } S.sino = false; S.menu = false; S.sel = null; const alvo = S.modoCor ? '#/inicio' : '#/painel'; if (location.hash === alvo) render(); else location.hash = alvo; toast(S.modoCor ? 'Você está no modo corretor.' : 'Você voltou ao modo gestor.'); },
     fecharSino: () => { S.sino = false; S.menu = false; S.sel = null; },
     atualizar: () => recarregar(false),
-    fecharModal: () => { if (S.recorte) { URL.revokeObjectURL(S.recorte.url); S.recorte = null; } S.modal = null; render(); },
+    fecharModal: () => { if (S.recorte) { URL.revokeObjectURL(S.recorte.url); S.recorte = null; } S.modal = null; renderLeve(); },
     salvarRecorte: async (el) => {
       const r = S.recorte; if (!r) return; el.disabled = true; el.textContent = 'Salvando…';
       const T = 256, cv = document.createElement('canvas'); cv.width = T; cv.height = T;
@@ -1724,8 +1772,8 @@
     regMais: (el) => { S.reg[el.dataset.k]++; render(); },
     regMenos: (el) => { S.reg[el.dataset.k] = Math.max(0, S.reg[el.dataset.k] - 1); render(); },
     salvarReg: async () => { try { const r = await sb.from('registros').upsert({ corretor_id: S.eu.id, dia: hoje(), ligacoes: S.reg.ligacoes, whatsapp: S.reg.whatsapp, instagram: S.reg.instagram }, { onConflict: 'corretor_id,dia' }).select().single(); const d = ok(r); S.registros = S.registros.filter((x) => !(x.corretor_id === S.eu.id && x.dia === d.dia)).concat([d]); S.reg.salvo = true; render(); toast('Dia registrado.'); } catch (e) { toast(msgErro(e), true); } },
-    abrirCliente: (el) => { if (Date.now() - arrasto.fim < 400) return; const id = +el.dataset.cid; S.sel = id; S.modal = null; if (!S.notas[id]) carregarNotas(id); render(); if (location.hash.indexOf('funil') < 0) location.hash = '#/funil'; },
-    fecharCliente: () => { S.sel = null; render(); },
+    abrirCliente: (el) => { if (Date.now() - arrasto.fim < 400) return; const id = +el.dataset.cid; S.sel = id; S.modal = null; if (!S.notas[id]) carregarNotas(id); renderLeve(); if (location.hash.indexOf('funil') < 0) location.hash = '#/funil'; },
+    fecharCliente: () => { S.sel = null; renderLeve(); },
     limparFiltros: () => { S.f.busca = ''; S.f.origem = ''; S.f.etiqueta = ''; S.f.corretor = ''; render(); },
     fecharBloqueio: () => { S.bloqueio = ''; render(); },
     novoCliente: () => { S.modal = janelaNovoCliente(); render(); const el = document.getElementById('c-nome'); if (el) el.focus(); },
@@ -1744,7 +1792,7 @@
         render();
       } catch (e) { toast(msgErro(e), true); }
     },
-    abrirMsg: (el) => { const c = S.clientes.find((x) => x.id === S.sel); if (!c) return; S.wa = { cid: c.id, tipo: el.dataset.k, txt: montarMsg(el.dataset.k, c) }; S.modal = janelaMsg(); render(); },
+    abrirMsg: (el) => { const c = S.clientes.find((x) => x.id === S.sel); if (!c) return; S.wa = { cid: c.id, tipo: el.dataset.k, txt: montarMsg(el.dataset.k, c) }; S.modal = janelaMsg(); renderLeve(); },
     enviarWa: async (el, ev) => {
       const w = S.wa || {}; const c = S.clientes.find((x) => x.id === w.cid);
       if (!c || !String(w.txt || '').trim()) { ev.preventDefault(); toast('Escreva a mensagem.', true); return; }
@@ -1856,6 +1904,8 @@
     verAuditoria: async () => { const r = await sb.from('auditoria').select('quando,quem_nome,acao,tabela,registro,antes,depois,ip,navegador').order('quando', { ascending: false }).limit(200); if (r.error) { toast(/auditoria|relation|exist|schema cache/i.test(r.error.message || '') ? 'Falta rodar a atualização do banco (banco.sql) no Supabase.' : msgErro(r.error), true); return; } S.aud = r.data || []; render(); },
     verBot: async () => { const r = await sb.rpc('chave_botconversa'); if (r.error) { toast('Não deu para carregar a integração. Rode a atualização do banco.', true); return; } S.chaveBot = r.data; render(); },
     copiarBot: async (el) => { try { await navigator.clipboard.writeText(el.dataset.k === 'url' ? urlBot() : corpoBot()); toast('Copiado.'); } catch (e) { toast('Não deu para copiar. Selecione o texto e copie.', true); } },
+    maisCol: (el) => { const id = el.dataset.id; S.maisCol = S.maisCol || {}; S.maisCol[id] = limiteCol(id) + 100; render(); },
+    maisTar: (el) => { const k = el.dataset.k; S.maisTar = S.maisTar || {}; S.maisTar[k] = (S.maisTar[k] || 50) + 100; render(); },
     cafeQuem: (el) => { S.modal = janelaCurtidas(el.dataset.id); render(); },
     cafeCurtir: async (el) => {
       const id = el.dataset.id; if (!cafeAchar(id) || (S.curtindo = S.curtindo || {})[id]) return; S.curtindo[id] = true;
@@ -2134,7 +2184,7 @@
     ev.preventDefault(); comEspera(fn(el, ev));
   });
   document.addEventListener('keydown', (ev) => {
-    if (ev.key === 'Escape') { if (S.sino) { S.sino = false; render(); } else if (S.modal) { S.modal = null; render(); } else if (S.sel) { S.sel = null; render(); } else if (S.menu) { S.menu = false; render(); } }
+    if (ev.key === 'Escape') { if (S.sino) { S.sino = false; render(); } else if (S.modal) { S.modal = null; renderLeve(); } else if (S.sel) { S.sel = null; renderLeve(); } else if (S.menu) { S.menu = false; render(); } }
     if (ev.key === 'Enter' && ev.target.matches('tr[data-a]')) { ev.preventDefault(); A[ev.target.dataset.a](ev.target, ev); }
   });
   document.addEventListener('change', (ev) => { const el = ev.target.closest('[data-ch]'); if (el && CH[el.dataset.ch]) comEspera(CH[el.dataset.ch](el, ev)); });
@@ -2175,6 +2225,33 @@
     window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
   });
 
+  // no telefone: segurar o cartão por um instante e arrastar; deslizar normal só rola o funil
+  function ligarArrasteToque() {
+    const kb = document.getElementById('kanban'); if (!kb) return;
+    let card = null, timer = null, fant = null, sobre = null, sx = 0, sy = 0, x = 0, y = 0, ox = 0, oy = 0, rolar = null;
+    const marcar = (col) => { if (sobre === col) return; if (sobre) sobre.classList.remove('sobre'); sobre = col; if (sobre) sobre.classList.add('sobre'); };
+    const por = () => { fant.style.left = (x - ox) + 'px'; fant.style.top = (y - oy) + 'px'; const hit = document.elementFromPoint(x, y); marcar(hit ? hit.closest('.coluna') : null); };
+    const soltar = () => { clearTimeout(timer); clearInterval(rolar); if (fant) { fant.remove(); fant = null; card.style.opacity = ''; kb.classList.remove('arrastando'); arrasto.fim = Date.now(); } marcar(null); card = null; };
+    kb.addEventListener('touchstart', (ev) => {
+      soltar(); const c = ev.target.closest('.card'); if (!c || ev.touches.length !== 1) return;
+      card = c; sx = x = ev.touches[0].clientX; sy = y = ev.touches[0].clientY;
+      timer = setTimeout(() => {
+        const r = card.getBoundingClientRect(); ox = sx - r.left; oy = sy - r.top;
+        fant = card.cloneNode(true); fant.classList.add('fantasma'); fant.style.width = r.width + 'px'; document.body.appendChild(fant); card.style.opacity = '.35'; kb.classList.add('arrastando'); por();
+        try { if (navigator.vibrate) navigator.vibrate(15); } catch (e) { /* aparelho sem vibração */ }
+        rolar = setInterval(() => { const w = window.innerWidth; const px = x > w - 56 ? 12 : x < 56 ? -12 : 0; const py = y > window.innerHeight - 70 ? 10 : y < 110 ? -10 : 0; if (px) kb.scrollLeft += px; if (py) window.scrollBy(0, py); if (px || py) por(); }, 16);
+      }, 320);
+    }, { passive: true });
+    kb.addEventListener('touchmove', (ev) => {
+      if (!card) return; x = ev.touches[0].clientX; y = ev.touches[0].clientY;
+      if (!fant) { if (Math.abs(x - sx) + Math.abs(y - sy) > 10) { clearTimeout(timer); card = null; } return; }
+      ev.preventDefault(); por();
+    }, { passive: false });
+    kb.addEventListener('touchend', (ev) => { const id = card && +card.dataset.cid, col = sobre, foi = !!fant; soltar(); if (foi) { ev.preventDefault(); if (col) moverCliente(id, +col.dataset.eid); } }, { passive: false });
+    kb.addEventListener('touchcancel', soltar, { passive: true });
+    kb.addEventListener('contextmenu', (ev) => { if (card) ev.preventDefault(); });
+  }
+
   // tempo real: quando alguém mexe em cliente, pontos ou agenda, a tela de todos atualiza
   let tempoReal = null, recargaTimer = null, recargaPendente = false;
   const podeRecarregar = () => document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel && !S.recorte && rota() !== 'distribuir' && !document.activeElement.matches('input,textarea,select') && !document.querySelector('.fantasma');
@@ -2186,14 +2263,14 @@
       tempoReal = sb.channel('eleva-mudancas');
       ['clientes', 'pontos', 'compromissos', 'leads_fila', 'analises'].concat(S.curtOk ? ['cafe_curtidas'] : []).forEach((t) => tempoReal.on('postgres_changes', { event: '*', schema: 'public', table: t }, agendarRecarga));
       tempoReal.subscribe();
-    } catch (e) { /* sem tempo real: a atualização a cada 30 segundos continua */ }
+    } catch (e) { /* sem tempo real: a atualização a cada minuto e meio continua */ }
   }
   setInterval(() => { if (recargaPendente && podeRecarregar()) { recargaPendente = false; recarregar(true); } }, 3000);
   window.addEventListener('hashchange', () => { if (rota() === 'distribuir' && pode('distribuir')) carregarFila().then(() => { if (rota() === 'distribuir' && !S.modal && !document.activeElement.matches('input,textarea,select')) render(); }); });
   window.addEventListener('hashchange', () => { if (rota() === 'pontos' && S.carregado) carregarTabela().then(render); });
   window.addEventListener('hashchange', () => { S.menu = false; if (rota() !== 'funil') S.sel = null; render(); window.scrollTo(0, 0); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel) recarregar(true); });
-  setInterval(() => { if (document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel && !S.recorte && rota() !== 'distribuir' && !document.activeElement.matches('input,textarea,select')) recarregar(true); }, 30000);
+  setInterval(() => { if (document.visibilityState === 'visible' && S.sessao && S.carregado && !S.modal && !S.sel && !S.recorte && rota() !== 'distribuir' && !document.activeElement.matches('input,textarea,select')) recarregar(true); }, 90000);
 
   sb.auth.onAuthStateChange((evento, sessao) => {
     if (evento === 'SIGNED_IN' && S.sessao && sessao && S.sessao.user.id === sessao.user.id) { S.sessao = sessao; return; }

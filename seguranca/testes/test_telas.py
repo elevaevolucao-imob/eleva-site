@@ -778,3 +778,109 @@ def test_curtir_e_ver_quem_curtiu(navegador, servidor):
     um.locator("[data-a='cafeCurtir']").click()
     assert um.locator(".cf-curt").inner_text() == "Ninguém curtiu ainda"
     ctx.close()
+
+
+# ---------- Telefone ----------
+ROTAS_CEL = ["painel", "cafe", "funil", "distribuir", "analises", "agenda", "tarefas", "banco", "pontos", "equipe", "config"]
+
+
+def _celular(navegador, servidor, rota, larg=360, n=30, atraso=0):
+    db = _db(MESTRE)
+    db["rpc"]["ranking_equipe"] = [{"id": MESTRE, "nome": "Matheus", "foto": None, "pts": 3}]
+    db["perfis"][1].update(nome="Bruno Montenegro", foto=None)
+    db["etapas"] = [{"id": i + 1, "nome": x, "cor": "#4A86C5", "ordem": i, "prazo_dias": 1, "tipo": "novo" if i == 0 else "normal"}
+                    for i, x in enumerate(["Novo", "Em tentativa", "2ª tentativa", "3ª tentativa", "Em conversa"])]
+    db["clientes"] = [{**db["clientes"][0], "id": i + 1, "nome": f"Cliente {i + 1}", "etiquetas": [], "etapa_id": i % 5 + 1} for i in range(n)]
+    ctx = navegador.new_context(viewport={"width": larg, "height": 780}, is_mobile=True, has_touch=True)
+    pg = ctx.new_page()
+    pg.erros = []
+    pg.on("pageerror", lambda e: pg.erros.append(str(e)))
+    pg.add_init_script("window.__DB = " + json.dumps(db) + ";")
+    falso = FALSO.replace("update(x) {", "update(x) { if (tabela === 'clientes') { linhas = linhas.map((l) => Object.assign({}, l, x)); const eq0 = api.eq; }")
+    if atraso:
+        falso = falso.replace("Promise.resolve({ data", f"new Promise((r) => setTimeout(r, {atraso})).then(() => ({{ data").replace("error: null })", "error: null }))")
+    pg.route("**/sistema/supabase.js*", lambda r: r.fulfill(status=200, content_type="text/javascript", body=falso))
+    pg.goto(f"{servidor}/sistema/index.html#/{rota}")
+    pg.wait_for_selector("#app :is(h1, h2)")
+    pg.wait_for_timeout(300)
+    return ctx, pg
+
+
+def _dedo(ctx, pg, pontos, segurar=0):
+    c = ctx.new_cdp_session(pg)
+    x, y = pontos[0]
+    c.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [{"x": x, "y": y}]})
+    pg.wait_for_timeout(segurar)
+    for a, b in zip(pontos, pontos[1:]):
+        for k in range(1, 9):
+            c.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{"x": a[0] + (b[0] - a[0]) * k / 8, "y": a[1] + (b[1] - a[1]) * k / 8}]})
+            pg.wait_for_timeout(16)
+    c.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    pg.wait_for_timeout(500)
+
+
+@pytest.mark.parametrize("rota", ROTAS_CEL)
+def test_celular_nada_escapa_para_o_lado(navegador, servidor, rota):
+    ctx, pg = _celular(navegador, servidor, rota)
+    assert pg.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth") == 0, "a página inteira anda para o lado"
+    for a in ("tema", "sino", "atualizar", "menu"):
+        r = pg.locator(f".barra [data-a='{a}']").bounding_box()
+        assert r and r["x"] >= 0 and r["x"] + r["width"] <= 360, f"botão {a} fora da tela"
+    assert pg.erros == []
+    ctx.close()
+
+
+def test_celular_modo_escuro_e_modo_corretor_alcancaveis(navegador, servidor):
+    ctx, pg = _celular(navegador, servidor, "funil")
+    pg.locator(".barra [data-a='tema']").tap()
+    assert pg.evaluate("document.documentElement.dataset.theme") == "dark"
+    pg.locator(".barra [data-a='menu']").tap()
+    pg.wait_for_timeout(300)
+    pg.locator("#menu-lateral [data-a='modo']").tap()
+    pg.wait_for_selector("text=Início")
+    ctx.close()
+
+
+def test_celular_deslizar_sobre_cartao_rola_o_funil_e_nao_volta(navegador, servidor):
+    ctx, pg = _celular(navegador, servidor, "funil")
+    b = pg.locator(".card").first.bounding_box()
+    y = b["y"] + b["height"] / 2
+    _dedo(ctx, pg, [(300, y), (40, y)])
+    x = pg.evaluate("document.getElementById('kanban').scrollLeft")
+    assert x > 100, "deslizar em cima do cartão não rolou o funil"
+    pg.evaluate("window.__marca = document.getElementById('kanban')")
+    pg.locator(".coluna").nth(1).locator(".card").first.tap()
+    pg.wait_for_selector("aside.painel")
+    assert pg.evaluate("window.__marca.isConnected"), "a página foi refeita só para abrir o cliente"
+    pg.locator("aside.painel [aria-label='Fechar detalhes']").tap()
+    assert abs(pg.evaluate("document.getElementById('kanban').scrollLeft") - x) < 60, "o funil voltou para o começo"
+    assert pg.erros == []
+    ctx.close()
+
+
+def test_celular_segurar_e_arrastar_muda_de_etapa(navegador, servidor):
+    ctx, pg = _celular(navegador, servidor, "funil", larg=700)
+    a = pg.locator(".coluna").nth(0).locator(".card").first.bounding_box()
+    d = pg.locator(".coluna").nth(1).bounding_box()
+    y = a["y"] + 20
+    _dedo(ctx, pg, [(a["x"] + 60, y), (d["x"] + 80, y + 30)], segurar=450)
+    ups = pg.evaluate("window.__gravacoes.filter((g) => g[0] === 'update' && g[1] === 'clientes').map((g) => g[2].etapa_id)")
+    assert ups == [2] and pg.locator(".fantasma").count() == 0 and pg.locator("aside.painel").count() == 0
+    ctx.close()
+
+
+def test_celular_tabela_vira_ficha_e_campo_nao_da_zoom(navegador, servidor):
+    ctx, pg = _celular(navegador, servidor, "equipe")
+    t = pg.locator("table.ficha").first
+    assert t.evaluate("(e) => e.scrollWidth <= e.clientWidth + 1") and t.locator("td[data-l='Usuário']").count() == 2
+    assert pg.locator("#e-nome").evaluate("(e) => parseFloat(getComputedStyle(e).fontSize)") >= 16
+    ctx.close()
+
+
+def test_coluna_grande_mostra_aos_poucos(navegador, servidor):
+    ctx, pg = _celular(navegador, servidor, "funil", n=600)
+    c = pg.locator(".coluna").first
+    assert c.locator(".card").count() == 40 and c.locator(".cab .n").inner_text() == "120"
+    c.locator("[data-a='maisCol']").tap()
+    assert c.locator(".card").count() == 120
+    ctx.close()

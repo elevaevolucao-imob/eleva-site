@@ -923,3 +923,52 @@ def test_painel_documentacoes_visitas_e_contatos_vem_da_fonte_certa(navegador, s
     assert pg.locator(".kcard").nth(0).get_attribute("href") == "#/analises"
     assert erros == []
     ctx.close()
+
+
+# ---------- entrada e troca de senha ----------
+def _login(navegador, servidor, certo="jaaziel.santos"):
+    ctx = navegador.new_context()
+    pg = ctx.new_page()
+    pg.add_init_script("window.__DB = " + json.dumps({**_db(CORRETOR), "sessao": None}) + ";")
+    falso = FALSO + """
+;(() => { const cria = window.supabase.createClient; window.supabase.createClient = (...a) => { const c = cria(...a);
+  c.auth.signInWithPassword = async (d) => { window.__entrou = d; return d.email.split('@')[0] === '%s' ? { data: {}, error: null } : { data: null, error: { message: 'Invalid login credentials' } }; };
+  return c; }; })();""" % certo
+    pg.route("**/sistema/supabase.js*", lambda r: r.fulfill(status=200, content_type="text/javascript", body=falso))
+    pg.goto(f"{servidor}/sistema/index.html")
+    pg.wait_for_selector("#usuario", timeout=10000)
+    return ctx, pg
+
+
+def test_usuario_errado_nao_fica_guardado(navegador, servidor):
+    ctx, pg = _login(navegador, servidor)
+    pg.fill("#usuario", "jaziel.santos")
+    pg.fill("#senha", "qualquer123")
+    pg.click("#btn-entrar")
+    pg.wait_for_selector("[role=alert]")
+    assert pg.evaluate("localStorage.getItem('eleva-usuario')") is None
+    pg.fill("#usuario", " Jaaziel.Santos@corretores.elevaevolucao.com.br ")
+    pg.fill("#senha", "qualquer123")
+    pg.click("#btn-entrar")
+    pg.wait_for_function("localStorage.getItem('eleva-usuario') === 'jaaziel.santos'")
+    assert pg.evaluate("window.__entrou.email").startswith("jaaziel.santos@")
+    ctx.close()
+
+
+def test_troca_de_senha_diz_de_qual_usuario_ela_e(navegador, servidor):
+    ctx, pg, erros = _abrir(navegador, servidor, CORRETOR, "#/config")
+    campo = pg.locator("form[data-sub='minhaSenha'] input[autocomplete='username']")
+    assert campo.input_value() == "bruno" and not campo.is_editable()
+    _limpo(pg, erros)
+    ctx.close()
+    ctx = navegador.new_context()
+    pg = ctx.new_page()
+    db = _db(CORRETOR)
+    db["perfis"][1]["trocar_senha"] = True
+    pg.add_init_script("window.__DB = " + json.dumps(db) + ";")
+    pg.route("**/sistema/supabase.js*", lambda r: r.fulfill(status=200, content_type="text/javascript", body=FALSO))
+    pg.goto(f"{servidor}/sistema/index.html")
+    campo = pg.locator("form[data-sub='trocarSenha'] input[autocomplete='username']")
+    campo.wait_for()
+    assert campo.input_value() == "bruno"
+    ctx.close()

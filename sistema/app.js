@@ -44,12 +44,16 @@
   const fone55 = (s) => { let d = soDigitos(s); if (d.length === 10 || d.length === 11) d = '55' + d; return d; };
   const semAcento = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const sugUsuario = (n) => { const p = semAcento(n).toLowerCase().replace(/[^a-z\s]/g, '').trim().split(/\s+/).filter(Boolean); return p.length ? (p.length > 1 ? p[0] + '.' + p[p.length - 1] : p[0]) : ''; };
+  // aceita o usuário com espaço, acento, maiúscula ou com o endereço completo colado
+  const limparUsuario = (s) => semAcento(s).toLowerCase().replace(/\s+/g, '').replace(/@.*$/, '');
+  // o celular só atualiza a senha guardada se o formulário disser de qual usuário ela é
+  const campoUsuarioFixo = () => '<label class="campo">Seu usuário<input class="inp mono" name="username" autocomplete="username" readonly value="' + esc(S.eu.usuario) + '"></label>';
   const gerarSenha = () => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789'; const r = new Uint32Array(10); let s = ''; while (!/\d/.test(s) || !/[A-Za-z]/.test(s)) { crypto.getRandomValues(r); s = Array.from(r, (x) => A[x % A.length]).join(''); } return s; };
   const senhaFraca = (s) => s.length < 10 || !/[A-Za-z]/.test(s) || !/\d/.test(s);
   const SENHA_REGRA = 'A senha precisa ter pelo menos 10 caracteres, com letras e números.';
   const msgErro = (e) => {
     const m = (e && (e.message || e.error_description)) || String(e || 'Erro');
-    if (/Invalid login credentials/i.test(m)) return 'Usuário ou senha incorretos.';
+    if (/Invalid login credentials/i.test(m)) return 'Usuário ou senha incorretos. Confira o usuário letra por letra e use a última senha que você criou, não a provisória.';
     if (/banned/i.test(m)) return 'Este acesso está bloqueado. Fale com o gestor.';
     if (/Failed to fetch|NetworkError|network/i.test(m)) return 'Sem conexão com a internet. Tente de novo.';
     if (/should be different/i.test(m)) return 'A senha nova precisa ser diferente da atual.';
@@ -394,7 +398,7 @@
       '<div class="tit"><h1>Acesso do corretor</h1><div class="muted">Entre com o usuário e a senha que você recebeu do gestor.</div></div>' +
       (l.erro ? '<div class="aviso erro" role="alert">' + esc(l.erro) + '</div>' : '') +
       '<label class="campo" for="usuario">Usuário<span class="cx-in">' + ic('usuario', 22) + '<input id="usuario" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Ex.: matheus.esdras" value="' + esc(usuarioSalvo()) + '" required></span></label>' +
-      '<label class="campo" for="senha">Senha<span class="cx-in">' + ic('cadeado', 22) + '<input id="senha" name="password" type="' + (l.ver ? 'text' : 'password') + '" autocomplete="current-password" placeholder="Sua senha" required><button type="button" class="olho" data-a="verSenha" aria-label="' + (l.ver ? 'Ocultar senha' : 'Mostrar senha') + '">' + ic('olho', 22) + '</button></span></label>' +
+      '<label class="campo" for="senha">Senha<span class="cx-in">' + ic('cadeado', 22) + '<input id="senha" name="password" type="' + (l.ver ? 'text' : 'password') + '" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Sua senha" required><button type="button" class="olho" data-a="verSenha" aria-label="' + (l.ver ? 'Ocultar senha' : 'Mostrar senha') + '">' + ic('olho', 22) + '</button></span></label>' +
       '<label class="manter"><input type="checkbox" id="manter"' + (manterOn() ? ' checked' : '') + '> Manter conectado neste aparelho</label>' +
       '<button type="submit" class="btn pri" id="btn-entrar">Entrar</button>' +
       '<button type="button" class="btn lnk" data-a="esqueci">Esqueci minha senha</button>' +
@@ -417,7 +421,7 @@
     return '<div class="login">' + fundoLogin() + '<form class="caixa" data-sub="trocarSenha">' + logoV() +
       '<div class="tit"><h1>Crie a sua senha</h1><div class="muted">Olá, ' + esc(S.eu.nome.split(' ')[0]) + '! Você entrou com uma senha provisória. Agora crie uma senha só sua.</div></div>' +
       (S.login.erro ? '<div class="aviso erro" role="alert">' + esc(S.login.erro) + '</div>' : '') +
-      '<label class="campo">Nova senha (mínimo 10, com letras e números)<input class="inp" id="n-senha" type="password" autocomplete="new-password" required minlength="10"></label>' +
+      campoUsuarioFixo() + '<label class="campo">Nova senha (mínimo 10, com letras e números)<input class="inp" id="n-senha" type="password" autocomplete="new-password" required minlength="10"></label>' +
       '<label class="campo">Repita a nova senha<input class="inp" id="n-senha2" type="password" autocomplete="new-password" required minlength="10"></label>' +
       '<button type="submit" class="btn pri">Salvar e entrar</button><button type="button" class="btn lnk" data-a="sair">Sair</button></form></div>';
   }
@@ -1411,7 +1415,7 @@
       '</tbody></table></div></div>' +
       '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;border-style:dashed" data-sub="criarAcesso"><h2>Criar novo acesso</h2><div class="linha" style="gap:12px;align-items:flex-end"><label class="campo" style="flex:1 1 220px">Nome completo<input class="inp" id="e-nome" data-in="eNome" value="' + esc(nv.eNome || '') + '" placeholder="Ex.: Leonardo Santos" required></label><label class="campo" style="flex:1 1 180px">Usuário<input class="inp mono" id="e-usuario" data-in="eUsuario" value="' + esc(nv.eUsuario || '') + '" placeholder="' + esc(sugUsuario(nv.eNome || '') || 'Ex.: leonardo.santos') + '" autocapitalize="none" spellcheck="false"></label><label class="campo">Perfil<select class="inp" id="e-papel"><option value="corretor">Corretor</option>' + (ehMestre() ? '<option value="gestor">Gestor</option>' : '') + '</select></label><button type="submit" class="btn pri">Criar acesso</button></div><div class="small muted">Se deixar o usuário em branco, o sistema usa nome.sobrenome. A senha provisória é gerada sozinha.</div></form>';
   }
-  const msgAcesso = (nome, usuario, senha) => 'Olá, ' + nome.split(' ')[0] + '! Este é o seu acesso ao sistema da Eleva: ' + location.origin + location.pathname + ' . Usuário: ' + usuario + '. Senha provisória: ' + senha + '. No primeiro acesso, o sistema pede para você criar uma senha nova. Não compartilhe com ninguém.';
+  const msgAcesso = (nome, usuario, senha) => 'Olá, ' + nome.split(' ')[0] + '! Este é o seu acesso ao sistema da Eleva: ' + location.origin + location.pathname + '\n\nUsuário: ' + usuario + '\nSenha provisória: ' + senha + '\n\nNo primeiro acesso, o sistema pede para você criar uma senha nova. Não compartilhe com ninguém.';
 
   // ---------- banco de leads (fonte única: o que está represado no servidor) ----------
   async function carregarBanco() {
@@ -1660,7 +1664,7 @@
     const p = lerTema();
     const op = (v, t, d) => '<button type="button" role="radio" aria-checked="' + (p === v) + '" data-a="setTema" data-k="' + v + '" class="cartao" style="flex:1 1 180px;text-align:left;padding:16px;border:' + (p === v ? '2px solid var(--accent)' : '1px solid var(--line2)') + ';display:flex;flex-direction:column;gap:4px;color:var(--txt)"><b>' + t + '</b><span class="small muted">' + d + '</span></button>';
     return '<h1>Configurações</h1><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Foto de perfil</h2><div class="linha" style="gap:16px">' + avatar(S.eu, 84) + '<div style="display:flex;flex-direction:column;gap:8px"><label class="btn pri" style="align-self:flex-start">Escolher foto<input type="file" accept="image/*" class="sr" data-ch="foto" data-id="' + S.eu.id + '"></label>' + (S.eu.foto ? '<button type="button" class="btn lnk perigo" data-a="tirarFoto" data-id="' + S.eu.id + '" style="align-self:flex-start;padding:0">Tirar foto</button>' : '') + '<span class="small muted">A foto aparece no menu, no painel e no ranking.</span></div></div></div><div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2 id="t-ap">Aparência</h2><div class="small muted">A escolha fica salva neste aparelho.</div><div role="radiogroup" aria-labelledby="t-ap" class="linha">' + op('light', 'Claro', 'Fundo branco-gelo e letras azuis.') + op('dark', 'Escuro', 'Fundo azul-marinho, bom para a noite.') + op('auto', 'Automático', 'Segue o modo do aparelho.') + '</div></div>' +
-      '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;max-width:560px" data-sub="minhaSenha"><h2>Trocar minha senha</h2><label class="campo">Nova senha (mínimo 10, com letras e números)<input class="inp" type="password" id="c-senha" autocomplete="new-password" minlength="10" required></label><label class="campo">Repita a nova senha<input class="inp" type="password" id="c-senha2" autocomplete="new-password" minlength="10" required></label><button type="submit" class="btn pri" style="align-self:flex-start">Salvar nova senha</button></form>' +
+      '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;max-width:560px" data-sub="minhaSenha"><h2>Trocar minha senha</h2>' + campoUsuarioFixo() + '<label class="campo">Nova senha (mínimo 10, com letras e números)<input class="inp" type="password" id="c-senha" autocomplete="new-password" minlength="10" required></label><label class="campo">Repita a nova senha<input class="inp" type="password" id="c-senha2" autocomplete="new-password" minlength="10" required></label><button type="submit" class="btn pri" style="align-self:flex-start">Salvar nova senha</button></form>' +
       (pode('integracao') ? cartaoBot() + cartaoAnalises() : '') + (ehMestre() && ehGestor() ? cartaoAuditoria() + cartaoReset() : '') +
       '<div class="cartao pad"><h2>Conta</h2><div class="muted" style="margin-top:6px">' + esc(S.eu.nome) + ' · usuário <span class="mono">' + esc(S.eu.usuario) + '</span> · ' + (ehGestor() ? 'Gestor' : 'Corretor') + '</div><button type="button" class="btn" data-a="sair" style="margin-top:12px">Sair do sistema</button></div>';
   }
@@ -2021,12 +2025,14 @@
 
   const SUB = {
     entrar: async () => {
-      const u = val('usuario').trim().toLowerCase(); const s = val('senha');
+      const u = limparUsuario(val('usuario')); const s = val('senha');
       const manter = !!(document.getElementById('manter') || {}).checked;
-      try { localStorage.setItem('eleva-manter', manter ? '1' : '0'); if (manter) localStorage.setItem('eleva-usuario', u); else localStorage.removeItem('eleva-usuario'); } catch (e) { /* sem armazenamento */ }
+      try { localStorage.setItem('eleva-manter', manter ? '1' : '0'); } catch (e) { /* sem armazenamento */ }
       const b = document.getElementById('btn-entrar'); if (b) { b.disabled = true; b.textContent = 'Entrando…'; }
       const r = await sb.auth.signInWithPassword({ email: u + DOMINIO, password: s });
       if (r.error) { S.login.erro = msgErro(r.error); render(); const el = document.getElementById('usuario'); if (el) el.value = u; return; }
+      // só guarda o usuário depois que ele entrou: um nome digitado errado não pode voltar preenchido toda vez
+      try { if (manter) localStorage.setItem('eleva-usuario', u); else localStorage.removeItem('eleva-usuario'); } catch (e) { /* sem armazenamento */ }
       S.login.erro = '';
     },
     primeiro: async () => {

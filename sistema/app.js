@@ -249,16 +249,22 @@
     S.carregado = true;
   }
   // Quantas mensagens de tentativa cada cliente já recebeu (vem do histórico, em páginas de mil)
+  // e todo contato feito pelo sistema (mensagem ou ligação), que alimenta o "Contatos feitos" do painel.
+  async function notasDe(inicio) {
+    const todas = []; let ult = 0;
+    for (let pg = 0; pg < 30; pg++) {
+      const l = ok(await sb.from('notas').select('id,cliente_id,autor_id,texto,criado_em').eq('auto', true).like('texto', inicio + '%').gt('id', ult).order('id').limit(1000)) || [];
+      todas.push(...l); if (l.length < 1000) break; ult = l[l.length - 1].id;
+    }
+    return todas.filter((x) => String(x.texto || '').startsWith(inicio));
+  }
+  const contatoDe = (x) => ({ dia: isoDe(new Date(x.criado_em)), uid: x.autor_id, canal: /^Tentativa por liga/.test(x.texto) ? 'ligacoes' : 'whatsapp' });
   async function carregarTentativas() {
-    const t = {}; let ult = 0;
     try {
-      for (let pg = 0; pg < 30; pg++) {
-        const l = ok(await sb.from('notas').select('id,cliente_id,criado_em').eq('auto', true).like('texto', 'Tentativa por WhatsApp%').gt('id', ult).order('id').limit(1000)) || [];
-        l.forEach((x) => { const y = t[x.cliente_id] = t[x.cliente_id] || { n: 0, em: '' }; y.n++; y.em = x.criado_em; });
-        if (l.length < 1000) break; ult = l[l.length - 1].id;
-      }
-      S.tent = t;
-    } catch (e) { S.tent = S.tent || {}; }
+      const [tent, msgs] = await Promise.all([notasDe('Tentativa por '), notasDe('Mensagem enviada')]); const t = {};
+      tent.forEach((x) => { if (!/^Tentativa por WhatsApp/.test(x.texto)) return; const y = t[x.cliente_id] = t[x.cliente_id] || { n: 0, em: '' }; y.n++; y.em = x.criado_em; });
+      S.tent = t; S.contatos = tent.concat(msgs).map(contatoDe);
+    } catch (e) { S.tent = S.tent || {}; S.contatos = S.contatos || []; }
   }
   async function carregarRanking() {
     const iv = intervalo(ehGestor() ? S.f.per : 'mes');
@@ -729,13 +735,26 @@
   function kpisMetas(iv) {
     const dias = Math.round((dataDe(iv[1]) - dataDe(iv[0])) / 864e5) + 1;
     const ant = [addDias(iv[0], -dias), addDias(iv[0], -1)];
-    const eDoc = S.etapas.find((e) => /document/i.test(e.nome)); const eVis = S.etapas.find((e) => /visita/i.test(e.nome) && /agend/i.test(e.nome)) || S.etapas.find((e) => /visita/i.test(e.nome));
+    const eVis = S.etapas.find((e) => /visita/i.test(e.nome) && /agend/i.test(e.nome)) || S.etapas.find((e) => /visita/i.test(e.nome));
     const alvo = (t) => { const k = t.lastIndexOf(' para '); return k >= 0 ? t.slice(k + 6).replace(/\.$/, '').trim() : ''; };
     const movsPara = (e) => (e ? (S.movs || []).filter((m) => alvo(m.texto) === e.nome || (numTent(e) && numNome(alvo(m.texto)) === numTent(e))) : []);
     const dDe = (iso) => isoDe(new Date(iso));
-    const contarMov = (lista, a, b) => new Set(lista.filter((m) => { const d = dDe(m.criado_em); return d >= a && d <= b; }).map((m) => m.cliente_id)).size;
-    const somaReg = (a, b) => S.registros.filter((r) => r.dia >= a && r.dia <= b).reduce((t, r) => t + (r.ligacoes || 0) + (r.whatsapp || 0) + (r.instagram || 0), 0);
-    const mDoc = movsPara(eDoc), mVis = movsPara(eVis);
+    const entre = (d, a, b) => d >= a && d <= b;
+    // Documentações: as análises de crédito enviadas (aba Análises de crédito)
+    const docsEm = (a, b) => S.analises.filter((x) => entre(dDe(x.enviado_em), a, b)).length;
+    // Contatos: o que o sistema registrou sozinho ou o que o corretor anotou no dia, o que for maior (sem somar duas vezes)
+    const dc = {}; const doDia = (dia, uid) => { const k = dia + '|' + uid; return (dc[k] = dc[k] || { dia, aut: { ligacoes: 0, whatsapp: 0 }, man: {} }); };
+    (S.contatos || []).forEach((x) => { doDia(x.dia, x.uid).aut[x.canal]++; });
+    S.registros.forEach((r) => { doDia(r.dia, r.corretor_id).man = r; });
+    const ld = Object.values(dc).map((x) => [x.dia, Math.max(x.aut.ligacoes, x.man.ligacoes || 0) + Math.max(x.aut.whatsapp, x.man.whatsapp || 0) + (x.man.instagram || 0)]);
+    const contEm = (a, b) => ld.reduce((t, x) => t + (entre(x[0], a, b) ? x[1] : 0), 0);
+    // Visitas, pelo dia em que foram marcadas: agenda, etapa do funil ou ação aprovada. A mesma visita lançada em dois lugares no mesmo dia conta uma vez
+    const dv = {}; const visita = (dia, uid, fonte) => { const k = dia + '|' + uid; const o = dv[k] = dv[k] || { dia, agenda: 0, funil: 0, pontos: 0 }; o[fonte]++; };
+    S.compromissos.forEach((c) => { if (!c.geral && /\bvisit(a|as|ar)\b/i.test(c.titulo) && !/cancel/i.test(c.titulo)) visita(dDe(c.criado_em || c.quando), c.corretor_id, 'agenda'); });
+    const jaMov = new Set(); movsPara(eVis).forEach((m) => { const d = dDe(m.criado_em); const k = d + '|' + m.cliente_id; if (jaMov.has(k)) return; jaMov.add(k); const c = S.clientes.find((x) => x.id === m.cliente_id); visita(d, c ? c.corretor_id : 'c' + m.cliente_id, 'funil'); });
+    S.pontos.forEach((x) => { if (x.tipo === 'visita_agendada' && x.status === 'aprovado' && x.pontos > 0) visita(dDe(x.criado_em), x.corretor_id, 'pontos'); });
+    const lv = Object.values(dv).map((o) => [o.dia, Math.max(o.agenda, o.funil, o.pontos)]);
+    const visEm = (a, b) => lv.reduce((t, x) => t + (entre(x[0], a, b) ? x[1] : 0), 0);
     const passos = dias <= 31 ? 1 : 7; const pts = [];
     for (let d = iv[0]; d <= iv[1]; d = addDias(d, passos)) pts.push([d, addDias(d, passos - 1) > iv[1] ? iv[1] : addDias(d, passos - 1)]);
     const serie = (f) => pts.map((x) => f(x[0], x[1]));
@@ -749,11 +768,11 @@
     const chip = (d) => '<span class="kchip ' + d[1] + '">' + d[0] + '</span>';
     const ICK = { doc: 'M7 3h7l4 4v14H7zM10 11h6M10 15h6', cal: 'M4 6h16v14H4zM4 10h16M8 3v5M16 3v5', pes: 'M12 12a4 4 0 100-8 4 4 0 000 8zM5 21a7 7 0 0114 0', ale: 'M12 3a9 9 0 110 18 9 9 0 010-18zM12 8v5M12 16.5v.5' };
     const card = (ic, bg, fg, rot, num, de, d, sp, href) => '<a class="kcard" href="' + href + '"><div class="linha" style="gap:12px;flex-wrap:nowrap"><span class="kic" style="background:' + bg + ';color:' + fg + '"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + ICK[ic] + '"/></svg></span><span class="kl">' + rot + '</span></div><div class="kv">' + num + (de != null ? ' <small>' + de + '</small>' : '') + '</div><div class="linha" style="justify-content:space-between;flex-wrap:nowrap">' + d + sp + '</div></a>';
-    const docs = contarMov(mDoc, iv[0], iv[1]), vis = contarMov(mVis, iv[0], iv[1]), cont = somaReg(iv[0], iv[1]); const sem = semRegEm(hoje());
+    const docs = docsEm(iv[0], iv[1]), vis = visEm(iv[0], iv[1]), cont = contEm(iv[0], iv[1]); const sem = semRegEm(hoje());
     return '<div class="kmetas">' +
-      card('doc', '#E3F0DF', '#3F7D3A', 'Documentações no período', docs, 'de ' + meta(cfg.meta_docs_semana), chip(delta(docs, contarMov(mDoc, ant[0], ant[1]))), spark(serie((a, b) => contarMov(mDoc, a, b)), '#3F8A45'), '#/funil') +
-      card('cal', '#DFE9F6', '#2F5F9E', 'Visitas agendadas', vis, 'de ' + meta(cfg.meta_visitas_semana), chip(delta(vis, contarMov(mVis, ant[0], ant[1]))), spark(serie((a, b) => contarMov(mVis, a, b)), '#4A7FC1'), '#/funil') +
-      card('pes', '#F7E1D3', '#A5532A', 'Contatos feitos', cont, null, chip(delta(cont, somaReg(ant[0], ant[1]))), spark(serie(somaReg), '#D9773E'), '#/painel') +
+      card('doc', '#E3F0DF', '#3F7D3A', 'Documentações no período', docs, 'de ' + meta(cfg.meta_docs_semana), chip(delta(docs, docsEm(ant[0], ant[1]))), spark(serie(docsEm), '#3F8A45'), '#/analises') +
+      card('cal', '#DFE9F6', '#2F5F9E', 'Visitas agendadas', vis, 'de ' + meta(cfg.meta_visitas_semana), chip(delta(vis, visEm(ant[0], ant[1]))), spark(serie(visEm), '#4A7FC1'), '#/agenda') +
+      card('pes', '#F7E1D3', '#A5532A', 'Contatos feitos', cont, null, chip(delta(cont, contEm(ant[0], ant[1]))), spark(serie(contEm), '#D9773E'), '#/funil') +
       card('ale', '#F6DEDB', '#9B2C22', 'Sem registro hoje', sem, sem === 1 ? 'corretor' : 'corretores', '<span class="kchip ' + (sem ? 'alerta' : 'sobe') + '">' + (sem ? 'Atenção' : 'Tudo certo') + '</span>', spark(pts.length > 1 ? pts.map((x) => semRegEm(x[1] > hoje() ? hoje() : x[1])) : [], '#C0392B'), '#/painel') +
       '</div>' + (pode('painel') ? '<div class="small muted" style="margin-top:-6px">Metas por semana: ' + (cfg.meta_docs_semana || 0) + ' documentações e ' + (cfg.meta_visitas_semana || 0) + ' visitas. <button type="button" class="link-btn" data-a="editarMetas">Mudar metas</button></div>' : '');
   }
@@ -920,6 +939,7 @@
   async function nota(id, texto, auto) {
     const r = await sb.from('notas').insert({ cliente_id: id, texto, auto: !!auto, autor_id: S.eu.id }).select().single();
     if (!r.error && S.notas[id]) S.notas[id].unshift(r.data);
+    if (!r.error && auto && /^(Tentativa por |Mensagem enviada)/.test(texto)) (S.contatos = S.contatos || []).push(contatoDe({ criado_em: new Date().toISOString(), autor_id: S.eu.id, texto }));
   }
   async function atualizarCliente(id, campos, textoNota) {
     const r = await sb.from('clientes').update(campos).eq('id', id).select().single();

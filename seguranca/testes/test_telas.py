@@ -884,3 +884,42 @@ def test_coluna_grande_mostra_aos_poucos(navegador, servidor):
     c.locator("[data-a='maisCol']").tap()
     assert c.locator(".card").count() == 120
     ctx.close()
+
+
+def test_painel_documentacoes_visitas_e_contatos_vem_da_fonte_certa(navegador, servidor):
+    db = _db(MESTRE)
+    antigo = "2026-01-05T12:00:00Z"
+    an = db["analises"][0]
+    db["analises"] = [{**an, "id": 1}, {**an, "id": 2}, {**an, "id": 3, "enviado_em": antigo}]
+    co = db["compromissos"][0]
+    db["compromissos"] = [{**co, "id": 1, "titulo": "Visita com Ana", "geral": False, "corretor_id": CORRETOR},
+                          {**co, "id": 2, "titulo": "Loja abre 9h", "geral": False, "corretor_id": CORRETOR},
+                          {**co, "id": 3, "titulo": "Visitar obra", "geral": True, "corretor_id": MESTRE}]
+    n = lambda i, texto, uid=CORRETOR: {"id": i, "cliente_id": 10, "autor_id": uid, "texto": texto, "auto": True, "__hoje": True}
+    db["notas"] = [n(1, "Tentativa por WhatsApp. Etapa: Novo para 1ª tentativa."), n(2, "Tentativa por ligação."), n(3, "Mensagem enviada: Confirmar visita."),
+                   n(4, "Etapa: Em conversa para Visita agendada.")]
+    db["etapas"].append({"id": 77, "nome": "Visita agendada", "cor": "#4A86C5", "ordem": 5, "prazo_dias": 0, "tipo": "normal"})
+    db["clientes"][0]["corretor_id"] = CORRETOR
+    db["pontos"] = []
+    db["registros"] = []
+    ctx = navegador.new_context()
+    pg = ctx.new_page()
+    erros: list[str] = []
+    pg.on("pageerror", lambda e: erros.append(str(e)))
+    # datas "de agora", no fuso do navegador; o corretor anotou 5 WhatsApp à mão (maior que os 2 automáticos)
+    pg.add_init_script("window.__DB = " + json.dumps(db) + """;
+      const ag = new Date(), iso = ag.toISOString(), p2 = (x) => String(x).padStart(2, '0');
+      const dia = ag.getFullYear() + '-' + p2(ag.getMonth() + 1) + '-' + p2(ag.getDate());
+      __DB.notas.forEach((x) => { x.criado_em = iso; }); __DB.compromissos.forEach((x) => { x.criado_em = iso; x.quando = iso; });
+      __DB.analises.slice(0, 2).forEach((x) => { x.enviado_em = iso; });
+      __DB.registros = [{ id: 1, corretor_id: '""" + CORRETOR + """', dia, ligacoes: 0, whatsapp: 5, instagram: 1 }];""")
+    pg.route("**/sistema/supabase.js*", lambda r: r.fulfill(status=200, content_type="text/javascript", body=FALSO))
+    pg.goto(f"{servidor}/sistema/index.html#/painel")
+    pg.wait_for_selector(".kmetas")
+    val = {k.locator(".kl").inner_text(): k.locator(".kv").inner_text().split()[0] for k in pg.locator(".kcard").all()}
+    assert val["Documentações no período"] == "2"
+    assert val["Visitas agendadas"] == "1", "a mesma visita na agenda e no funil contou duas vezes"
+    assert val["Contatos feitos"] == "7"   # 5 WhatsApp anotados + 1 ligação automática + 1 Instagram
+    assert pg.locator(".kcard").nth(0).get_attribute("href") == "#/analises"
+    assert erros == []
+    ctx.close()

@@ -22,6 +22,7 @@ RAIZ = Path(__file__).resolve().parents[2]
 FALSO = (Path(__file__).parent / "telas" / "supabase_falso.js").read_text(encoding="utf-8")
 VENENO = '<img src=x onerror="window.__xss=1"><a id="golpe" href="https://golpe.example">Clique</a>'
 MESTRE, CORRETOR = "11111111-1111-1111-1111-111111111111", "22222222-2222-2222-2222-222222222222"
+SOCIAL = "33333333-3333-3333-3333-333333333333"
 
 
 def _db(eu: str) -> dict:
@@ -32,6 +33,8 @@ def _db(eu: str) -> dict:
         {"id": CORRETOR, "nome": "Bruno " + VENENO, "usuario": "bruno", "papel": "corretor", "mestre": False, "ativo": True,
          "permissoes": [], "recebe_contatos": True, "limite_dia": 10, "trocar_senha": False,
          "foto": 'data:image/png;base64,AAAA" onerror="window.__xss=2'},
+        {"id": SOCIAL, "nome": "Fabio Filmmaker", "usuario": "fabio", "papel": "marketing", "mestre": False, "ativo": True,
+         "permissoes": [], "recebe_contatos": False, "limite_dia": 10, "trocar_senha": False, "foto": None},
     ]
     etapas = [
         {"id": 1, "nome": "Novo " + VENENO, "cor": 'red"><a id="golpe2" href="https://golpe.example">x</a><b x="', "ordem": 0, "prazo_dias": 0, "tipo": "novo"},
@@ -100,7 +103,7 @@ def _limpo(pg, erros):
     assert pg.locator("#golpe, #golpe2, a[href^='https://golpe.example'], img[src='x']").count() == 0, "elemento injetado apareceu"
 
 
-ROTAS_MESTRE = ["#/painel", "#/funil", "#/analises", "#/agenda", "#/tarefas", "#/pontos", "#/equipe", "#/banco", "#/cafe", "#/config"]
+ROTAS_MESTRE = ["#/painel", "#/funil", "#/analises", "#/agenda", "#/tarefas", "#/pontos", "#/equipe", "#/banco", "#/cafe", "#/config", "#/marketing"]
 ROTAS_CORRETOR = ["#/inicio", "#/funil", "#/analises", "#/agenda", "#/tarefas", "#/pontos", "#/banco", "#/cafe", "#/config"]
 
 
@@ -872,7 +875,7 @@ def test_celular_segurar_e_arrastar_muda_de_etapa(navegador, servidor):
 def test_celular_tabela_vira_ficha_e_campo_nao_da_zoom(navegador, servidor):
     ctx, pg = _celular(navegador, servidor, "equipe")
     t = pg.locator("table.ficha").first
-    assert t.evaluate("(e) => e.scrollWidth <= e.clientWidth + 1") and t.locator("td[data-l='Usuário']").count() == 2
+    assert t.evaluate("(e) => e.scrollWidth <= e.clientWidth + 1") and t.locator("td[data-l='Usuário']").count() == 3
     assert pg.locator("#e-nome").evaluate("(e) => parseFloat(getComputedStyle(e).fontSize)") >= 16
     ctx.close()
 
@@ -971,4 +974,31 @@ def test_troca_de_senha_diz_de_qual_usuario_ela_e(navegador, servidor):
     campo = pg.locator("form[data-sub='trocarSenha'] input[autocomplete='username']")
     campo.wait_for()
     assert campo.input_value() == "bruno"
+    ctx.close()
+
+
+# ---------- equipe de marketing ----------
+@pytest.mark.parametrize("rota", ["", "#/marketing", "#/funil", "#/painel", "#/analises", "#/equipe", "#/banco"])
+def test_marketing_so_ve_a_aba_dele(navegador, servidor, rota):
+    ctx, pg, erros = _abrir(navegador, servidor, SOCIAL, rota)
+    assert pg.locator("nav[aria-label='Menu principal'] a").all_inner_texts() == ["Marketing", "Configurações"]
+    assert pg.locator("main h1").inner_text() == "Marketing"
+    for aba in ["hoje", "gravacao", "datas", "posts"]:
+        pg.locator(f"[data-a='mktAba'][data-k='{aba}']").click()
+    _limpo(pg, erros)
+    ctx.close()
+
+
+def test_corretor_nao_ve_a_aba_marketing(navegador, servidor):
+    ctx, pg, erros = _abrir(navegador, servidor, CORRETOR, "#/marketing")
+    assert "Marketing" not in pg.locator("nav[aria-label='Menu principal']").inner_text()
+    assert pg.locator("[data-a='mktAba']").count() == 0
+    _limpo(pg, erros)
+    ctx.close()
+
+
+def test_datas_comemorativas_calculadas(navegador, servidor):
+    ctx, pg, erros = _abrir(navegador, servidor, MESTRE, "#/marketing")
+    nomes = pg.locator("table.t tbody th").all_inner_texts()
+    assert len(nomes) == 12 and len(set(nomes)) == 12
     ctx.close()

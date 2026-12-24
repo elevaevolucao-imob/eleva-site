@@ -141,7 +141,7 @@ create trigger pontos_aud_mudar after update on public.pontos for each row
 create or replace function public.registrar_acesso() returns void
 language plpgsql security definer set search_path = public, pg_temp as $$
 begin
-  if auth.uid() is null or not public.eh_ativo() then return; end if;
+  if auth.uid() is null or not (public.eh_ativo() or public.eh_marketing()) then return; end if;
   update public.perfis set ultimo_acesso = now() where id = auth.uid();
   if not exists (select 1 from public.auditoria where quem = auth.uid() and acao = 'ENTROU' and quando > now() - interval '30 minutes') then
     perform public._registrar('ENTROU', 'perfis', auth.uid()::text, null, null);

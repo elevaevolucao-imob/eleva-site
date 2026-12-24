@@ -124,7 +124,16 @@ $$;
 
 create or replace function public.eh_ativo() returns boolean
 language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.perfis where id = auth.uid() and ativo);
+  -- quem é só do marketing não conta como equipe de vendas: todas as regras abaixo fecham para ele
+  select exists (select 1 from public.perfis where id = auth.uid() and ativo and papel in ('gestor','corretor'));
+$$;
+
+-- Perfil "marketing" (filmmaker, gestor de tráfego): entra no sistema e vê só a aba Marketing
+alter table public.perfis drop constraint if exists perfis_papel_check;
+alter table public.perfis add constraint perfis_papel_check check (papel in ('gestor','corretor','marketing'));
+create or replace function public.eh_marketing() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.perfis where id = auth.uid() and ativo and papel = 'marketing');
 $$;
 
 -- Conta mestre e poderes de cada gestor
@@ -148,6 +157,11 @@ $$;
 create or replace function public.pode(p text) returns boolean
 language sql stable security definer set search_path = public as $$
   select exists (select 1 from public.perfis where id = auth.uid() and ativo and papel = 'gestor' and (mestre or p = any(permissoes)));
+$$;
+-- Quem vê a aba Marketing: a equipe de marketing, a conta mestre e o gestor com o poder "marketing"
+create or replace function public.ve_marketing() returns boolean
+language sql stable security definer set search_path = public as $$
+  select public.eh_marketing() or public.pode('marketing');
 $$;
 
 -- Regra do funil: encerra depois de tentar WhatsApp e ligação, ou antes disso com o motivo escrito
@@ -182,7 +196,8 @@ alter table public.registros enable row level security;
 alter table public.analises enable row level security;
 
 drop policy if exists perfis_ler on public.perfis;
-create policy perfis_ler on public.perfis for select to authenticated using (public.eh_ativo());
+create policy perfis_ler on public.perfis for select to authenticated
+  using (public.eh_ativo() or (id = auth.uid() and public.eh_marketing()));
 
 drop policy if exists etapas_ler on public.etapas;
 create policy etapas_ler on public.etapas for select to authenticated using (public.eh_ativo());
@@ -220,6 +235,16 @@ begin
   end loop;
 end $$;
 
+-- Cliente nunca fica no nome de alguém do marketing (essa pessoa não consegue atender)
+create or replace function public._cliente_dono_valido() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from public.perfis where id = new.corretor_id and papel = 'marketing') then raise exception 'A equipe de marketing não recebe clientes.'; end if;
+  return new;
+end $$;
+drop trigger if exists clientes_dono_valido on public.clientes;
+create trigger clientes_dono_valido before insert or update of corretor_id on public.clientes for each row execute function public._cliente_dono_valido();
+
 -- ---------- Acessos: o gestor cria usuário e senha ----------
 create or replace function public._email_de(p_usuario text) returns text
 language sql immutable as $$ select lower(p_usuario) || '@corretores.elevaevolucao.com.br' $$;
@@ -234,7 +259,7 @@ begin
   if p_usuario !~ '^[a-z0-9._-]{3,30}$' then raise exception 'Usuário inválido: use de 3 a 30 letras, números, ponto ou traço.'; end if;
   if length(coalesce(p_senha,'')) < 8 then raise exception 'A senha precisa ter pelo menos 8 caracteres.'; end if;
   if trim(coalesce(p_nome,'')) = '' then raise exception 'Escreva o nome.'; end if;
-  if p_papel not in ('gestor','corretor') then raise exception 'Perfil inválido.'; end if;
+  if p_papel not in ('gestor','corretor','marketing') then raise exception 'Perfil inválido.'; end if;
   if exists (select 1 from public.perfis where usuario = p_usuario) then raise exception 'Já existe alguém com o usuário %.', p_usuario; end if;
   v_email := public._email_de(p_usuario);
   insert into auth.users (instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
@@ -248,7 +273,7 @@ begin
   insert into auth.identities (id, user_id, provider_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
   values (gen_random_uuid(), v_id, v_id::text,
     jsonb_build_object('sub', v_id::text, 'email', v_email, 'email_verified', true), 'email', now(), now(), now());
-  insert into public.perfis (id, nome, usuario, papel, trocar_senha) values (v_id, trim(p_nome), p_usuario, p_papel, true);
+  insert into public.perfis (id, nome, usuario, papel, trocar_senha, recebe_contatos) values (v_id, trim(p_nome), p_usuario, p_papel, true, p_papel <> 'marketing');
   return v_id;
 end $$;
 revoke all on function public._criar_usuario(text,text,text,text) from public, anon, authenticated;
@@ -333,7 +358,7 @@ alter table public.perfis add column if not exists foto text;
 create or replace function public.definir_foto(p_id uuid, p_foto text)
 returns void language plpgsql security definer set search_path = public as $$
 begin
-  if not (public.pode('acessos') or (p_id = auth.uid() and public.eh_ativo())) then raise exception 'Sem permissão.'; end if;
+  if not (public.pode('acessos') or (p_id = auth.uid() and (public.eh_ativo() or public.eh_marketing()))) then raise exception 'Sem permissão.'; end if;
   if p_foto is not null and (p_foto !~ '^data:image/(jpeg|png|webp);base64,' or length(p_foto) > 200000) then raise exception 'Foto inválida ou grande demais.'; end if;
   update public.perfis set foto = p_foto where id = p_id;
 end $$;
@@ -478,7 +503,7 @@ language sql stable security definer set search_path = public as $$
     coalesce((select sum(x.pontos) from public.pontos x where x.corretor_id = p.id and x.status = 'aprovado'
       and (x.criado_em at time zone 'America/Maceio')::date between p_ini and p_fim), 0)::int as pts
   from public.perfis p
-  where p.ativo and public.eh_ativo()
+  where p.ativo and p.papel <> 'marketing' and public.eh_ativo()
   order by pts desc, p.nome;
 $$;
 revoke all on function public.ranking_equipe(date, date) from public, anon;
@@ -490,16 +515,19 @@ returns void language plpgsql security definer set search_path = public as $$
 begin
   if not public.eh_mestre() then raise exception 'Só a conta mestre define os poderes dos gestores.'; end if;
   if exists (select 1 from public.perfis where id = p_id and mestre) then raise exception 'A conta mestre já tem todos os poderes.'; end if;
-  if exists (select 1 from unnest(coalesce(p_perms, '{}')) x where x not in ('painel','clientes','distribuir','analises','agenda','etapas','acessos','pontos','integracao','corretor')) then raise exception 'Poder desconhecido.'; end if;
+  if exists (select 1 from unnest(coalesce(p_perms, '{}')) x where x not in ('painel','clientes','distribuir','analises','agenda','etapas','acessos','pontos','integracao','corretor','marketing')) then raise exception 'Poder desconhecido.'; end if;
   update public.perfis set permissoes = coalesce(p_perms, '{}') where id = p_id and papel = 'gestor';
 end $$;
 create or replace function public.definir_papel(p_id uuid, p_papel text)
 returns void language plpgsql security definer set search_path = public as $$
 begin
   if not public.eh_mestre() then raise exception 'Só a conta mestre muda o perfil de alguém.'; end if;
-  if p_papel not in ('gestor','corretor') then raise exception 'Perfil inválido.'; end if;
+  if p_papel not in ('gestor','corretor','marketing') then raise exception 'Perfil inválido.'; end if;
   if exists (select 1 from public.perfis where id = p_id and mestre) then raise exception 'A conta mestre continua gestora.'; end if;
-  update public.perfis set papel = p_papel, permissoes = case when p_papel = 'gestor' then array['painel','clientes','agenda','corretor'] else '{}' end where id = p_id;
+  if p_papel = 'marketing' and exists (select 1 from public.clientes where corretor_id = p_id) then
+    raise exception 'Essa pessoa ainda tem clientes. Passe os clientes para outro corretor antes de mudar para Marketing.';
+  end if;
+  update public.perfis set papel = p_papel, recebe_contatos = case when p_papel = 'marketing' then false else recebe_contatos end, permissoes = case when p_papel = 'gestor' then array['painel','clientes','agenda','corretor'] else '{}' end where id = p_id;
 end $$;
 revoke all on function public.definir_permissoes(uuid, text[]), public.definir_papel(uuid, text) from public, anon;
 grant execute on function public.definir_permissoes(uuid, text[]), public.definir_papel(uuid, text) to authenticated;
@@ -542,11 +570,11 @@ begin
   if v_at = '' then raise exception 'Atendente ausente.'; end if;
   -- acha o corretor: usuário, nome completo ou primeiro nome (se for único)
   select p.id, p.nome into v_cor, v_cor_nome from public.perfis p
-    where p.ativo and (lower(p.usuario) = v_at or lower(p.nome) = v_at) limit 1;
+    where p.ativo and p.papel <> 'marketing' and (lower(p.usuario) = v_at or lower(p.nome) = v_at) limit 1;
   if v_cor is null then
-    select count(*) into v_n from public.perfis p where p.ativo and lower(split_part(p.nome, ' ', 1)) = split_part(v_at, ' ', 1);
+    select count(*) into v_n from public.perfis p where p.ativo and p.papel <> 'marketing' and lower(split_part(p.nome, ' ', 1)) = split_part(v_at, ' ', 1);
     if v_n = 1 then
-      select p.id, p.nome into v_cor, v_cor_nome from public.perfis p where p.ativo and lower(split_part(p.nome, ' ', 1)) = split_part(v_at, ' ', 1);
+      select p.id, p.nome into v_cor, v_cor_nome from public.perfis p where p.ativo and p.papel <> 'marketing' and lower(split_part(p.nome, ' ', 1)) = split_part(v_at, ' ', 1);
     end if;
   end if;
   if v_cor is null then raise exception 'Atendente % não encontrado no sistema.', atendente; end if;
@@ -910,9 +938,9 @@ begin
 
     v_cor := null; v_at := lower(trim(coalesce(i->>'corretor', '')));
     if v_at <> '' then
-      select p.id into v_cor from public.perfis p where p.ativo and (lower(p.usuario) = v_at or lower(p.nome) = v_at) limit 1;
+      select p.id into v_cor from public.perfis p where p.ativo and p.papel <> 'marketing' and (lower(p.usuario) = v_at or lower(p.nome) = v_at) limit 1;
       if v_cor is null then
-        select count(*), min(p.id::text)::uuid into v_n, v_cor from public.perfis p where p.ativo and lower(split_part(p.nome, ' ', 1)) = split_part(v_at, ' ', 1);
+        select count(*), min(p.id::text)::uuid into v_n, v_cor from public.perfis p where p.ativo and p.papel <> 'marketing' and lower(split_part(p.nome, ' ', 1)) = split_part(v_at, ' ', 1);
         if v_n <> 1 then v_cor := null; end if;
       end if;
     end if;
@@ -1099,7 +1127,7 @@ create trigger pontos_aud_mudar after update on public.pontos for each row
 create or replace function public.registrar_acesso() returns void
 language plpgsql security definer set search_path = public, pg_temp as $$
 begin
-  if auth.uid() is null or not public.eh_ativo() then return; end if;
+  if auth.uid() is null or not (public.eh_ativo() or public.eh_marketing()) then return; end if;
   update public.perfis set ultimo_acesso = now() where id = auth.uid();
   if not exists (select 1 from public.auditoria where quem = auth.uid() and acao = 'ENTROU' and quando > now() - interval '30 minutes') then
     perform public._registrar('ENTROU', 'perfis', auth.uid()::text, null, null);

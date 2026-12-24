@@ -591,3 +591,83 @@ class TestDiaADia:
         with como("bruno") as s:
             s.cur.execute("select public.senha_trocada()")
             s.cur.execute("select public.registrar_acesso()")
+
+
+# =====================================================================
+# Equipe de marketing (filmmaker, gestor de tráfego): só a aba Marketing
+# =====================================================================
+@pytest.fixture
+def social(banco, como):
+    """Cria um acesso de marketing dentro da transação do teste e entra com ele."""
+    import contextlib
+
+    @contextlib.contextmanager
+    def _entrar():
+        with como("mestre") as s:
+            uid = str(s.um("select public.criar_acesso('Fabio Filmmaker', 'fabio', 'Senha#Teste2026', 'marketing')"))
+            s.um("select set_config('request.jwt.claim.sub', %s, true)", (uid,))
+            yield s, uid
+    return _entrar
+
+
+class TestMarketing:
+    @pytest.mark.parametrize("tabela", [t for t in TABELAS if t not in ("perfis", "integracoes", "integracao_email", "_restricoes_puladas")])
+    def test_nao_ve_nada_do_resto(self, social, tabela):
+        with social() as (s, _):
+            assert s.todos(f"select * from public.{tabela}") == []
+
+    def test_ve_so_o_proprio_perfil(self, social):
+        with social() as (s, uid):
+            assert [str(r[0]) for r in s.todos("select id from public.perfis")] == [uid]
+
+    def test_funcoes_fechadas(self, social, ids):
+        with social() as (s, uid):
+            assert s.um("select public.ve_marketing()") is True
+            assert s.um("select public.eh_ativo()") is False
+            assert s.todos("select * from public.listar_banco()") == []
+            assert s.todos("select * from public.ranking_equipe('2020-01-01', '2030-01-01')") == []
+            s.erro("select public.puxar_lead(1)")
+            s.erro("select public.criar_acesso('X Y', 'xy.novo', 'Senha#Teste2026', 'corretor')")
+            s.erro("select public.definir_papel(%s, 'gestor')", (uid,))
+            s.erro("select public.redefinir_senha(%s, 'Senha#Outra2026')", (ids["bruno"],))
+            s.erro("insert into public.clientes (nome, corretor_id) values ('X', %s)", (uid,))
+            s.erro("insert into public.tarefas (corretor_id, titulo) values (%s, 'X')", (uid,))
+            assert s.linhas("update public.clientes set nome = 'X'") == 0
+
+    def test_nao_entra_na_roleta_nem_no_ranking(self, social, ids):
+        with social() as (s, uid):
+            s.um("select set_config('request.jwt.claim.sub', %s, true)", (ids["mestre"],))
+            assert s.um("select recebe_contatos from public.perfis where id = %s", (uid,)) is False
+            assert uid not in [str(r[0]) for r in s.todos("select id from public.ranking_equipe('2020-01-01', '2030-01-01')")]
+
+    def test_botconversa_nao_entrega_cliente_para_marketing(self, social):
+        with social() as (s, _):
+            assert "não encontrado" in s.erro("select public.receber_botconversa(%s, 'Z', '82977776666', 'fabio')", (TOKEN_BOT,))
+
+    def test_gestor_nao_passa_cliente_para_marketing(self, social, ids):
+        with social() as (s, uid):
+            s.um("select set_config('request.jwt.claim.sub', %s, true)", (ids["mestre"],))
+            assert "não recebe clientes" in s.erro("update public.clientes set corretor_id = %s where id = %s", (uid, ids["cliente_bruno"]))
+
+    def test_corretor_com_cliente_nao_vira_marketing(self, como, ids):
+        with como("mestre") as s:
+            assert "ainda tem clientes" in s.erro("select public.definir_papel(%s, 'marketing')", (ids["bruno"],))
+
+    @pytest.mark.parametrize("quem,ve", [("mestre", True), ("gestor", False), ("limitada", False), ("bruno", False), ("bia", False), ("estranho", False)])
+    def test_quem_ve_a_aba(self, como, quem, ve):
+        with como(quem) as s:
+            assert s.um("select public.ve_marketing()") is ve
+
+    def test_gestor_ganha_a_aba_com_o_poder(self, como, ids):
+        with como("mestre") as s:
+            s.um("select public.definir_permissoes(%s, array['painel','marketing'])", (ids["gestor"],))
+            s.um("select set_config('request.jwt.claim.sub', %s, true)", (ids["gestor"],))
+            assert s.um("select public.ve_marketing()") is True
+
+    def test_bloqueado_perde_tudo(self, social, ids):
+        with social() as (s, uid):
+            s.um("select set_config('request.jwt.claim.sub', %s, true)", (ids["mestre"],))
+            s.um("select public.definir_ativo(%s, false)", (uid,))
+            s.um("select set_config('request.jwt.claim.sub', %s, true)", (uid,))
+            assert s.um("select public.ve_marketing()") is False
+            assert s.todos("select * from public.perfis") == []

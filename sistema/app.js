@@ -668,6 +668,7 @@
     const c = S.mkt.conta;
     return '<div class="linha" style="justify-content:space-between;gap:10px"><div class="small muted">@' + esc(c.usuario) + ' · ' + (c.lido_em ? 'Atualizado em ' + fmtDH(c.lido_em) : 'Primeira leitura em andamento') + '</div><div class="linha" style="gap:6px"><button type="button" class="btn peq" data-a="igAtualizar">Atualizar agora</button>' +
       (pode('marketing') ? '<button type="button" class="btn peq" data-a="igDesconectar">Desconectar</button>' : '') + '</div></div>' +
+      (c.chave_vence_em && new Date(c.chave_vence_em).getTime() - Date.now() < 10 * 864e5 ? '<div class="cartao pad" role="alert"><b>A chave do Instagram vence em ' + fmtD(new Date(c.chave_vence_em)) + '</b><div style="margin-top:4px">Para não parar de atualizar, gere outra no site da Meta. Depois clique em Desconectar e cole a nova.</div></div>' : '') +
       (c.erro ? '<div class="cartao pad" role="alert" style="border-color:var(--red)"><b style="color:var(--red)">A última leitura falhou</b><div style="margin-top:4px">' + esc(c.erro) + '</div></div>' : '');
   }
   function mktHoje() {

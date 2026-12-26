@@ -1,4 +1,5 @@
-// Lê o Instagram da Eleva pela ferramenta oficial da Meta (Instagram API com login do Instagram) e grava no banco.
+// Lê o Instagram da Eleva pela ferramenta oficial da Meta e grava no banco.
+// Aceita os dois tipos de chave: login unificado (EAA..., aplicativos novos) e login do Instagram (IG..., aplicativos antigos).
 // A chave do Instagram fica no cofre do Supabase; nunca volta para a tela, nem aparece em erro ou registro.
 // Ações: conectar (gestor com o poder Marketing), atualizar (quem vê a aba) e rotina (o relógio do banco).
 const URL_SB = Deno.env.get("SUPABASE_URL")!;
@@ -9,7 +10,8 @@ const segredo = (novo: string, antigo: string) => {
 };
 const SERVICO = segredo("SUPABASE_SECRET_KEYS", "SUPABASE_SERVICE_ROLE_KEY");
 const PUBLICA = segredo("SUPABASE_PUBLISHABLE_KEYS", "SUPABASE_ANON_KEY");
-const GRAPH = "https://graph.instagram.com/v24.0";
+const GRAPH = "https://graph.instagram.com/v24.0", GRAPH_FB = "https://graph.facebook.com/v26.0";
+const unificada = (chave: string) => chave.startsWith("EAA");
 const CONTA = "elevaevolucao"; // só esta conta pode ser conectada
 const HORA = 3600e3, DIA = 24 * HORA;
 
@@ -41,7 +43,7 @@ const gravar = (tabela: string, linhas: unknown, chave: string) =>
 // ---------- Meta ----------
 class ErroMeta extends Error { constructor(public codigo: number) { super("meta " + codigo); } }
 // deno-lint-ignore no-explicit-any
-async function meta(caminho: string, chave: string, q: Record<string, string> = {}, base = GRAPH): Promise<any> {
+async function meta(caminho: string, chave: string, q: Record<string, string> = {}, base = unificada(chave) ? GRAPH_FB : GRAPH): Promise<any> {
   const u = new URL(base + caminho);
   for (const [k, v] of Object.entries(q)) u.searchParams.set(k, v);
   u.searchParams.set("access_token", chave);
@@ -60,6 +62,14 @@ function explicar(e: unknown): string {
     return "O Instagram não respondeu agora. A próxima leitura tenta de novo sozinha.";
   }
   return "Não deu para concluir a leitura. Tente de novo em alguns minutos.";
+}
+// caminho da conta: no login unificado é o número da conta; no do Instagram, /me
+async function caminhoDaConta(chave: string): Promise<string> {
+  if (!unificada(chave)) return "/me";
+  const l = (await meta("/me/assigned_instagram_accounts", chave, { fields: "id,username" })).data || [];
+  const c = l.find((x: { username?: string }) => String(x.username).toLowerCase() === CONTA);
+  if (!c || !/^\d{5,40}$/.test(String(c.id))) throw new Aviso("Essa chave não dá acesso à conta @" + CONTA + ". Gere outra escolhendo essa conta.");
+  return "/" + c.id;
 }
 // deno-lint-ignore no-explicit-any
 const valores = (j: any) => {
@@ -81,9 +91,10 @@ async function numerosDoPost(m: any, chave: string) {
 
 async function ler(chave: string, completa: boolean) {
   const agora = Date.now(), iso = new Date(agora).toISOString();
-  const eu = await meta("/me", chave, { fields: "username,followers_count,media_count" });
+  const conta = await caminhoDaConta(chave);
+  const eu = await meta(conta, chave, { fields: "username,followers_count,media_count" });
   // deno-lint-ignore no-explicit-any
-  const midias: any[] = ((await meta("/me/media", chave, { fields: "id,caption,media_type,media_product_type,permalink,timestamp,like_count,comments_count", limit: "50" })).data || [])
+  const midias: any[] = ((await meta(conta + "/media", chave, { fields: "id,caption,media_type,media_product_type,permalink,timestamp,like_count,comments_count", limit: "50" })).data || [])
     .filter((m: { id: string; timestamp: string }) => /^\d{5,40}$/.test(m.id) && !isNaN(Date.parse(m.timestamp)));
   const tem = new Set((await banco("ig_leituras?select=post_id,marco&order=lida_em.desc&limit=1000")).map((x: { post_id: string; marco: string }) => x.post_id + x.marco));
   // fora da janela não grava: um post antigo não ganha uma "leitura de 24 horas" inventada
@@ -120,7 +131,7 @@ async function ler(chave: string, completa: boolean) {
     const zero = Date.parse(hoje + "T03:00:00Z"); // meia-noite em Maceió
     for (const n of [1, 2]) {
       try {
-        const v = valores(await meta("/me/insights", chave, { metric: "reach,views,total_interactions", period: "day", metric_type: "total_value", since: String((zero - n * DIA) / 1000), until: String((zero - (n - 1) * DIA) / 1000) }));
+        const v = valores(await meta(conta + "/insights", chave, { metric: "reach,views,total_interactions", period: "day", metric_type: "total_value", since: String((zero - n * DIA) / 1000), until: String((zero - (n - 1) * DIA) / 1000) }));
         await gravar("ig_dias", { dia: diaMaceio(zero - n * DIA), alcance: v.reach ?? null, visualizacoes: v.views ?? null, interacoes: v.total_interactions ?? null }, "dia");
       } catch (e) { console.error("resumo do dia", (e as Error).message); }
     }
@@ -129,8 +140,9 @@ async function ler(chave: string, completa: boolean) {
   return { posts: posts.length, leituras: leituras.length, falhas };
 }
 
-// a chave vale 60 dias: renova sozinha quando já passaram uns 10
+// a chave do login do Instagram vale 60 dias e se renova sozinha quando já passaram uns 10; a unificada segue o prazo escolhido na Meta
 async function renovar(chave: string, vence: string | null) {
+  if (unificada(chave)) return chave;
   if (vence && Date.parse(vence) - Date.now() > 50 * DIA) return chave;
   try {
     const j = await meta("/refresh_access_token", chave, { grant_type: "ig_refresh_token" }, "https://graph.instagram.com");
@@ -141,15 +153,23 @@ async function renovar(chave: string, vence: string | null) {
   } catch (e) { console.error("renovar", (e as Error).message); return chave; }
 }
 
+async function vencimento(chave: string): Promise<string | null> {
+  if (!unificada(chave)) return new Date(Date.now() + 60 * DIA).toISOString();
+  try {
+    const t = Number((await meta("/debug_token", chave, { input_token: chave })).data?.expires_at);
+    return t > 0 ? new Date(t * 1000).toISOString() : null; // 0 = não vence
+  } catch { return null; }
+}
 async function conectar(bruta: unknown) {
   const chave = String(bruta || "").trim();
-  if (!/^IG[A-Za-z0-9_-]{40,900}$/.test(chave)) throw new Aviso("Isso não parece a chave do Instagram. Ela começa com IG e é bem comprida.");
-  const eu = await meta("/me", chave, { fields: "username" });
+  if (!/^(IG|EAA)[A-Za-z0-9_-]{40,900}$/.test(chave)) throw new Aviso("Isso não parece a chave do Instagram. Ela começa com EAA ou IG e é bem comprida.");
+  const conta = await caminhoDaConta(chave);
+  const eu = await meta(conta, chave, { fields: "username" });
   if (String(eu.username).toLowerCase() !== CONTA) throw new Aviso("Essa chave é de outra conta. Gere a chave da conta @" + CONTA + ".");
   const fim = Math.floor(Date.now() / 1000);
-  await meta("/me/insights", chave, { metric: "reach", period: "day", metric_type: "total_value", since: String(fim - 86400), until: String(fim) }); // confirma a permissão de estatísticas
+  await meta(conta + "/insights", chave, { metric: "reach", period: "day", metric_type: "total_value", since: String(fim - 86400), until: String(fim) }); // confirma a permissão de estatísticas
   await rpc("_ig_guardar_chave", { p_chave: chave });
-  await gravar("ig_conta", { id: 1, usuario: CONTA, conectado_em: new Date().toISOString(), chave_vence_em: new Date(Date.now() + 60 * DIA).toISOString(), erro: null }, "id");
+  await gravar("ig_conta", { id: 1, usuario: CONTA, conectado_em: new Date().toISOString(), chave_vence_em: await vencimento(chave), erro: null }, "id");
   return await lerComRegistro(chave, true);
 }
 async function lerComRegistro(chave: string, completa: boolean) {

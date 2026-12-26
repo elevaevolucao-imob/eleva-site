@@ -1013,7 +1013,7 @@ def _db_ig(eu: str) -> dict:
     z = lambda d: (ag - timedelta(days=d)).isoformat()
     num = {"visualizacoes": 3000, "curtidas": 80, "comentarios": 9, "salvos": 38, "envios": 21, "tempo_medio_ms": 7400}
     legendas = ["O que olhar na visita ao decorado\nMais texto", VENENO, "Documentos para o primeiro imóvel", "Tour pelo Barro Duro", "Entrada parcelada no boleto"]
-    db["ig_conta"] = [{"id": 1, "usuario": "elevaevolucao" + VENENO, "seguidores": 4210, "publicacoes": 5, "lido_em": z(0), "erro": VENENO}]
+    db["ig_conta"] = [{"id": 1, "usuario": "elevaevolucao" + VENENO, "seguidores": 4210, "publicacoes": 5, "lido_em": z(0), "erro": VENENO, "chave_vence_em": z(-3)}]
     db["ig_posts"] = [{"id": str(1000000 + i), "formato": "reels", "legenda": t, "link": "https://www.instagram.com/reel/abc/" if i else "javascript:window.__xss=3",
                        "publicado_em": z(1 if i == 0 else 8 + i * 3), "alcance": 1000 + 400 * i, **num} for i, t in enumerate(legendas)]
     db["ig_dias"] = [{"dia": (datetime.now() - timedelta(days=d)).strftime("%Y-%m-%d"), "seguidores": 4210 - 5 * d, "alcance": 900, "visualizacoes": 1500, "interacoes": 70} for d in range(10)]
@@ -1042,6 +1042,7 @@ def test_instagram_conectado(navegador, servidor, eu, largura):
     assert "4.210" in pg.locator("main .kpis").inner_text()
     assert "+35 em 7 dias" in pg.locator("main .kpis").inner_text()
     assert "24 horas" in pg.locator("main").inner_text()
+    assert "vence em" in pg.locator("main").inner_text()
     assert pg.locator("[data-a='igDesconectar']").count() == (1 if eu == MESTRE else 0)
     foto = os.environ.get("FOTOS")
     if foto: pg.screenshot(path=f"{foto}/hoje-{largura}.png", full_page=True)

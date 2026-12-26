@@ -10,6 +10,7 @@ from __future__ import annotations
 import functools
 import http.server
 import json
+import os
 import shutil
 import threading
 from pathlib import Path
@@ -1001,4 +1002,80 @@ def test_datas_comemorativas_calculadas(navegador, servidor):
     ctx, pg, erros = _abrir(navegador, servidor, MESTRE, "#/marketing")
     nomes = pg.locator("table.t tbody th").all_inner_texts()
     assert len(nomes) == 12 and len(set(nomes)) == 12
+    ctx.close()
+
+
+# ---------- Instagram ----------
+def _db_ig(eu: str) -> dict:
+    from datetime import datetime, timedelta, timezone
+    db = _db(eu)
+    ag = datetime.now(timezone.utc)
+    z = lambda d: (ag - timedelta(days=d)).isoformat()
+    num = {"visualizacoes": 3000, "curtidas": 80, "comentarios": 9, "salvos": 38, "envios": 21, "tempo_medio_ms": 7400}
+    legendas = ["O que olhar na visita ao decorado\nMais texto", VENENO, "Documentos para o primeiro imóvel", "Tour pelo Barro Duro", "Entrada parcelada no boleto"]
+    db["ig_conta"] = [{"id": 1, "usuario": "elevaevolucao" + VENENO, "seguidores": 4210, "publicacoes": 5, "lido_em": z(0), "erro": VENENO}]
+    db["ig_posts"] = [{"id": str(1000000 + i), "formato": "reels", "legenda": t, "link": "https://www.instagram.com/reel/abc/" if i else "javascript:window.__xss=3",
+                       "publicado_em": z(1 if i == 0 else 8 + i * 3), "alcance": 1000 + 400 * i, **num} for i, t in enumerate(legendas)]
+    db["ig_dias"] = [{"dia": (datetime.now() - timedelta(days=d)).strftime("%Y-%m-%d"), "seguidores": 4210 - 5 * d, "alcance": 900, "visualizacoes": 1500, "interacoes": 70} for d in range(10)]
+    db["ig_leituras"] = [{"post_id": str(1000000 + i), "marco": "24h", "lida_em": z(i * 4), "alcance": 900 + 100 * i, **num} for i in range(5)]
+    return db
+
+
+def _abrir_ig(navegador, servidor, eu, db, resposta=None, largura=1280):
+    ctx = navegador.new_context(viewport={"width": largura, "height": 900})
+    pg = ctx.new_page()
+    erros: list[str] = []
+    pg.on("pageerror", lambda e: erros.append(str(e)))
+    pg.add_init_script("window.__DB = " + json.dumps(db) + "; window.__RESP = " + json.dumps(resposta or {"ok": True}) + ";")
+    falso = FALSO.replace("from: consulta,", "from: consulta, functions: { invoke: (n, o) => { window.__chamada = [n, o.body]; return Promise.resolve({ data: window.__RESP, error: null }); } },")
+    assert falso != FALSO
+    pg.route("**/sistema/supabase.js*", lambda r: r.fulfill(status=200, content_type="text/javascript", body=falso))
+    pg.goto(f"{servidor}/sistema/index.html#/marketing")
+    pg.wait_for_selector("#mk-aba-hoje")
+    return ctx, pg, erros
+
+
+@pytest.mark.parametrize("largura", [1280, 390])
+@pytest.mark.parametrize("eu", [MESTRE, SOCIAL])
+def test_instagram_conectado(navegador, servidor, eu, largura):
+    ctx, pg, erros = _abrir_ig(navegador, servidor, eu, _db_ig(eu), largura=largura)
+    assert "4.210" in pg.locator("main .kpis").inner_text()
+    assert "+35 em 7 dias" in pg.locator("main .kpis").inner_text()
+    assert "24 horas" in pg.locator("main").inner_text()
+    assert pg.locator("[data-a='igDesconectar']").count() == (1 if eu == MESTRE else 0)
+    foto = os.environ.get("FOTOS")
+    if foto: pg.screenshot(path=f"{foto}/hoje-{largura}.png", full_page=True)
+    pg.locator("#mk-aba-posts").click()
+    assert pg.locator(".mk-post").count() == 5
+    assert "ainda estão subindo" in pg.locator(".mk-det").inner_text()
+    assert pg.locator(".mk-det a").count() == 0  # link estranho não vira botão
+    pg.locator(".mk-post").nth(4).click()
+    assert "a mais" in pg.locator(".mk-det").inner_text()
+    assert pg.locator(".mk-det a").get_attribute("href") == "https://www.instagram.com/reel/abc/"
+    assert pg.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    if foto: pg.screenshot(path=f"{foto}/posts-{largura}.png", full_page=True)
+    _limpo(pg, erros)
+    ctx.close()
+
+
+def test_instagram_conectar(navegador, servidor):
+    ctx, pg, erros = _abrir_ig(navegador, servidor, MESTRE, _db(MESTRE), {"ok": False, "erro": "Essa chave é de outra conta."})
+    pg.locator("#mk-aba-hoje").click()
+    foto = os.environ.get("FOTOS")
+    if foto: pg.screenshot(path=f"{foto}/conectar.png")
+    pg.locator("#ig-chave").fill("IGabc")
+    pg.locator("form[data-sub='igConectar'] button").click()
+    pg.wait_for_selector(".toast.erro")
+    assert "outra conta" in pg.locator(".toast").inner_text()
+    assert pg.evaluate("window.__chamada") == ["instagram", {"acao": "conectar", "chave": "IGabc"}]
+    _limpo(pg, erros)
+    ctx.close()
+
+
+def test_instagram_equipe_nao_ve_o_campo_da_chave(navegador, servidor):
+    ctx, pg, erros = _abrir_ig(navegador, servidor, SOCIAL, _db(SOCIAL))
+    pg.locator("#mk-aba-hoje").click()
+    assert pg.locator("#ig-chave").count() == 0
+    assert "Quem conecta é o gestor" in pg.locator("main").inner_text()
+    _limpo(pg, erros)
     ctx.close()

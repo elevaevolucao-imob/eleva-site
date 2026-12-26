@@ -107,6 +107,10 @@ begin
   end loop;
 end $$;
 
+-- Instagram conectado ou desconectado (a leitura de hora em hora só atualiza a linha e fica de fora)
+drop trigger if exists ig_conta_aud on public.ig_conta;
+create trigger ig_conta_aud after insert or delete on public.ig_conta for each row execute function public._auditar_linha();
+
 -- cliente passou de um corretor para outro
 drop trigger if exists clientes_aud_dono on public.clientes;
 create trigger clientes_aud_dono after update on public.clientes for each row
@@ -367,6 +371,7 @@ begin
 end $$;
 grant execute on function public.receber_botconversa(text, text, text, text, text) to anon;
 grant execute on function public.receber_analises(text, jsonb) to anon;
+grant execute on function public._ig_cofre(text), public._ig_guardar_chave(text) to service_role;
 revoke all on all tables in schema public from anon;
 revoke all on all sequences in schema public from anon;
 revoke all on public.integracoes, public.integracao_email from anon, authenticated;

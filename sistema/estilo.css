@@ -353,3 +353,16 @@ a,button,select,summary,label,[data-a]{touch-action:manipulation}
   table.ficha td:empty{display:none!important}
   table.ficha td .linha{justify-content:flex-end}
 }
+
+/* Marketing: publicações do Instagram */
+.mk-posts{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(280px,1fr);gap:24px;align-items:start}
+.mk-post{display:flex;flex-direction:column;gap:7px;width:100%;text-align:left;margin-bottom:6px;padding:12px 16px;background:var(--card);border:1px solid var(--line);border-radius:10px;color:var(--txt)}
+.mk-post b{overflow-wrap:anywhere}
+.mk-post[aria-pressed=true]{border-color:var(--accent)}
+.mk-barra{display:flex;align-items:center;gap:12px;font-size:14px}
+.mk-barra>i{flex:1;height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.mk-barra>i>i{display:block;height:8px;background:var(--accent)}
+.mk-barra>span{min-width:48px;text-align:right}
+.mk-det{position:sticky;top:80px;scroll-margin-top:76px}
+.mk-nums{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media (max-width:899px){.mk-posts{grid-template-columns:minmax(0,1fr)}.mk-det{position:static;order:-1}}

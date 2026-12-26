@@ -217,7 +217,7 @@
     if (ehSocial()) {
       const eu = ok(await sb.from('perfis').select('*').eq('id', S.sessao.user.id).maybeSingle());
       if (eu) S.eu = eu;
-      if (ehSocial()) { S.perfis = [S.eu]; S.etapas = []; S.clientes = []; S.compromissos = []; S.tarefas = []; S.registros = []; S.analises = []; S.pontos = []; S.banco = []; S.carregado = true; return; }
+      if (ehSocial()) { S.perfis = [S.eu]; S.etapas = []; S.clientes = []; S.compromissos = []; S.tarefas = []; S.registros = []; S.analises = []; S.pontos = []; S.banco = []; await carregarMkt(); S.carregado = true; return; }
     }
     const desde = addDias(hoje(), -120);
     const resto = Promise.all([
@@ -227,7 +227,7 @@
       (async () => { try { const rp = await sb.from('pontos').select('*').gte('criado_em', desde).order('criado_em', { ascending: false }).limit(3000); S.pontos = rp.error ? [] : (rp.data || []); } catch (e) { S.pontos = []; } })(),
       (async () => { try { const rt = await sb.from('mensagens_padrao').select('id,texto'); S.msgs = {}; if (!rt.error) (rt.data || []).forEach((x) => { S.msgs[x.id] = x.texto; }); } catch (e) { S.msgs = {}; } })(),
       (async () => { try { const rv = await sb.from('pontos_valores').select('id,pontos'); S.ptVal = {}; if (!rv.error) (rv.data || []).forEach((x) => { S.ptVal[x.id] = x.pontos; }); } catch (e) { S.ptVal = {}; } })(),
-      carregarBanco(), carregarTentativas(), carregarCurtidas(), carregarRanking(),
+      carregarMkt(), carregarBanco(), carregarTentativas(), carregarCurtidas(), carregarRanking(),
       (async () => {
         try {
           const rl = await sb.from('lote_pendente').select('*').eq('dono', S.sessao.user.id).maybeSingle();
@@ -635,8 +635,71 @@
     return l.filter((x) => x.dia >= h).sort((a, b) => a.dia.localeCompare(b.dia)).slice(0, MKT_DATAS.length)
       .map((x) => Object.assign(x, { faltam: Math.round((Date.parse(x.dia) - Date.parse(h)) / 864e5) }));
   }
+  // números do Instagram: quem lê é o servidor (função "instagram"); a tela só mostra o que está no banco
+  async function carregarMkt() {
+    if (!ehSocial() && !pode('marketing')) { S.mkt = null; return; }
+    try {
+      const [c, p, d, l] = await Promise.all([sb.from('ig_conta').select('*').eq('id', 1).maybeSingle(), sb.from('ig_posts').select('*').order('publicado_em', { ascending: false }).limit(50),
+        sb.from('ig_dias').select('*').order('dia', { ascending: false }).limit(60), sb.from('ig_leituras').select('*').order('lida_em', { ascending: false }).limit(200)]);
+      S.mkt = { conta: ok(c), posts: ok(p) || [], dias: ok(d) || [], leituras: ok(l) || [] };
+    } catch (e) { S.mkt = { conta: null, posts: [], dias: [], leituras: [], falhou: true }; }
+  }
+  const mktNum = (n) => (typeof n === 'number' ? n.toLocaleString('pt-BR') : '—');
+  const mktTitulo = (p) => { const t = String((p && p.legenda) || '').split('\n').map((x) => x.trim()).filter(Boolean)[0] || 'Post sem legenda'; return t.length > 80 ? t.slice(0, 78).trim() + '…' : t; };
+  const mktFormato = (p) => ({ reels: 'Reels', carrossel: 'Carrossel', foto: 'Foto', video: 'Vídeo' }[p.formato] || 'Post');
+  const mktDia = (s) => { const d = new Date(s); return d.getDate() + ' de ' + MES[d.getMonth()]; };
+  // diferença para a média dos outros; com menos de 3 para comparar, não inventa comparação
+  const mktDif = (v, outros) => { const l = outros.filter((x) => typeof x === 'number'); if (typeof v !== 'number' || l.length < 3) return null; const m = l.reduce((a, b) => a + b, 0) / l.length; return m ? { media: Math.round(m), pct: Math.round((v / m - 1) * 100) } : null; };
+  const mktPct = (d) => (d ? '<b style="white-space:nowrap;color:' + (d.pct >= 0 ? 'var(--ok)' : 'var(--red)') + '">' + (d.pct >= 0 ? '+' : '−') + Math.abs(d.pct) + '%</b>' : '');
+  const mktMaduro = (p) => Date.now() - new Date(p.publicado_em).getTime() >= 7 * 864e5;
+  async function igChamar(corpo) {
+    const r = await sb.functions.invoke('instagram', { body: corpo });
+    if (r.error) throw new Error(r.error.context && r.error.context.status === 403 ? 'Você não tem permissão para fazer isso.' : 'O servidor não respondeu. Tente de novo em alguns instantes.');
+    if (!r.data || !r.data.ok) { await carregarMkt(); render(); throw new Error((r.data && r.data.erro) || 'Não deu para concluir. Tente de novo.'); }
+    return r.data;
+  }
+  function mktConectar() {
+    if (S.mkt && S.mkt.falhou) return '<div class="cartao pad"><h2>Não deu para carregar os números</h2><div class="muted" style="margin-top:6px">Atualize a página em alguns instantes.</div></div>';
+    if (!pode('marketing')) return '<div class="cartao pad"><h2>O Instagram ainda não está conectado</h2><div class="muted" style="margin-top:6px;max-width:62ch">Quem conecta é o gestor. Depois disso, os números aparecem aqui sozinhos.</div></div>';
+    return '<form class="cartao pad" style="display:flex;flex-direction:column;gap:12px;max-width:640px" data-sub="igConectar"><h2>Conectar o Instagram</h2><div class="muted">Cole a chave da conta @elevaevolucao gerada no site da Meta. Ela vai direto para o cofre do servidor e não aparece mais para ninguém. O sistema só lê os números: não publica, não responde e não vê a senha.</div>' +
+      '<label class="campo">Chave do Instagram<input class="inp mono" type="password" id="ig-chave" autocomplete="off" spellcheck="false" required></label><button type="submit" class="btn pri" style="align-self:flex-start">Conectar</button></form>';
+  }
+  function mktBarra() {
+    const c = S.mkt.conta;
+    return '<div class="linha" style="justify-content:space-between;gap:10px"><div class="small muted">@' + esc(c.usuario) + ' · ' + (c.lido_em ? 'Atualizado em ' + fmtDH(c.lido_em) : 'Primeira leitura em andamento') + '</div><div class="linha" style="gap:6px"><button type="button" class="btn peq" data-a="igAtualizar">Atualizar agora</button>' +
+      (pode('marketing') ? '<button type="button" class="btn peq" data-a="igDesconectar">Desconectar</button>' : '') + '</div></div>' +
+      (c.erro ? '<div class="cartao pad" role="alert" style="border-color:var(--red)"><b style="color:var(--red)">A última leitura falhou</b><div style="margin-top:4px">' + esc(c.erro) + '</div></div>' : '');
+  }
+  function mktHoje() {
+    const M = S.mkt; const c = M.conta; const h = hoje();
+    const d7 = M.dias.filter((x) => x.dia <= addDias(h, -7) && typeof x.seguidores === 'number')[0];
+    const ganho = d7 && typeof c.seguidores === 'number' ? c.seguidores - d7.seguidores : null;
+    const on = M.dias.find((x) => x.dia === addDias(h, -1)) || {};
+    const kpi = (l, v, s) => '<div class="kpi"><div class="l">' + l + '</div><div class="v">' + v + '</div><div class="small muted">' + s + '</div></div>';
+    const prox = mktProximas()[0];
+    const lei = M.leituras.filter((l) => Date.now() - new Date(l.lida_em).getTime() < 48 * 36e5).map((l) => {
+      const p = M.posts.find((x) => x.id === l.post_id); if (!p) return '';
+      const d = mktDif(l.alcance, M.leituras.filter((x) => x.marco === l.marco && x.post_id !== l.post_id).map((x) => x.alcance));
+      return '<div style="border-top:1px solid var(--line);padding:14px 0"><div class="linha" style="justify-content:space-between;gap:16px;flex-wrap:nowrap"><b>' + esc(mktTitulo(p)) + '</b>' + mktPct(d) + '</div><div class="small muted">' + mktFormato(p) + ', ' + (l.marco === '24h' ? '24 horas' : '7 dias') + '. ' + mktNum(l.alcance) + ' pessoas alcançadas' + (d ? ', contra ' + mktNum(d.media) + ' de média' : '') + '. ' + mktNum(l.salvos) + ' salvos e ' + mktNum(l.envios) + ' envios.</div></div>';
+    }).join('');
+    return '<div class="kpis">' + kpi('Seguidores', mktNum(c.seguidores), ganho === null ? 'A variação aparece após 7 dias de leitura' : (ganho >= 0 ? '+' : '−') + mktNum(Math.abs(ganho)) + ' em 7 dias') + kpi('Alcance de ontem', mktNum(on.alcance), 'pessoas diferentes') + kpi('Visualizações de ontem', mktNum(on.visualizacoes), 'contando repetições') + kpi('Interações de ontem', mktNum(on.interacoes), 'curtidas, comentários, salvos e envios') + '</div>' +
+      '<div class="cartao pad"><div class="small muted">Próxima data: ' + mktDia(prox.dia + 'T12:00:00') + (prox.faltam === 0 ? ', hoje' : prox.faltam === 1 ? ', amanhã' : ', em ' + prox.faltam + ' dias') + '</div><h2 style="margin-top:2px">' + esc(prox.nome) + '</h2><div style="margin-top:4px">' + esc(prox.ideia) + '</div></div>' +
+      '<div class="cartao pad"><h2>Leituras de hoje</h2><div class="small muted" style="margin-bottom:12px">Posts que completaram 24 horas ou 7 dias nos últimos dois dias.</div>' + (lei || '<div class="muted">Nenhum post completou 24 horas ou 7 dias agora.</div>') + '</div>';
+  }
+  function mktPosts() {
+    const l = S.mkt.posts; if (!l.length) return '<div class="cartao"><div class="vazio">Nenhuma publicação lida ainda.</div></div>';
+    const maior = Math.max(1, ...l.map((p) => p.alcance || 0));
+    const dif = (p) => (mktMaduro(p) ? mktDif(p.alcance, l.filter((x) => x.id !== p.id && mktMaduro(x)).map((x) => x.alcance)) : null);
+    const sel = l.find((p) => p.id === S.mktPost) || l[0]; const ds = dif(sel);
+    const n = (v, t) => '<div><b style="font-size:20px;color:var(--ink)">' + v + '</b><div class="small muted">' + t + '</div></div>';
+    const marcos = ['24h', '7d'].map((k) => { const x = S.mkt.leituras.find((y) => y.post_id === sel.id && y.marco === k); return x ? '<div class="small muted">Com ' + (k === '24h' ? '24 horas' : '7 dias') + ': ' + mktNum(x.alcance) + ' pessoas alcançadas.</div>' : ''; }).join('');
+    return '<div class="mk-posts"><div><div class="small muted" style="margin-bottom:10px">Pessoas alcançadas em cada post. Toque em um para ver os números.</div>' + l.map((p) => '<button type="button" class="mk-post" id="mk-p-' + esc(p.id) + '" data-a="mktPost" data-k="' + esc(p.id) + '" aria-pressed="' + (p.id === sel.id) + '"><span class="linha" style="justify-content:space-between;gap:14px;flex-wrap:nowrap"><b>' + esc(mktTitulo(p)) + '</b>' + mktPct(dif(p)) + '</span><span class="mk-barra"><i><i style="width:' + Math.round((p.alcance || 0) / maior * 100) + '%"></i></i><span>' + mktNum(p.alcance) + '</span></span><span class="small muted">' + mktFormato(p) + ', ' + mktDia(p.publicado_em) + (mktMaduro(p) ? '' : ', ainda contando') + '</span></button>').join('') + '</div>' +
+      '<div class="cartao pad mk-det"><div class="small muted">' + mktFormato(sel) + ', ' + mktDia(sel.publicado_em) + '</div><h2 style="margin:2px 0 14px;overflow-wrap:anywhere">' + esc(mktTitulo(sel)) + '</h2><div class="mk-nums">' + n(mktNum(sel.alcance), 'alcance') + n(mktNum(sel.salvos), 'salvos') + n(mktNum(sel.envios), 'envios') + n(mktNum(sel.curtidas), 'curtidas') + n(mktNum(sel.comentarios), 'comentários') + n(mktNum(sel.visualizacoes), 'visualizações') + '</div>' +
+      '<div style="margin-top:14px;display:flex;flex-direction:column;gap:6px">' + (ds ? '<div>' + (ds.pct >= 0 ? 'Alcançou ' + ds.pct + '% a mais' : 'Alcançou ' + (-ds.pct) + '% a menos') + ' que a média dos outros posts (' + mktNum(ds.media) + ' pessoas).</div>' : mktMaduro(sel) ? '' : '<div>Os números ainda estão subindo. A comparação aparece depois de 7 dias.</div>') + (sel.tempo_medio_ms ? '<div>Cada pessoa assistiu ' + (sel.tempo_medio_ms / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' segundos, em média.</div>' : '') + marcos + '</div>' +
+      (/^https:\/\/www\.instagram\.com\//.test(sel.link || '') ? '<a class="btn" style="margin-top:14px" href="' + esc(sel.link) + '" target="_blank" rel="noopener">Abrir no Instagram</a>' : '') + '</div></div>';
+  }
   function pgMarketing() {
-    const at = S.mktAba || 'datas';
+    const lig = !!(S.mkt && S.mkt.conta); const at = S.mktAba || (lig ? 'hoje' : 'datas');
     const aba = (v, t) => '<button type="button" id="mk-aba-' + v + '" data-a="mktAba" data-k="' + v + '" aria-pressed="' + (at === v) + '">' + t + '</button>';
     const vazio = (t, d) => '<div class="cartao pad"><h2>' + t + '</h2><div class="muted" style="margin-top:6px;max-width:62ch">' + d + '</div></div>';
     const extenso = (d) => { const [a, m, dd] = d.split('-').map(Number); return new Date(a, m - 1, dd).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }).replace('-feira', ''); };
@@ -646,7 +709,7 @@
       corpo = '<div class="cartao"><div class="tab-wrap"><table class="t"><thead><tr><th scope="col">Data</th><th scope="col">Dia</th><th scope="col">Ideia para a Eleva</th><th scope="col">Prazo</th></tr></thead><tbody>' +
         mktProximas().map((x) => '<tr><th scope="row">' + esc(x.nome) + '</th><td>' + extenso(x.dia) + '</td><td>' + esc(x.ideia) + '</td><td style="white-space:nowrap">' + (x.faltam <= 14 ? '<b style="color:var(--red)">' + falta(x.faltam) + '</b>' : falta(x.faltam)) + '</td></tr>').join('') + '</tbody></table></div></div>';
     } else if (at === 'gravacao') corpo = vazio('A pauta ainda não começou', 'Aqui vai aparecer a lista de vídeos do dia de gravação, com a primeira frase e as cenas de cada um.');
-    else corpo = vazio('O Instagram ainda não está conectado', at === 'posts' ? 'Depois da conexão, cada publicação ganha uma leitura com 24 horas e outra com 7 dias.' : 'Depois da conexão, esta tela amanhece com as leituras do dia e os assuntos em alta.');
+    else corpo = lig ? mktBarra() + (at === 'posts' ? mktPosts() : mktHoje()) : mktConectar();
     return '<h1>Marketing</h1><div class="cf-abas" role="group" aria-label="Partes do Marketing">' + aba('hoje', 'Hoje') + aba('gravacao', 'Gravação') + aba('datas', 'Datas') + aba('posts', 'Publicações') + '</div>' + corpo;
   }
 
@@ -1995,6 +2058,9 @@
     cafeProx: (el) => { cafeIr(el.dataset.id, 1); },
     cafeMais: (el) => { const id = el.dataset.id; CF.aberto[id] = !CF.aberto[id]; render(); },
     mktAba: (el) => { S.mktAba = el.dataset.k; render(); },
+    mktPost: (el) => { S.mktPost = el.dataset.k; render(); if (window.innerWidth < 900) { const d = document.querySelector('.mk-det'); if (d) d.scrollIntoView({ block: 'start' }); } },
+    igAtualizar: async () => { try { const r = await igChamar({ acao: 'atualizar' }); await carregarMkt(); render(); toast(r.recente ? 'Os números já foram atualizados há menos de 5 minutos.' : 'Números atualizados.'); } catch (e) { toast(msgErro(e), true); } },
+    igDesconectar: async () => { if (!confirm('Desconectar o Instagram? Os números já lidos continuam guardados, mas param de atualizar.')) return; try { ok(await sb.rpc('ig_desconectar')); await carregarMkt(); render(); toast('Instagram desconectado.'); } catch (e) { toast(msgErro(e), true); } },
     cafeAba: (el) => { CF.aba = el.dataset.k; render(); window.scrollTo(0, 0); },
     cafeSalvar: (el) => { const id = el.dataset.id; const l = cafeSalvas(); const tem = l.includes(id); cafeGravar('salvas', (tem ? l.filter((x) => x !== id) : l.concat(id)).join(',')); render(); toast(tem ? 'Tirado dos salvos.' : 'Salvo neste aparelho.'); },
     cafeCopiar: async (el) => {
@@ -2119,6 +2185,7 @@
     },
     novaEtiqueta: async () => { const t = val('n-etq').trim(); if (!t) return; const c = S.clientes.find((x) => x.id === S.sel); if ((c.etiquetas || []).indexOf(t) >= 0) return; try { await atualizarCliente(c.id, { etiquetas: (c.etiquetas || []).concat([t]) }); render(); } catch (e) { toast(msgErro(e), true); } },
     novaNota: async () => { const t = val('n-nota').trim(); if (!t) return; try { await nota(S.sel, t, false); const el = document.getElementById('n-nota'); if (el) el.value = ''; render(); } catch (e) { toast(msgErro(e), true); } },
+    igConectar: async () => { const chave = val('ig-chave').trim(); if (!chave) return; await igChamar({ acao: 'conectar', chave }); S.mktAba = 'hoje'; await carregarMkt(); render(); toast('Instagram conectado.'); },
     novaTarefa: async () => { const t = val('n-tar').trim(); if (!t) return; try { const r = await sb.from('tarefas').insert({ titulo: t, dia: hoje(), corretor_id: S.eu.id }).select().single(); S.tarefas.push(ok(r)); document.getElementById('n-tar').value = ''; render(); } catch (e) { toast(msgErro(e), true); } },
     novoComp: async () => {
       const txt = val('n-comp').trim(); const dd = val('n-comp-d'), hh = val('n-comp-h');

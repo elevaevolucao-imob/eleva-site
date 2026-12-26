@@ -61,3 +61,10 @@ do $$ begin
     create publication supabase_realtime;
   end if;
 end $$;
+
+-- Cofre (Vault) de mentira: mesmas funções e nomes, sem criptografia
+create schema if not exists vault;
+create table if not exists vault.secrets (id uuid primary key default gen_random_uuid(), name text unique, description text, secret text);
+create or replace view vault.decrypted_secrets as select id, name, description, secret as decrypted_secret from vault.secrets;
+create or replace function vault.create_secret(s text, n text default null, d text default '') returns uuid language sql as $$ insert into vault.secrets(secret, name, description) values (s, n, d) returning id $$;
+create or replace function vault.update_secret(i uuid, s text) returns void language sql as $$ update vault.secrets set secret = s where id = i $$;

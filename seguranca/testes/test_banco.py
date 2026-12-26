@@ -12,7 +12,7 @@ from conftest import TOKEN_BOT, TOKEN_EMAIL, ESTRANHO
 
 TABELAS = ["perfis", "etapas", "clientes", "notas", "compromissos", "tarefas", "registros", "analises",
            "lote_pendente", "pontos", "pontos_valores", "cafe_curtidas", "mensagens_padrao", "integracoes", "integracao_email", "analises_envio", "config_eleva", "leads_fila", "auditoria",
-           "_restricoes_puladas"]
+           "_restricoes_puladas", "ig_conta", "ig_dias", "ig_posts", "ig_leituras"]
 ENDPOINTS_PUBLICOS = {"receber_botconversa", "receber_analises"}
 
 
@@ -671,3 +671,71 @@ class TestMarketing:
             s.um("select set_config('request.jwt.claim.sub', %s, true)", (uid,))
             assert s.um("select public.ve_marketing()") is False
             assert s.todos("select * from public.perfis") == []
+
+
+# =====================================================================
+# Instagram: só o servidor grava; a chave fica no cofre
+# =====================================================================
+IG = ["ig_conta", "ig_dias", "ig_posts", "ig_leituras"]
+CHAVE_IG = "IGteste" + "x" * 60
+
+
+def _ig_dados(s, ids):
+    s.cur.execute("reset role")
+    s.um("select public._ig_guardar_chave(%s)", (CHAVE_IG,))
+    s.cur.execute("insert into public.ig_conta (usuario) values ('elevaevolucao')")
+    s.cur.execute("insert into public.ig_dias (dia, seguidores) values ('2026-12-26', 10)")
+    s.cur.execute("insert into public.ig_posts (id, formato, publicado_em) values ('12345678', 'reels', now())")
+    s.cur.execute("insert into public.ig_leituras (post_id, marco) values ('12345678', '24h')")
+    s.cur.execute("set local role authenticated")
+
+
+class TestInstagram:
+    @pytest.mark.parametrize("quem,n", [("mestre", 1), ("gestor", 0), ("limitada", 0), ("bruno", 0), ("bia", 0), ("estranho", 0)])
+    def test_quem_le(self, como, ids, quem, n):
+        with como(quem) as s:
+            _ig_dados(s, ids)
+            for t in IG:
+                assert len(s.todos(f"select * from public.{t}")) == n, t
+
+    def test_marketing_le_mas_nao_conecta(self, social, ids):
+        with social() as (s, _):
+            _ig_dados(s, ids)
+            assert len(s.todos("select * from public.ig_posts")) == 1
+            assert s.um("select public.ig_permissao()") == "ver"
+            assert "permissão" in s.erro("select public.ig_desconectar()")
+
+    @pytest.mark.parametrize("tabela", IG)
+    def test_ninguem_grava_pela_tela(self, como, tabela):
+        with como("mestre") as s:
+            assert "permission denied" in s.erro(f"delete from public.{tabela}")
+            assert "permission denied" in s.erro(f"insert into public.{tabela} default values")
+
+    def test_chave_fica_fora_do_alcance(self, como, ids):
+        with como("mestre") as s:
+            _ig_dados(s, ids)
+            for q in ["select public._ig_cofre('ig_chave')", "select public._ig_guardar_chave('x')", "select public._ig_rotina()", "select * from vault.decrypted_secrets"]:
+                assert "permission denied" in s.erro(q)
+
+    def test_servidor_usa_o_cofre(self, como, ids):
+        with como("mestre") as s:
+            _ig_dados(s, ids)
+            s.cur.execute("set local role service_role")
+            assert s.um("select public._ig_cofre('ig_chave')") == CHAVE_IG
+            assert len(s.um("select public._ig_cofre('ig_rotina')")) == 64
+            assert "desconhecido" in s.erro("select public._ig_cofre('outra')")
+
+    def test_desconectar_apaga_a_chave_e_registra(self, como, ids):
+        with como("mestre") as s:
+            _ig_dados(s, ids)
+            assert s.um("select public.ig_permissao()") == "gerir"
+            s.um("select public.ig_desconectar()")
+            assert s.todos("select * from public.ig_conta") == []
+            assert len(s.todos("select * from public.ig_posts")) == 1
+            assert s.um("select count(*) from public.auditoria where tabela = 'ig_conta' and acao = 'DELETE'") == 1
+            s.cur.execute("reset role")
+            assert s.um("select public._ig_cofre('ig_chave')") is None
+
+    def test_link_so_do_instagram(self, como):
+        with como("postgres") as s:
+            assert "check constraint" in s.erro("insert into public.ig_posts (id, formato, publicado_em, link) values ('12345679', 'foto', now(), 'javascript:alert(1)')")

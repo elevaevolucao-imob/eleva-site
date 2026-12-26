@@ -983,6 +983,115 @@ do $$ begin
   begin alter publication supabase_realtime add table public.analises; exception when others then null; end;
 end $$;
 
+-- ---------- Marketing: Instagram da Eleva (ferramenta oficial da Meta) ----------
+-- Quem lê o Instagram é a função "instagram" do servidor (supabase/functions/instagram). Ela grava aqui; as telas só leem.
+-- A chave do Instagram fica no cofre do Supabase (Vault): nenhuma pessoa logada consegue lê-la, nem a conta mestre.
+create table if not exists public.ig_conta (
+  id int primary key default 1 check (id = 1),
+  usuario text not null check (length(usuario) <= 60),
+  seguidores int,
+  publicacoes int,
+  conectado_em timestamptz not null default now(),
+  chave_vence_em timestamptz,
+  lido_em timestamptz,
+  erro text check (length(erro) <= 300)
+);
+create table if not exists public.ig_dias (
+  dia date primary key,
+  seguidores int, alcance int, visualizacoes int, interacoes int
+);
+create table if not exists public.ig_posts (
+  id text primary key check (id ~ '^[0-9]{5,40}$'),
+  formato text not null check (formato in ('reels','carrossel','foto','video')),
+  legenda text check (length(legenda) <= 2300),
+  link text check (link ~ '^https://www\.instagram\.com/[A-Za-z0-9_./-]+$'),
+  publicado_em timestamptz not null,
+  alcance int, visualizacoes int, curtidas int, comentarios int, salvos int, envios int, tempo_medio_ms int,
+  lido_em timestamptz
+);
+create index if not exists ig_posts_data on public.ig_posts (publicado_em desc);
+-- fotografia dos números quando o post completa 24 horas e 7 dias
+create table if not exists public.ig_leituras (
+  post_id text not null references public.ig_posts(id) on delete cascade,
+  marco text not null check (marco in ('24h','7d')),
+  lida_em timestamptz not null default now(),
+  alcance int, visualizacoes int, curtidas int, comentarios int, salvos int, envios int, tempo_medio_ms int,
+  primary key (post_id, marco)
+);
+alter table public.ig_conta enable row level security;
+alter table public.ig_dias enable row level security;
+alter table public.ig_posts enable row level security;
+alter table public.ig_leituras enable row level security;
+do $$
+declare t text;
+begin
+  foreach t in array array['ig_conta','ig_dias','ig_posts','ig_leituras'] loop
+    execute format('drop policy if exists %1$s_ler on public.%1$s', t);
+    execute format('create policy %1$s_ler on public.%1$s for select to authenticated using (public.ve_marketing())', t);
+    execute format('revoke all on public.%I from anon, authenticated', t);
+    execute format('grant select on public.%I to authenticated', t);
+    execute format('grant select, insert, update, delete on public.%I to service_role', t);
+  end loop;
+end $$;
+
+-- O que a pessoa logada pode fazer: 'gerir' (conectar e desconectar), 'ver' ou nada
+create or replace function public.ig_permissao() returns text
+language sql stable security definer set search_path = public, pg_temp as $$
+  select case when public.pode('marketing') then 'gerir' when public.ve_marketing() then 'ver' end;
+$$;
+
+-- Cofre: só o servidor (service_role) chama estas funções
+create or replace function public._ig_cofre(p_nome text) returns text
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare v text;
+begin
+  if p_nome not in ('ig_chave','ig_rotina') then raise exception 'Nome desconhecido.'; end if;
+  select decrypted_secret into v from vault.decrypted_secrets where name = p_nome;
+  return v;
+end $$;
+create or replace function public._ig_guardar_chave(p_chave text) returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+declare v_id uuid;
+begin
+  if p_chave is null or length(p_chave) not between 40 and 1000 then raise exception 'Chave inválida.'; end if;
+  select id into v_id from vault.secrets where name = 'ig_chave';
+  if v_id is null then perform vault.create_secret(p_chave, 'ig_chave', 'Instagram da Eleva');
+  else perform vault.update_secret(v_id, p_chave); end if;
+end $$;
+
+create or replace function public.ig_desconectar() returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if not public.pode('marketing') then raise exception 'Você não tem permissão para mexer na conexão do Instagram.'; end if;
+  delete from vault.secrets where name = 'ig_chave';
+  delete from public.ig_conta where id = 1;  -- os números já lidos continuam guardados
+end $$;
+
+-- De hora em hora o banco acorda a função do servidor (assim a leitura de 24 horas sai perto das 24 horas)
+create or replace function public._ig_rotina() returns void
+language plpgsql security definer set search_path = public, pg_temp as $$
+begin
+  if not exists (select 1 from public.ig_conta where id = 1) then return; end if;
+  perform net.http_post(
+    url := 'https://nidozcmbhmbqflqmvqjq.supabase.co/functions/v1/instagram',
+    body := '{"acao":"rotina"}'::jsonb,
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-rotina', public._ig_cofre('ig_rotina')),
+    timeout_milliseconds := 60000);
+end $$;
+do $$
+begin
+  if exists (select 1 from pg_available_extensions where name = 'pg_net') then
+    create extension if not exists pg_net with schema extensions;
+  end if;
+  if exists (select 1 from pg_namespace where nspname = 'vault') and not exists (select 1 from vault.secrets where name = 'ig_rotina') then
+    perform vault.create_secret(encode(sha256(convert_to(gen_random_uuid()::text || gen_random_uuid()::text, 'utf8')), 'hex'), 'ig_rotina', 'Senha da rotina do Instagram');
+  end if;
+  if exists (select 1 from pg_namespace where nspname = 'cron') then
+    perform cron.unschedule('eleva-instagram') where exists (select 1 from cron.job where jobname = 'eleva-instagram');
+    perform cron.schedule('eleva-instagram', '7 * * * *', 'select public._ig_rotina()');
+  end if;
+end $$;
+
 -- >>>>> REFORÇO DE SEGURANÇA (cópia exata de sistema/seguranca.sql; mude lá e rode ferramentas/juntar_seguranca.py) <<<<<
 -- =====================================================================
 -- Sistema dos corretores Eleva: REFORÇO DE SEGURANÇA (versão 1, 21/12/2026)
@@ -1092,6 +1201,10 @@ begin
     end if;
   end loop;
 end $$;
+
+-- Instagram conectado ou desconectado (a leitura de hora em hora só atualiza a linha e fica de fora)
+drop trigger if exists ig_conta_aud on public.ig_conta;
+create trigger ig_conta_aud after insert or delete on public.ig_conta for each row execute function public._auditar_linha();
 
 -- cliente passou de um corretor para outro
 drop trigger if exists clientes_aud_dono on public.clientes;
@@ -1353,6 +1466,7 @@ begin
 end $$;
 grant execute on function public.receber_botconversa(text, text, text, text, text) to anon;
 grant execute on function public.receber_analises(text, jsonb) to anon;
+grant execute on function public._ig_cofre(text), public._ig_guardar_chave(text) to service_role;
 revoke all on all tables in schema public from anon;
 revoke all on all sequences in schema public from anon;
 revoke all on public.integracoes, public.integracao_email from anon, authenticated;

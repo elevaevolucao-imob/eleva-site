@@ -33,7 +33,7 @@ revoke all on public.auditoria from public, anon, authenticated;
 revoke all on sequence public.auditoria_id_seq from public, anon, authenticated;
 grant select on public.auditoria to authenticated;
 drop policy if exists auditoria_ler on public.auditoria;
-create policy auditoria_ler on public.auditoria for select to authenticated using (public.eh_mestre());
+create policy auditoria_ler on public.auditoria for select to authenticated using ((select public.eh_mestre()));
 
 create or replace function public._registrar(p_acao text, p_tabela text, p_registro text, p_antes jsonb, p_depois jsonb)
 returns void language plpgsql security definer set search_path = public, pg_temp as $$
@@ -211,29 +211,37 @@ create trigger clientes_protecao before insert or update on public.clientes for 
 create or replace function public.listar_banco(p_busca text default null, p_pagina int default 1)
 returns table(id bigint, nome text, telefone text, empreendimento text, data_contato date, criado_em timestamptz, puxados_hoje int, limite int, total int)
 language sql stable security definer set search_path = public, pg_temp as $$
-  with quem as (select public.eh_ativo() as ativo, public.pode('distribuir') as gestor),
-  dig as (select regexp_replace(coalesce(p_busca, ''), '\D', '', 'g') as d),
-  base as (
-    select f.* from public.leads_fila f, quem, dig
-    where f.status = 'aguardando' and f.destino = 'banco' and quem.ativo
-      and (coalesce(p_busca, '') = ''
-           or f.nome ilike '%' || p_busca || '%'
-           or f.empreendimento ilike '%' || p_busca || '%'
+  -- quem pergunta, o termo e o dia são calculados uma vez só (antes eram refeitos a cada linha: 6 s com 89 mil leads)
+  with quem as materialized (select public.eh_ativo() as ativo, public.pode('distribuir') as gestor),
+  termo as materialized (
+    select coalesce(p_busca, '') as t, regexp_replace(coalesce(p_busca, ''), '\D', '', 'g') as d,
+           to_char(now() at time zone 'America/Maceio', 'YYYYMMDD') as dia,
+           date_trunc('day', now() at time zone 'America/Maceio') at time zone 'America/Maceio' as inicio),
+  -- só o número do lead entra na ordenação; os textos são lidos apenas para os 50 da página
+  achados as materialized (
+    select f.id from public.leads_fila f
+    where (select ativo from quem) and f.status = 'aguardando' and f.destino = 'banco'
+      and ((select t from termo) = ''
+           or f.nome ilike '%' || (select t from termo) || '%'
+           or f.empreendimento ilike '%' || (select t from termo) || '%'
            -- busca por telefone: quem distribui busca por parte; o corretor só confere um número inteiro que já tem
-           or (dig.d <> '' and quem.gestor and regexp_replace(coalesce(f.telefone, ''), '\D', '', 'g') like '%' || dig.d || '%')
-           or (not quem.gestor and length(dig.d) >= 10 and public.tel8(f.telefone) = right(dig.d, 8)))
+           or ((select d <> '' from termo) and (select gestor from quem) and regexp_replace(coalesce(f.telefone, ''), '\D', '', 'g') like '%' || (select d from termo) || '%')
+           or ((select length(d) >= 10 from termo) and not (select gestor from quem) and public.tel8(f.telefone) = (select right(d, 8) from termo)))
+  ),
+  pagina as materialized (
+    select a.id, md5(a.id::text || (select dia from termo)) as ordem from achados a
+    order by 2 limit 50 offset (greatest(coalesce(p_pagina, 1), 1) - 1) * 50
   )
   select b.id, b.nome,
     case when (select gestor from quem) then b.telefone
          when coalesce(b.telefone, '') <> '' then '•••• aparece ao puxar'
          else null end,
     b.empreendimento, null::date, b.criado_em,
-    (select count(*)::int from public.leads_fila x where x.destino = 'banco' and x.corretor_id = auth.uid() and (x.entregue_em at time zone 'America/Maceio')::date = (now() at time zone 'America/Maceio')::date),
+    (select count(*)::int from public.leads_fila x where x.destino = 'banco' and x.corretor_id = auth.uid() and x.entregue_em >= (select inicio from termo)),
     (select max_puxar_dia from public.config_eleva where id = 1),
-    (select count(*)::int from base)
-  from base b
-  order by md5(b.id::text || to_char(now() at time zone 'America/Maceio', 'YYYYMMDD'))
-  limit 50 offset (greatest(coalesce(p_pagina, 1), 1) - 1) * 50;
+    (select count(*)::int from achados)
+  from pagina p join public.leads_fila b on b.id = p.id
+  order by p.ordem;
 $$;
 
 -- ---------- 5. Roleta: só quem está ativo (ou o relógio do servidor) solta a fila ----------
@@ -394,6 +402,17 @@ begin
     end;
   end if;
 end $$;
+
+-- ---------- 9. Velocidade: índices das ligações entre tabelas ----------
+-- (as regras de acesso usam "(select função())" para o Postgres calcular uma vez por consulta, não por linha)
+create index if not exists analises_corretor on public.analises(corretor_id);
+create index if not exists cafe_curtidas_corretor on public.cafe_curtidas(corretor_id);
+create index if not exists clientes_etapa on public.clientes(etapa_id);
+create index if not exists compromissos_corretor on public.compromissos(corretor_id);
+create index if not exists leads_fila_cliente on public.leads_fila(cliente_id) where cliente_id is not null;
+create index if not exists leads_fila_corretor on public.leads_fila(corretor_id, entregue_em) where corretor_id is not null;
+create index if not exists pontos_cliente on public.pontos(cliente_id);
+create index if not exists tarefas_corretor on public.tarefas(corretor_id);
 
 select case when exists (select 1 from public._restricoes_puladas)
   then 'Reforço aplicado, MAS estas regras ficaram de fora por dados antigos: ' || (select string_agg(nome, ', ') from public._restricoes_puladas)

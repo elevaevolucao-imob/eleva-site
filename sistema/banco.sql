@@ -197,32 +197,32 @@ alter table public.analises enable row level security;
 
 drop policy if exists perfis_ler on public.perfis;
 create policy perfis_ler on public.perfis for select to authenticated
-  using (public.eh_ativo() or (id = auth.uid() and public.eh_marketing()));
+  using ((select public.eh_ativo()) or (id = (select auth.uid()) and (select public.eh_marketing())));
 
 drop policy if exists etapas_ler on public.etapas;
-create policy etapas_ler on public.etapas for select to authenticated using (public.eh_ativo());
+create policy etapas_ler on public.etapas for select to authenticated using ((select public.eh_ativo()));
 drop policy if exists etapas_gestor on public.etapas;
-create policy etapas_gestor on public.etapas for all to authenticated using (public.pode('etapas')) with check (public.pode('etapas'));
+create policy etapas_gestor on public.etapas for all to authenticated using ((select public.pode('etapas'))) with check ((select public.pode('etapas')));
 
 drop policy if exists clientes_ler on public.clientes;
 create policy clientes_ler on public.clientes for select to authenticated
-  using (public.eh_ativo() and (corretor_id = auth.uid() or public.pode('clientes') or public.pode('distribuir')));
+  using ((select public.eh_ativo()) and (corretor_id = (select auth.uid()) or (select public.pode('clientes')) or (select public.pode('distribuir'))));
 drop policy if exists clientes_inserir on public.clientes;
 create policy clientes_inserir on public.clientes for insert to authenticated
-  with check (public.eh_ativo() and (corretor_id = auth.uid() or public.pode('clientes') or public.pode('distribuir')));
+  with check ((select public.eh_ativo()) and (corretor_id = (select auth.uid()) or (select public.pode('clientes')) or (select public.pode('distribuir'))));
 drop policy if exists clientes_alterar on public.clientes;
 create policy clientes_alterar on public.clientes for update to authenticated
-  using (public.eh_ativo() and (corretor_id = auth.uid() or public.pode('clientes')))
-  with check (corretor_id = auth.uid() or public.pode('clientes'));
+  using ((select public.eh_ativo()) and (corretor_id = (select auth.uid()) or (select public.pode('clientes'))))
+  with check (corretor_id = (select auth.uid()) or (select public.pode('clientes')));
 drop policy if exists clientes_apagar on public.clientes;
-create policy clientes_apagar on public.clientes for delete to authenticated using (public.pode('clientes'));
+create policy clientes_apagar on public.clientes for delete to authenticated using ((select public.pode('clientes')));
 
 drop policy if exists notas_ler on public.notas;
 create policy notas_ler on public.notas for select to authenticated
   using (exists (select 1 from public.clientes c where c.id = cliente_id));
 drop policy if exists notas_inserir on public.notas;
 create policy notas_inserir on public.notas for insert to authenticated
-  with check (autor_id = auth.uid() and exists (select 1 from public.clientes c where c.id = cliente_id));
+  with check (autor_id = (select auth.uid()) and exists (select 1 from public.clientes c where c.id = cliente_id));
 
 do $$
 declare t text;
@@ -230,8 +230,8 @@ begin
   foreach t in array array['tarefas','registros','analises'] loop
     execute format('drop policy if exists %1$s_dono on public.%1$s', t);
     execute format('create policy %1$s_dono on public.%1$s for all to authenticated
-      using (public.eh_ativo() and (corretor_id = auth.uid() or public.pode(%2$L)))
-      with check (public.eh_ativo() and (corretor_id = auth.uid() or public.pode(%2$L)))', t, case t when 'analises' then 'analises' else 'painel' end);
+      using ((select public.eh_ativo()) and (corretor_id = (select auth.uid()) or (select public.pode(%2$L))))
+      with check ((select public.eh_ativo()) and (corretor_id = (select auth.uid()) or (select public.pode(%2$L))))', t, case t when 'analises' then 'analises' else 'painel' end);
   end loop;
 end $$;
 
@@ -390,8 +390,8 @@ create table if not exists public.lote_pendente (
 alter table public.lote_pendente enable row level security;
 drop policy if exists lote_proprio on public.lote_pendente;
 create policy lote_proprio on public.lote_pendente for all to authenticated
-  using (dono = auth.uid() and public.pode('distribuir'))
-  with check (dono = auth.uid() and public.pode('distribuir'));
+  using (dono = (select auth.uid()) and (select public.pode('distribuir')))
+  with check (dono = (select auth.uid()) and (select public.pode('distribuir')));
 grant select, insert, update, delete on public.lote_pendente to authenticated;
 
 -- Pontuação: o corretor comunica o que fez, o gestor aprova; o ranking soma só o que foi aprovado
@@ -413,16 +413,16 @@ create index if not exists pontos_corretor on public.pontos(corretor_id, criado_
 alter table public.pontos enable row level security;
 drop policy if exists pontos_ler on public.pontos;
 create policy pontos_ler on public.pontos for select to authenticated
-  using (public.eh_ativo() and (corretor_id = auth.uid() or public.pode('pontos')));
+  using ((select public.eh_ativo()) and (corretor_id = (select auth.uid()) or (select public.pode('pontos'))));
 drop policy if exists pontos_comunicar on public.pontos;
 create policy pontos_comunicar on public.pontos for insert to authenticated
-  with check (public.eh_ativo() and ((corretor_id = auth.uid() and status = 'pendente') or public.pode('pontos')));
+  with check ((select public.eh_ativo()) and ((corretor_id = (select auth.uid()) and status = 'pendente') or (select public.pode('pontos'))));
 drop policy if exists pontos_decidir on public.pontos;
 create policy pontos_decidir on public.pontos for update to authenticated
-  using (public.pode('pontos')) with check (public.pode('pontos'));
+  using ((select public.pode('pontos'))) with check ((select public.pode('pontos')));
 drop policy if exists pontos_apagar on public.pontos;
 create policy pontos_apagar on public.pontos for delete to authenticated
-  using (public.pode('pontos') or (corretor_id = auth.uid() and status = 'pendente'));
+  using ((select public.pode('pontos')) or (corretor_id = (select auth.uid()) and status = 'pendente'));
 grant select, insert, update, delete on public.pontos to authenticated;
 grant usage, select on sequence public.pontos_id_seq to authenticated;
 create or replace function public.pontos_regras() returns trigger
@@ -448,11 +448,11 @@ insert into public.pontos_valores (id, pontos) values
 alter table public.pontos_valores enable row level security;
 revoke all on public.pontos_valores from anon, authenticated;
 drop policy if exists pontos_valores_ler on public.pontos_valores;
-create policy pontos_valores_ler on public.pontos_valores for select to authenticated using (public.eh_ativo());
+create policy pontos_valores_ler on public.pontos_valores for select to authenticated using ((select public.eh_ativo()));
 drop policy if exists pontos_valores_criar on public.pontos_valores;
-create policy pontos_valores_criar on public.pontos_valores for insert to authenticated with check (public.pode('pontos'));
+create policy pontos_valores_criar on public.pontos_valores for insert to authenticated with check ((select public.pode('pontos')));
 drop policy if exists pontos_valores_mudar on public.pontos_valores;
-create policy pontos_valores_mudar on public.pontos_valores for update to authenticated using (public.pode('pontos')) with check (public.pode('pontos'));
+create policy pontos_valores_mudar on public.pontos_valores for update to authenticated using ((select public.pode('pontos'))) with check ((select public.pode('pontos')));
 grant select, insert, update on public.pontos_valores to authenticated;
 
 -- Curtidas do Café com Evolução: a equipe toda vê; cada um só põe e tira a própria
@@ -466,11 +466,11 @@ create table if not exists public.cafe_curtidas (
 alter table public.cafe_curtidas enable row level security;
 revoke all on public.cafe_curtidas from anon, authenticated;
 drop policy if exists cafe_curtidas_ler on public.cafe_curtidas;
-create policy cafe_curtidas_ler on public.cafe_curtidas for select to authenticated using (public.eh_ativo());
+create policy cafe_curtidas_ler on public.cafe_curtidas for select to authenticated using ((select public.eh_ativo()));
 drop policy if exists cafe_curtidas_curtir on public.cafe_curtidas;
-create policy cafe_curtidas_curtir on public.cafe_curtidas for insert to authenticated with check (public.eh_ativo() and corretor_id = auth.uid());
+create policy cafe_curtidas_curtir on public.cafe_curtidas for insert to authenticated with check ((select public.eh_ativo()) and corretor_id = (select auth.uid()));
 drop policy if exists cafe_curtidas_tirar on public.cafe_curtidas;
-create policy cafe_curtidas_tirar on public.cafe_curtidas for delete to authenticated using (public.eh_ativo() and corretor_id = auth.uid());
+create policy cafe_curtidas_tirar on public.cafe_curtidas for delete to authenticated using ((select public.eh_ativo()) and corretor_id = (select auth.uid()));
 grant select, insert, delete on public.cafe_curtidas to authenticated;
 grant usage, select on sequence public.cafe_curtidas_id_seq to authenticated;
 do $$ begin
@@ -489,11 +489,11 @@ create table if not exists public.mensagens_padrao (
 alter table public.mensagens_padrao enable row level security;
 revoke all on public.mensagens_padrao from anon, authenticated;
 drop policy if exists mensagens_padrao_ler on public.mensagens_padrao;
-create policy mensagens_padrao_ler on public.mensagens_padrao for select to authenticated using (public.eh_ativo());
+create policy mensagens_padrao_ler on public.mensagens_padrao for select to authenticated using ((select public.eh_ativo()));
 drop policy if exists mensagens_padrao_criar on public.mensagens_padrao;
-create policy mensagens_padrao_criar on public.mensagens_padrao for insert to authenticated with check (public.pode('etapas'));
+create policy mensagens_padrao_criar on public.mensagens_padrao for insert to authenticated with check ((select public.pode('etapas')));
 drop policy if exists mensagens_padrao_mudar on public.mensagens_padrao;
-create policy mensagens_padrao_mudar on public.mensagens_padrao for update to authenticated using (public.pode('etapas')) with check (public.pode('etapas'));
+create policy mensagens_padrao_mudar on public.mensagens_padrao for update to authenticated using ((select public.pode('etapas'))) with check ((select public.pode('etapas')));
 grant select, insert, update on public.mensagens_padrao to authenticated;
 
 create or replace function public.ranking_equipe(p_ini date, p_fim date)
@@ -610,10 +610,10 @@ drop policy if exists compromissos_dono on public.compromissos;
 drop policy if exists compromissos_ver on public.compromissos;
 drop policy if exists compromissos_mudar on public.compromissos;
 create policy compromissos_ver on public.compromissos for select to authenticated
-  using (public.eh_ativo() and (corretor_id = auth.uid() or geral or public.pode('agenda')));
+  using ((select public.eh_ativo()) and (corretor_id = (select auth.uid()) or geral or (select public.pode('agenda'))));
 create policy compromissos_mudar on public.compromissos for all to authenticated
-  using (public.eh_ativo() and ((corretor_id = auth.uid() and not geral) or public.pode('agenda')))
-  with check (public.eh_ativo() and ((corretor_id = auth.uid() and not geral) or public.pode('agenda')));
+  using ((select public.eh_ativo()) and ((corretor_id = (select auth.uid()) and not geral) or (select public.pode('agenda'))))
+  with check ((select public.eh_ativo()) and ((corretor_id = (select auth.uid()) and not geral) or (select public.pode('agenda'))));
 
 -- Metas da equipe (usadas nos cartões do painel)
 create table if not exists public.config_eleva (
@@ -624,9 +624,9 @@ create table if not exists public.config_eleva (
 insert into public.config_eleva(id) values (1) on conflict (id) do nothing;
 alter table public.config_eleva enable row level security;
 drop policy if exists config_ler on public.config_eleva;
-create policy config_ler on public.config_eleva for select to authenticated using (public.eh_ativo());
+create policy config_ler on public.config_eleva for select to authenticated using ((select public.eh_ativo()));
 drop policy if exists config_mudar on public.config_eleva;
-create policy config_mudar on public.config_eleva for update to authenticated using (public.pode('painel')) with check (public.pode('painel'));
+create policy config_mudar on public.config_eleva for update to authenticated using ((select public.pode('painel'))) with check ((select public.pode('painel')));
 grant select, update on public.config_eleva to authenticated;
 
 -- Atualização em tempo real (funil, pontos e agenda mudam na tela de todos na hora)
@@ -663,7 +663,7 @@ create table if not exists public.leads_fila (
 create index if not exists leads_fila_pend on public.leads_fila(status, destino, liberar_em);
 alter table public.leads_fila enable row level security;
 drop policy if exists leads_fila_gestor on public.leads_fila;
-create policy leads_fila_gestor on public.leads_fila for all to authenticated using (public.pode('distribuir')) with check (public.pode('distribuir'));
+create policy leads_fila_gestor on public.leads_fila for all to authenticated using ((select public.pode('distribuir'))) with check ((select public.pode('distribuir')));
 grant select, insert, update, delete on public.leads_fila to authenticated;
 grant usage, select on sequence public.leads_fila_id_seq to authenticated;
 
@@ -896,7 +896,7 @@ create table if not exists public.analises_envio (
 alter table public.analises_envio add column if not exists nuvem_em timestamptz;    -- último sinal do leitor da nuvem
 alter table public.analises_envio enable row level security;
 drop policy if exists analises_envio_ver on public.analises_envio;
-create policy analises_envio_ver on public.analises_envio for select to authenticated using (public.eh_ativo());
+create policy analises_envio_ver on public.analises_envio for select to authenticated using ((select public.eh_ativo()));
 revoke all on public.analises_envio from anon, authenticated;
 grant select on public.analises_envio to authenticated;
 
@@ -1112,7 +1112,7 @@ declare t text;
 begin
   foreach t in array array['ig_conta','ig_dias','ig_posts','ig_leituras'] loop
     execute format('drop policy if exists %1$s_ler on public.%1$s', t);
-    execute format('create policy %1$s_ler on public.%1$s for select to authenticated using (public.ve_marketing())', t);
+    execute format('create policy %1$s_ler on public.%1$s for select to authenticated using ((select public.ve_marketing()))', t);
     execute format('revoke all on public.%I from anon, authenticated', t);
     execute format('grant select on public.%I to authenticated', t);
     execute format('grant select, insert, update, delete on public.%I to service_role', t);
@@ -1213,7 +1213,7 @@ revoke all on public.auditoria from public, anon, authenticated;
 revoke all on sequence public.auditoria_id_seq from public, anon, authenticated;
 grant select on public.auditoria to authenticated;
 drop policy if exists auditoria_ler on public.auditoria;
-create policy auditoria_ler on public.auditoria for select to authenticated using (public.eh_mestre());
+create policy auditoria_ler on public.auditoria for select to authenticated using ((select public.eh_mestre()));
 
 create or replace function public._registrar(p_acao text, p_tabela text, p_registro text, p_antes jsonb, p_depois jsonb)
 returns void language plpgsql security definer set search_path = public, pg_temp as $$
@@ -1391,29 +1391,37 @@ create trigger clientes_protecao before insert or update on public.clientes for 
 create or replace function public.listar_banco(p_busca text default null, p_pagina int default 1)
 returns table(id bigint, nome text, telefone text, empreendimento text, data_contato date, criado_em timestamptz, puxados_hoje int, limite int, total int)
 language sql stable security definer set search_path = public, pg_temp as $$
-  with quem as (select public.eh_ativo() as ativo, public.pode('distribuir') as gestor),
-  dig as (select regexp_replace(coalesce(p_busca, ''), '\D', '', 'g') as d),
-  base as (
-    select f.* from public.leads_fila f, quem, dig
-    where f.status = 'aguardando' and f.destino = 'banco' and quem.ativo
-      and (coalesce(p_busca, '') = ''
-           or f.nome ilike '%' || p_busca || '%'
-           or f.empreendimento ilike '%' || p_busca || '%'
+  -- quem pergunta, o termo e o dia são calculados uma vez só (antes eram refeitos a cada linha: 6 s com 89 mil leads)
+  with quem as materialized (select public.eh_ativo() as ativo, public.pode('distribuir') as gestor),
+  termo as materialized (
+    select coalesce(p_busca, '') as t, regexp_replace(coalesce(p_busca, ''), '\D', '', 'g') as d,
+           to_char(now() at time zone 'America/Maceio', 'YYYYMMDD') as dia,
+           date_trunc('day', now() at time zone 'America/Maceio') at time zone 'America/Maceio' as inicio),
+  -- só o número do lead entra na ordenação; os textos são lidos apenas para os 50 da página
+  achados as materialized (
+    select f.id from public.leads_fila f
+    where (select ativo from quem) and f.status = 'aguardando' and f.destino = 'banco'
+      and ((select t from termo) = ''
+           or f.nome ilike '%' || (select t from termo) || '%'
+           or f.empreendimento ilike '%' || (select t from termo) || '%'
            -- busca por telefone: quem distribui busca por parte; o corretor só confere um número inteiro que já tem
-           or (dig.d <> '' and quem.gestor and regexp_replace(coalesce(f.telefone, ''), '\D', '', 'g') like '%' || dig.d || '%')
-           or (not quem.gestor and length(dig.d) >= 10 and public.tel8(f.telefone) = right(dig.d, 8)))
+           or ((select d <> '' from termo) and (select gestor from quem) and regexp_replace(coalesce(f.telefone, ''), '\D', '', 'g') like '%' || (select d from termo) || '%')
+           or ((select length(d) >= 10 from termo) and not (select gestor from quem) and public.tel8(f.telefone) = (select right(d, 8) from termo)))
+  ),
+  pagina as materialized (
+    select a.id, md5(a.id::text || (select dia from termo)) as ordem from achados a
+    order by 2 limit 50 offset (greatest(coalesce(p_pagina, 1), 1) - 1) * 50
   )
   select b.id, b.nome,
     case when (select gestor from quem) then b.telefone
          when coalesce(b.telefone, '') <> '' then '•••• aparece ao puxar'
          else null end,
     b.empreendimento, null::date, b.criado_em,
-    (select count(*)::int from public.leads_fila x where x.destino = 'banco' and x.corretor_id = auth.uid() and (x.entregue_em at time zone 'America/Maceio')::date = (now() at time zone 'America/Maceio')::date),
+    (select count(*)::int from public.leads_fila x where x.destino = 'banco' and x.corretor_id = auth.uid() and x.entregue_em >= (select inicio from termo)),
     (select max_puxar_dia from public.config_eleva where id = 1),
-    (select count(*)::int from base)
-  from base b
-  order by md5(b.id::text || to_char(now() at time zone 'America/Maceio', 'YYYYMMDD'))
-  limit 50 offset (greatest(coalesce(p_pagina, 1), 1) - 1) * 50;
+    (select count(*)::int from achados)
+  from pagina p join public.leads_fila b on b.id = p.id
+  order by p.ordem;
 $$;
 
 -- ---------- 5. Roleta: só quem está ativo (ou o relógio do servidor) solta a fila ----------
@@ -1574,6 +1582,17 @@ begin
     end;
   end if;
 end $$;
+
+-- ---------- 9. Velocidade: índices das ligações entre tabelas ----------
+-- (as regras de acesso usam "(select função())" para o Postgres calcular uma vez por consulta, não por linha)
+create index if not exists analises_corretor on public.analises(corretor_id);
+create index if not exists cafe_curtidas_corretor on public.cafe_curtidas(corretor_id);
+create index if not exists clientes_etapa on public.clientes(etapa_id);
+create index if not exists compromissos_corretor on public.compromissos(corretor_id);
+create index if not exists leads_fila_cliente on public.leads_fila(cliente_id) where cliente_id is not null;
+create index if not exists leads_fila_corretor on public.leads_fila(corretor_id, entregue_em) where corretor_id is not null;
+create index if not exists pontos_cliente on public.pontos(cliente_id);
+create index if not exists tarefas_corretor on public.tarefas(corretor_id);
 
 select case when exists (select 1 from public._restricoes_puladas)
   then 'Reforço aplicado, MAS estas regras ficaram de fora por dados antigos: ' || (select string_agg(nome, ', ') from public._restricoes_puladas)

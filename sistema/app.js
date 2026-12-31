@@ -1545,17 +1545,32 @@
   // Depois de gravar: espera a busca que já estava rodando e busca de novo, para não ficar com dado velho
   async function recarregarFila() { if (filaEmCurso) await filaEmCurso; return carregarFila(); }
   async function buscarFila() {
-    const todos = []; S.filaCarregando = true;
+    let todos = []; S.filaCarregando = true;
     try {
-      let ultimo = 0;
-      for (let volta = 0; volta < 200; volta++) {
-        let l = null;
-        for (let t = 0; l == null; t++) {
-          try { l = ok(await comPrazo(sb.from('leads_fila').select('id,nome,telefone,empreendimento,data_contato,origem,destino,liberar_em').eq('status', 'aguardando').gt('id', ultimo).order('id', { ascending: true }).limit(1000), 20000)) || []; }
+      let lidos = 0;
+      const contar = (n) => { lidos += n; const c = document.getElementById('fila-cont'); if (c) c.textContent = lidos.toLocaleString('pt-BR') + ' até agora'; };
+      const CAMPOS = 'id,nome,telefone,empreendimento,data_contato,origem,destino,liberar_em';
+      // uma página de até 1000 contatos, com duas novas tentativas se a internet falhar
+      const pagina = async (de, ate) => {
+        for (let t = 0; ; t++) {
+          try { let q = sb.from('leads_fila').select(CAMPOS).eq('status', 'aguardando').gt('id', de); if (ate) q = q.lte('id', ate); return ok(await comPrazo(q.order('id', { ascending: true }).limit(1000), 20000)) || []; }
           catch (e) { if (t >= 2) throw e; await espera(700 * (t + 1)); }
         }
-        todos.push(...l); if (l.length < 1000) break; ultimo = l[l.length - 1].id;
-        const c = document.getElementById('fila-cont'); if (c) c.textContent = todos.length.toLocaleString('pt-BR') + ' até agora';
+      };
+      const trecho = async (de, ate) => {
+        const r = []; let ultimo = de;
+        for (let volta = 0; volta < 400; volta++) { const l = await pagina(ultimo, ate); r.push(...l); contar(l.length); if (l.length < 1000) break; ultimo = l[l.length - 1].id; }
+        return r;
+      };
+      todos = await pagina(0); contar(todos.length);
+      if (todos.length >= 1000) {
+        // lista grande: divide o que falta em 6 trechos e busca todos ao mesmo tempo; o último fica aberto para pegar o que acabou de entrar
+        const ini = todos[todos.length - 1].id;
+        let fim = [];
+        try { fim = ok(await comPrazo(sb.from('leads_fila').select('id').eq('status', 'aguardando').order('id', { ascending: false }).limit(1), 20000)) || []; } catch (e) { /* sem o último número: o trecho aberto busca o que faltar */ }
+        const passo = Math.max(1000, Math.ceil(((fim.length ? fim[0].id : ini) - ini) / 6));
+        const partes = await Promise.all([0, 1, 2, 3, 4, 5].map((k) => trecho(ini + passo * k, k < 5 ? ini + passo * (k + 1) : null)));
+        todos = todos.concat(...partes);
       }
       S.fila = todos; S.filaVer = (S.filaVer || 0) + 1; S.filaOk = true; S.filaErro = '';
     } catch (e) { S.filaErro = msgErro(e); }   // mantém na tela o que já tinha: erro de conexão não é lista vazia

@@ -57,3 +57,27 @@ def test_senha_gerada_tem_10_caracteres_aleatorios():
     saida = _node("const crypto=require('crypto').webcrypto;" + _funcao("gerarSenha") +
                   "const s=new Set();for(let i=0;i<2000;i++)s.add(gerarSenha());console.log(JSON.stringify([s.size,[...s][0].length]))")
     assert saida == [2000, 10]
+
+
+def test_fila_grande_vem_inteira_sem_repetir():
+    """A lista de contatos é buscada em 6 trechos ao mesmo tempo: não pode faltar nem repetir ninguém."""
+    m = re.search(r"  async function buscarFila\(\) \{.*?\n  \}\n", APP, re.S)
+    assert m, "função buscarFila sumiu do app.js"
+    saida = _node("""
+      const S = {}, document = { getElementById: () => null }, msgErro = (e) => e.message, espera = () => Promise.resolve(), comPrazo = (q) => q;
+      const ok = (r) => { if (r.error) throw r.error; return r.data; };
+      let BANCO = [], falhas = 0, semFim = false;
+      const sb = { from: () => { let l = BANCO.slice(), desc = false, lim = 1e9; const api = {
+        select: () => api, eq: () => api, gt: (k, v) => { l = l.filter((r) => r.id > v); return api; }, lte: (k, v) => { l = l.filter((r) => r.id <= v); return api; },
+        order: (k, o) => { desc = !o.ascending; return api; }, limit: (n) => { lim = n; return api; },
+        then: (a, b) => { if ((desc && semFim) || (!desc && falhas-- > 0)) return Promise.resolve({ error: new Error('rede') }).then(a, b);
+          return Promise.resolve({ data: l.sort((x, y) => desc ? y.id - x.id : x.id - y.id).slice(0, Math.min(lim, 1000)) }).then(a, b); } }; return api; } };
+      """ + m.group(0) + """
+      const faz = (n, salto) => Array.from({ length: n }, (_, i) => ({ id: 5000 + i * salto + (i > n / 2 ? 90000 : 0) }));
+      (async () => { const r = [];
+        for (const [n, salto, f, sf] of [[0, 1, 0, 0], [3, 1, 0, 0], [999, 1, 0, 0], [1000, 1, 0, 0], [1001, 1, 0, 0], [7000, 1, 2, 0], [23456, 3, 0, 0], [5000, 1, 0, 1]]) {
+          BANCO = faz(n, salto); falhas = f; semFim = !!sf; const deu = await buscarFila();
+          r.push(deu && S.fila.length === n && S.fila.every((x, i) => x.id === BANCO[i].id)); }
+        BANCO = faz(2000, 1); falhas = 99; S.fila = [1]; r.push(await buscarFila() === false && S.fila.length === 1);
+        console.log(JSON.stringify(r)); })();""")
+    assert saida == [True] * 9

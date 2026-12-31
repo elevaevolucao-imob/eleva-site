@@ -1,6 +1,7 @@
 """Achados da revisão independente de 21/12/2026: cada um virou um teste para não voltar."""
 from __future__ import annotations
 
+import re
 import time
 
 from test_banco import _aud
@@ -74,3 +75,27 @@ class TestRevisao:
             assert s.um("select count(*) from public.clientes") == 0
             assert s.um("select count(*) from public.auditoria where tabela = 'clientes'") == 1
         assert gasto < 4, f"reset levou {gasto:.1f} s (o Supabase corta em 8 s)"
+
+
+class TestVelocidade:
+    def test_regras_calculadas_uma_vez_por_consulta(self, como):
+        """auth.uid(), pode() e eh_ativo() soltos numa regra rodam a cada linha; dentro de (select ...) rodam uma vez."""
+        with como("postgres") as s:
+            regras = s.todos("select tablename || '.' || policyname, coalesce(qual, '') || ' ' || coalesce(with_check, '') "
+                             "from pg_policies where schemaname = 'public'")
+        assert regras
+        soltas = [n for n, r in regras
+                  if re.search(r"(?<!SELECT )(?:auth\.uid|\b(?:public\.)?(?:pode|eh_ativo|eh_mestre|eh_marketing|ve_marketing))\(", r)]
+        assert soltas == []
+
+    def test_banco_de_leads_grande_responde_rapido(self, como):
+        with como("postgres") as s:
+            s.cur.execute("alter table public.leads_fila disable trigger user")
+            s.cur.execute("insert into public.leads_fila (nome, telefone, empreendimento, destino) "
+                          "select 'Pessoa ' || g, '829' || lpad(g::text, 8, '0'), 'Lista', 'banco' from generate_series(1, 90000) g")
+            _entrar(s, s.um("select id::text from public.perfis where mestre"))
+            t = time.time()
+            linhas = s.todos("select id, total from public.listar_banco(null, 1)")
+            gasto = time.time() - t
+        assert len(linhas) == 50 and linhas[0][1] == 90002
+        assert gasto < 3, f"a lista levou {gasto:.1f} s"

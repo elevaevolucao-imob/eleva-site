@@ -23,7 +23,7 @@ navegador. Quem protege os dados são as regras do banco, não o segredo dessa c
 - Toda tabela tem regra de linha: o corretor só vê e mexe no que é dele; o gestor vê o que os poderes
   dele permitem; a conta mestre define os poderes de cada gestor.
 - Instagram: a chave fica no cofre do Supabase (Vault) e só a função `instagram` do servidor a lê. Conecta quem tem o poder Marketing; a equipe de marketing só vê os números. A função não publica nada.
-- Visitante (sem login) não lê nenhuma tabela e só executa as duas portas de integração, que exigem chave.
+- Visitante (sem login) não lê nenhuma tabela e só executa as três portas de integração, que exigem chave.
 - Funções com poder total têm caminho de busca fixo e checam o poder de quem chama.
 - Formatos e tamanhos travados: cor de etapa só `#RRGGBB`, situação de análise só as da lista,
   textos com limite (ninguém lota o banco gratuito de 500 MB).
@@ -37,6 +37,8 @@ navegador. Quem protege os dados são as regras do banco, não o segredo dessa c
   metas alteradas, quem viu ou trocou a chave de uma integração e as entradas no sistema (com IP e
   navegador). Só a conta mestre lê; ninguém apaga nem edita pelo sistema, nem a conta mestre.
 
+- **Leitor de e-mail na nuvem**: roda na conta Google da própria empresa, com permissão só de leitura, e envia
+  apenas primeiro e último nome, corretor, correspondente, etapa e datas. O sistema não tem senha nem acesso ao e-mail.
 - **Análises de crédito em mão única**: um programa interno envia só etapa, renda, correspondente e datas de
   contato (cliente com primeiro e último nome). O sistema não tem acesso a e-mail, documentos nem à origem dos
   dados. Campo fora da lista é recusado pelo banco, a resposta da porta traz só contagens e a chave fica

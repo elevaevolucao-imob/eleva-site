@@ -13,7 +13,7 @@ from conftest import TOKEN_BOT, TOKEN_EMAIL, ESTRANHO
 TABELAS = ["perfis", "etapas", "clientes", "notas", "compromissos", "tarefas", "registros", "analises",
            "lote_pendente", "pontos", "pontos_valores", "cafe_curtidas", "mensagens_padrao", "integracoes", "integracao_email", "analises_envio", "config_eleva", "leads_fila", "auditoria",
            "_restricoes_puladas", "ig_conta", "ig_dias", "ig_posts", "ig_leituras"]
-ENDPOINTS_PUBLICOS = {"receber_botconversa", "receber_analises"}
+ENDPOINTS_PUBLICOS = {"receber_botconversa", "receber_analises", "receber_emails"}
 
 
 # =====================================================================
@@ -45,7 +45,7 @@ class TestEstrutura:
                 where n.nspname = 'public' and has_function_privilege('public', p.oid, 'execute')""")
         assert abertas == [], f"Funções executáveis por PUBLIC: {abertas}"
 
-    def test_visitante_so_executa_as_duas_integracoes(self, como):
+    def test_visitante_so_executa_as_integracoes(self, como):
         with como("postgres") as s:
             abertas = {r[0] for r in s.todos("""select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace
                 where n.nspname = 'public' and has_function_privilege('anon', p.oid, 'execute')""")}

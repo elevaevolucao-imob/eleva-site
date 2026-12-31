@@ -882,6 +882,8 @@ create table if not exists public.integracao_email (
 alter table public.integracao_email alter column token drop not null;
 alter table public.integracao_email add column if not exists token_hash text;
 update public.integracao_email set token_hash = encode(sha256(convert_to(token, 'utf8')), 'hex'), token = null where token is not null;
+-- Resumo da chave do leitor da nuvem do Google (a chave nasce e fica lá, na conta da Eleva)
+alter table public.integracao_email add column if not exists nuvem_hash text;
 alter table public.integracao_email enable row level security;
 revoke all on public.integracao_email from anon, authenticated;
 
@@ -891,6 +893,7 @@ create table if not exists public.analises_envio (
   ultimo_envio timestamptz not null default now(),
   total int not null default 0
 );
+alter table public.analises_envio add column if not exists nuvem_em timestamptz;    -- último sinal do leitor da nuvem
 alter table public.analises_envio enable row level security;
 drop policy if exists analises_envio_ver on public.analises_envio;
 create policy analises_envio_ver on public.analises_envio for select to authenticated using (public.eh_ativo());
@@ -906,12 +909,28 @@ create or replace function public._nome_curto(p text) returns text language sql 
   from (select translate(lower(regexp_replace(trim(coalesce(p, '')), '\s+', ' ', 'g')), 'áàâãäéêëíïóôõöúüç', 'aaaaaeeeiioooouuc') as n) x
 $$;
 
+-- Data do e-mail do correspondente que definiu a etapa, quando quem leu foi a nuvem
+alter table public.analises add column if not exists etapa_email_em timestamptz;
+
+-- Nome do corretor como vem do e-mail -> acesso no sistema. Na dúvida (dois possíveis), nenhum.
+-- "Willian" e "William" são o mesmo nome escrito de dois jeitos.
+create or replace function public._corretor_do_nome(p text) returns uuid language plpgsql stable security definer set search_path = public, pg_temp as $$
+declare v_at text := lower(trim(coalesce(p, ''))); v_id uuid; v_n int;
+begin
+  if v_at = '' then return null; end if;
+  select p2.id into v_id from public.perfis p2 where p2.ativo and p2.papel <> 'marketing' and (lower(p2.usuario) = v_at or lower(p2.nome) = v_at) limit 1;
+  if v_id is not null then return v_id; end if;
+  select count(*), min(p2.id::text)::uuid into v_n, v_id from public.perfis p2 where p2.ativo and p2.papel <> 'marketing'
+    and regexp_replace(split_part(public._nome_curto(p2.nome), ' ', 1), 'm$', 'n') = regexp_replace(split_part(public._nome_curto(v_at), ' ', 1), 'm$', 'n');
+  return case when v_n = 1 then v_id end;
+end $$;
+
 -- Recebe o lote do painel. Só grava: nunca devolve dado de cliente. Campo fora da lista é recusado,
 -- então nem um erro no painel consegue trazer CPF, telefone, e-mail ou documento para cá.
 create or replace function public.receber_analises(token text, lote jsonb)
 returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
 declare
-  v_hash text; i jsonb; v_cor uuid; v_at text; v_n int; v_id bigint; v_sit text; v_nome text; v_ref text; v_renda numeric;
+  v_hash text; i jsonb; v_cor uuid; v_id bigint; v_sit text; v_nome text; v_ref text; v_renda numeric;
   v_env timestamptz; v_resp timestamptz; v_cob timestamptz; v_cca text; v_tipo text;
   n_novas int := 0; n_mud int := 0; n_sem int := 0;
 begin
@@ -936,18 +955,17 @@ begin
     if v_renda is not null and not (v_renda > 0 and v_renda <= 1000000) then raise exception 'Renda fora do limite.'; end if;
     v_env := (i->>'enviado_em')::timestamptz; v_resp := (i->>'cca_em')::timestamptz; v_cob := (i->>'nosso_em')::timestamptz;
 
-    v_cor := null; v_at := lower(trim(coalesce(i->>'corretor', '')));
-    if v_at <> '' then
-      select p.id into v_cor from public.perfis p where p.ativo and p.papel <> 'marketing' and (lower(p.usuario) = v_at or lower(p.nome) = v_at) limit 1;
-      if v_cor is null then
-        select count(*), min(p.id::text)::uuid into v_n, v_cor from public.perfis p where p.ativo and p.papel <> 'marketing' and lower(split_part(p.nome, ' ', 1)) = split_part(v_at, ' ', 1);
-        if v_n <> 1 then v_cor := null; end if;
-      end if;
-    end if;
+    v_cor := public._corretor_do_nome(i->>'corretor');
     if v_cor is null then n_sem := n_sem + 1; continue; end if;
 
     v_id := null;
     select a.id into v_id from public.analises a where a.thread_id = v_ref;
+    if v_id is null then   -- já lida pela nuvem: mesma pessoa e mesma mensagem (o horário bate)
+      select a.id into v_id from public.analises a where a.thread_id is null and a.etapa_email_em is not null
+        and split_part(public._nome_curto(a.cliente_nome), ' ', 1) = split_part(public._nome_curto(v_nome), ' ', 1)
+        and (a.enviado_em = v_env or a.respondido_em = v_resp or a.cobrado_em = v_cob) order by a.enviado_em desc limit 1;
+      if v_id is not null then update public.analises set thread_id = v_ref where id = v_id; end if;
+    end if;
     if v_id is null then   -- já lançada à mão pelo corretor: aproveita a mesma linha, sem duplicar
       select a.id into v_id from public.analises a where a.thread_id is null and a.corretor_id = v_cor
         and public._nome_curto(a.cliente_nome) = public._nome_curto(v_nome) order by a.enviado_em desc limit 1;
@@ -958,6 +976,9 @@ begin
       values (v_nome, v_cor, v_cca, coalesce(v_env, now()), v_sit, coalesce(greatest(v_env, v_resp, v_cob), now()), v_ref, v_resp, v_cob, v_renda, v_tipo, 'painel');
       n_novas := n_novas + 1;
     else
+      -- computador que ficou desligado não desfaz o que a nuvem já leu depois
+      select case when v_sit <> 'vendido' and least(a.etapa_email_em, a.respondido_em) > coalesce(v_resp, '-infinity') then a.situacao else v_sit end,
+        greatest(a.respondido_em, v_resp), greatest(a.cobrado_em, v_cob) into v_sit, v_resp, v_cob from public.analises a where a.id = v_id;
       update public.analises a set corretor_id = v_cor, analista = coalesce(v_cca, a.analista), enviado_em = coalesce(v_env, a.enviado_em),
         atualizado_em = case when a.situacao <> v_sit then now() else a.atualizado_em end, situacao = v_sit,
         respondido_em = coalesce(v_resp, a.respondido_em), cobrado_em = coalesce(v_cob, a.cobrado_em), resposta = null,
@@ -977,6 +998,70 @@ begin
 end $$;
 revoke all on function public.receber_analises(text, jsonb) from public;
 grant execute on function public.receber_analises(text, jsonb) to anon;
+
+-- ---------- Leitor de e-mail na nuvem (Google, conta da Eleva; roda com os computadores desligados) ----------
+-- Recebe só o que mudou no e-mail. Não troca nome, renda nem corretor de análise que já existe; etapa só muda com
+-- mensagem do correspondente mais nova que a última conhecida. Lote vazio vale como sinal de que a leitura está viva.
+create or replace function public.receber_emails(token text, lote jsonb)
+returns jsonb language plpgsql security definer set search_path = public, pg_temp as $$
+declare
+  v_hash text; i jsonb; v_cor uuid; v_id bigint; v_sit text; v_nome text; v_cca text; v_datas timestamptz[];
+  v_env timestamptz; v_resp timestamptz; v_cob timestamptz; v_etem timestamptz; v_lim timestamptz := now() + interval '10 minutes';
+  n_novas int := 0; n_mud int := 0; n_sem int := 0;
+begin
+  select e.nuvem_hash into v_hash from public.integracao_email e where e.id = 1;
+  if v_hash is null or token is null or encode(sha256(convert_to(token, 'utf8')), 'hex') <> v_hash then raise exception 'Chave inválida.'; end if;
+  if lote is null or jsonb_typeof(lote) <> 'array' or jsonb_array_length(lote) > 200 then raise exception 'Lote inválido.'; end if;
+  for i in select value from jsonb_array_elements(lote) loop
+    if jsonb_typeof(i) <> 'object' then raise exception 'Lote inválido.'; end if;
+    if exists (select 1 from jsonb_object_keys(i) k where k not in ('cliente','corretor','cca','etapa','etapa_em','enviado_em','cca_em','nosso_em','datas')) then
+      raise exception 'Campo não permitido no lote.';
+    end if;
+    v_nome := trim(coalesce(i->>'cliente', '')); v_sit := i->>'etapa'; v_cca := nullif(trim(coalesce(i->>'cca', '')), '');
+    if v_nome = '' or length(v_nome) > 120 or v_nome ~ '[0-9@<>/]' then raise exception 'Nome inválido.'; end if;
+    if v_cca is not null and (length(v_cca) > 60 or v_cca ~ '[0-9@<>/]') then raise exception 'Correspondente inválido.'; end if;
+    if v_sit is not null and v_sit not in ('aguardando','pendente','credito','condicionado','aprovado','reprovado','formularios','medioprazo') then
+      raise exception 'Etapa desconhecida.';
+    end if;
+    if jsonb_typeof(coalesce(i->'datas', '[]')) <> 'array' or jsonb_array_length(coalesce(i->'datas', '[]')) > 60 then raise exception 'Datas inválidas.'; end if;
+    v_env := (i->>'enviado_em')::timestamptz; v_resp := (i->>'cca_em')::timestamptz; v_cob := (i->>'nosso_em')::timestamptz; v_etem := (i->>'etapa_em')::timestamptz;
+    select coalesce(array_agg(value::timestamptz), '{}') into v_datas from jsonb_array_elements_text(coalesce(i->'datas', '[]'));
+    if v_env is null or (v_sit is not null and v_etem is null) or greatest(v_env, v_resp, v_cob, v_etem) > v_lim then raise exception 'Datas inválidas.'; end if;
+    v_cor := public._corretor_do_nome(i->>'corretor');
+
+    -- mesma pessoa e mesma mensagem (o horário bate); senão, mesmo corretor e mesmo nome
+    select a.id into v_id from public.analises a
+      where split_part(public._nome_curto(a.cliente_nome), ' ', 1) = split_part(public._nome_curto(v_nome), ' ', 1)
+        and (a.enviado_em = any(v_datas) or a.respondido_em = any(v_datas) or a.cobrado_em = any(v_datas)) order by a.enviado_em desc limit 1;
+    if v_id is null and v_cor is not null then
+      select a.id into v_id from public.analises a where a.corretor_id = v_cor
+        and public._nome_curto(a.cliente_nome) = public._nome_curto(v_nome) order by a.enviado_em desc limit 1;
+    end if;
+    if v_id is null and v_cor is null then n_sem := n_sem + 1; continue; end if;
+    if v_id is null then
+      insert into public.analises(cliente_nome, corretor_id, analista, enviado_em, situacao, atualizado_em, respondido_em, cobrado_em, etapa_email_em, origem)
+      values (v_nome, v_cor, v_cca, v_env, coalesce(v_sit, 'aguardando'), greatest(v_env, v_resp, v_cob), v_resp, v_cob, coalesce(v_etem, v_env), 'painel');
+      n_novas := n_novas + 1;
+    else
+      update public.analises a set
+        situacao = n.sit, atualizado_em = case when a.situacao <> n.sit then now() else a.atualizado_em end,
+        etapa_email_em = case when n.vale then v_etem else a.etapa_email_em end,
+        analista = case when v_cca is not null and v_resp > coalesce(a.respondido_em, '-infinity') then v_cca else coalesce(a.analista, v_cca) end,
+        respondido_em = greatest(a.respondido_em, v_resp), cobrado_em = greatest(a.cobrado_em, v_cob), origem = 'painel'
+      from (select b.id, x.vale, case when x.vale and b.situacao <> 'vendido' and (b.situacao <> 'formularios' or v_sit = 'reprovado') then v_sit else b.situacao end as sit
+            from public.analises b, lateral (select v_sit is not null and v_etem > coalesce(greatest(b.etapa_email_em, b.respondido_em), '-infinity') as vale) x
+            where b.id = v_id) n
+      where a.id = n.id and (n.vale or a.origem <> 'painel' or greatest(a.respondido_em, v_resp) is distinct from a.respondido_em
+        or greatest(a.cobrado_em, v_cob) is distinct from a.cobrado_em);
+      if found then n_mud := n_mud + 1; end if;
+    end if;
+  end loop;
+  insert into public.analises_envio(id, ultimo_envio, nuvem_em) values (1, now(), now())
+    on conflict (id) do update set ultimo_envio = excluded.ultimo_envio, nuvem_em = excluded.nuvem_em;
+  return jsonb_build_object('novas', n_novas, 'atualizadas', n_mud, 'sem_acesso', n_sem);
+end $$;
+revoke all on function public.receber_emails(text, jsonb), public._corretor_do_nome(text) from public;
+grant execute on function public.receber_emails(text, jsonb) to anon;
 
 -- Atualização em tempo real na tela de análises
 do $$ begin
@@ -1466,6 +1551,7 @@ begin
 end $$;
 grant execute on function public.receber_botconversa(text, text, text, text, text) to anon;
 grant execute on function public.receber_analises(text, jsonb) to anon;
+grant execute on function public.receber_emails(text, jsonb) to anon;
 grant execute on function public._ig_cofre(text), public._ig_guardar_chave(text) to service_role;
 revoke all on all tables in schema public from anon;
 revoke all on all sequences in schema public from anon;

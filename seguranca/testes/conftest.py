@@ -28,6 +28,7 @@ BANCO = (RAIZ / "sistema" / "banco.sql").read_text(encoding="utf-8")
 TOKEN_BOT = "tokenbot_teste_0123456789abcdef0123"
 TOKEN_EMAIL = "tokenmail_teste_0123456789abcdef012"
 ESTRANHO = "99999999-9999-9999-9999-999999999999"
+TOKEN_NUVEM = "tokennuvem_teste_0123456789abcdef01"
 CABECALHOS = json.dumps({"cf-connecting-ip": "200.1.2.3", "x-forwarded-for": "6.6.6.6, 200.1.2.3", "user-agent": "Teste/1.0"})
 
 
@@ -87,6 +88,7 @@ def _montar(nome: str, atualizacao: bool) -> dict:
         else:
             cx.execute(BANCO)
             ids = _dados(cx)
+        cx.execute("update public.integracao_email set nuvem_hash = encode(sha256(convert_to(%s, 'utf8')), 'hex')", (TOKEN_NUVEM,))
         cx.execute("delete from public.auditoria")  # começa limpo para os testes
     return ids
 

@@ -223,7 +223,7 @@
     const resto = Promise.all([
       (async () => { try { const rm = await sb.from('notas').select('cliente_id,texto,criado_em').eq('auto', true).like('texto', 'Etapa:%').gte('criado_em', addDias(hoje(), -200)).order('criado_em', { ascending: false }).limit(8000); S.movs = rm.error ? [] : (rm.data || []); } catch (e) { S.movs = []; } })(),
       (async () => { try { const rc = await sb.from('config_eleva').select('*').eq('id', 1).maybeSingle(); S.cfg = (rc && rc.data) || { meta_docs_semana: 12, meta_visitas_semana: 4 }; } catch (e) { S.cfg = { meta_docs_semana: 12, meta_visitas_semana: 4 }; } })(),
-      (async () => { try { const ev = await sb.from('analises_envio').select('ultimo_envio').eq('id', 1).maybeSingle(); S.envioAn = ev && ev.data ? ev.data.ultimo_envio : null; } catch (e) { S.envioAn = null; } })(),
+      (async () => { try { const ev = await sb.from('analises_envio').select('*').eq('id', 1).maybeSingle(); S.envioAn = ev && ev.data ? ev.data.ultimo_envio : null; S.envioNuvem = !!(ev && ev.data && ev.data.nuvem_em); } catch (e) { S.envioAn = null; } })(),
       (async () => { try { const rp = await sb.from('pontos').select('*').gte('criado_em', desde).order('criado_em', { ascending: false }).limit(3000); S.pontos = rp.error ? [] : (rp.data || []); } catch (e) { S.pontos = []; } })(),
       (async () => { try { const rt = await sb.from('mensagens_padrao').select('id,texto'); S.msgs = {}; if (!rt.error) (rt.data || []).forEach((x) => { S.msgs[x.id] = x.texto; }); } catch (e) { S.msgs = {}; } })(),
       (async () => { try { const rv = await sb.from('pontos_valores').select('id,pontos'); S.ptVal = {}; if (!rv.error) (rv.data || []).forEach((x) => { S.ptVal[x.id] = x.pontos; }); } catch (e) { S.ptVal = {}; } })(),
@@ -1198,8 +1198,8 @@
   const envioAn = (q) => (fmtH(new Date(q)) === '00:00' ? fmtD(new Date(q)) : fmtDH(q));
   function avisoEnvio() {
     const e = S.envioAn; if (!e) return '';
-    const parado = Date.now() - new Date(e).getTime() > 3 * 3600000;
-    return '<div class="small' + (parado ? ' aviso erro' : ' muted') + '">' + (parado ? 'Sem atualização do painel desde ' + fmtDH(e) + '. Confira se o computador do escritório está ligado.' : 'Atualizado pelo painel da Eleva em ' + fmtDH(e) + '.') + '</div>';
+    const nuv = S.envioNuvem; const parado = Date.now() - new Date(e).getTime() > (nuv ? 1 : 3) * 3600000;
+    return '<div class="small' + (parado ? ' aviso erro' : ' muted') + '">' + (parado ? (nuv ? 'O leitor de e-mail não responde desde ' + fmtDH(e) + '. As análises abaixo podem estar desatualizadas.' : 'Sem atualização do painel desde ' + fmtDH(e) + '. Confira se o computador do escritório está ligado.') : (nuv ? 'E-mail da Eleva conferido em ' : 'Atualizado pelo painel da Eleva em ') + fmtDH(e) + '.') + '</div>';
   }
   function pgAnalises() {
     let base = S.analises.filter((a) => ehGestor() ? (!S.f.anCorretor || a.corretor_id === S.f.anCorretor) : a.corretor_id === S.eu.id);
@@ -1817,7 +1817,7 @@
   const corpoBot = (nomeAt) => JSON.stringify({ token: S.chaveBot || '', nome: '{{nome}}', telefone: '{{telefone}}', atendente: nomeAt || 'Nome do corretor' }, null, 2);
   function cartaoAnalises() {
     return '<div class="cartao pad" style="display:flex;flex-direction:column;gap:12px"><h2>Análises de crédito do painel</h2>' +
-      '<div class="small muted">O painel da Eleva, no computador do escritório, envia para cá só o necessário: cliente (primeiro e último nome), corretor, CCA, etapa, renda e as datas do contato. CPF, telefone, documentos, textos e acesso ao e-mail não passam por aqui.</div>' +
+      '<div class="small muted">' + (S.envioNuvem ? 'Um leitor na nuvem do Google, dentro da conta da Eleva, confere o e-mail a cada 5 minutos, mesmo com os computadores desligados. O painel do escritório completa a renda quando está ligado. Para cá vem' : 'O painel da Eleva, no computador do escritório, envia para cá') + ' só o necessário: cliente (primeiro e último nome), corretor, CCA, etapa, renda e as datas do contato. CPF, telefone, documentos, textos e acesso ao e-mail não passam por aqui.</div>' +
       (S.envioAn ? avisoEnvio() : '<div class="small muted">Nenhum envio recebido ainda.</div>') + '</div>';
   }
   function cartaoBot() {

@@ -701,7 +701,7 @@ def test_tudo_que_e_clicavel_mostra_a_maozinha(navegador, servidor, rota):
     ctx.close()
 
 
-def _analises(navegador, servidor, eu, tela=None):
+def _analises(navegador, servidor, eu, tela=None, envio=None):
     from datetime import datetime, timedelta, timezone
     ag = datetime.now(timezone.utc)
     h = lambda n: (ag - timedelta(hours=n)).isoformat(timespec="seconds")
@@ -715,7 +715,7 @@ def _analises(navegador, servidor, eu, tela=None):
          "renda": None, "renda_tipo": None, "respondido_em": h(50), "cobrado_em": h(70)},
         {**base, "id": 3, "cliente_nome": "Lia Exemplo", "analista": None, "enviado_em": h(200), "situacao": "vendido",
          "renda": 8000, "renda_tipo": "mista", "respondido_em": None, "cobrado_em": None}]
-    db["analises_envio"] = [{"id": 1, "ultimo_envio": h(0)}]
+    db["analises_envio"] = [{"id": 1, "ultimo_envio": h((envio or [0])[0]), "nuvem_em": h(envio[1]) if envio else None}]
     ctx = navegador.new_context(**({"viewport": tela} if tela else {}))
     pg = ctx.new_page()
     erros: list[str] = []
@@ -735,6 +735,14 @@ def test_analises_do_painel_mostram_etapa_renda_e_contato(navegador, servidor):
         assert parte in t, parte
     assert "13/10/2026 às" not in t
     assert pg.locator("text=Atualizado pelo painel da Eleva").count() == 1
+    assert erros == []
+    ctx.close()
+
+
+@pytest.mark.parametrize("envio,texto", [((0, 0), "E-mail da Eleva conferido em"), ((2, 2), "O leitor de e-mail não responde desde")])
+def test_aviso_do_leitor_da_nuvem(navegador, servidor, envio, texto):
+    ctx, pg, erros = _analises(navegador, servidor, MESTRE, envio=envio)
+    assert pg.locator(f"text={texto}").count() == 1 and pg.locator("text=computador do escritório").count() == 0
     assert erros == []
     ctx.close()
 

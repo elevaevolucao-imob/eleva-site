@@ -371,6 +371,7 @@ begin
 end $$;
 grant execute on function public.receber_botconversa(text, text, text, text, text) to anon;
 grant execute on function public.receber_analises(text, jsonb) to anon;
+grant execute on function public.receber_emails(text, jsonb) to anon;
 grant execute on function public._ig_cofre(text), public._ig_guardar_chave(text) to service_role;
 revoke all on all tables in schema public from anon;
 revoke all on all sequences in schema public from anon;

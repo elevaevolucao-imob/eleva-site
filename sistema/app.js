@@ -1102,6 +1102,14 @@
   }
 
   // ---------- AGENDA ----------
+  // "dia 5/1" dito em 31/12 é janeiro do ano que vem; "dia 31" vai para o próximo mês que tem dia 31
+  function dataFalada(base, dia, mes) {
+    const existe = (a, m) => { const d = new Date(a, m, dia); return d.getDate() === dia ? d : null; };
+    if (dia < 1 || dia > 31 || mes > 12) return null;
+    if (mes) { const d = existe(base.getFullYear(), mes - 1); return d && base - d > 180 * 864e5 ? existe(base.getFullYear() + 1, mes - 1) : d; }
+    for (let k = 0; k < 4; k++) { const d = existe(base.getFullYear(), base.getMonth() + k); if (d && d >= base) return d; }
+    return null;
+  }
   function interpretar(raw) {
     const t = raw.toLowerCase(); const base = new Date(); base.setHours(0, 0, 0, 0);
     let hh = null, mm = 0;
@@ -1111,7 +1119,7 @@
     if (/depois de amanh/.test(t)) { d = new Date(base); d.setDate(d.getDate() + 2); } else if (/amanh/.test(t)) { d = new Date(base); d.setDate(d.getDate() + 1); } else if (/\bhoje\b/.test(t)) d = new Date(base);
     else {
       const dm = t.match(/dia\s*(\d{1,2})(?:\/(\d{1,2}))?/);
-      if (dm) { d = new Date(base); const dia = +dm[1]; if (dm[2]) d.setMonth(+dm[2] - 1, dia); else { d.setDate(dia); if (d < base) d.setMonth(d.getMonth() + 1); } }
+      if (dm) d = dataFalada(base, +dm[1], dm[2] ? +dm[2] : 0);
       else { const nm = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado']; const alt = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
         for (let i = 0; i < 7; i++) if (t.indexOf(nm[i]) >= 0 || t.indexOf(alt[i]) >= 0) { d = new Date(base); let df = (i - base.getDay() + 7) % 7; if (df === 0) df = 7; d.setDate(d.getDate() + df); break; } }
     }

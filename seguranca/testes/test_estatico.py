@@ -81,3 +81,12 @@ def test_fila_grande_vem_inteira_sem_repetir():
         BANCO = faz(2000, 1); falhas = 99; S.fila = [1]; r.push(await buscarFila() === false && S.fila.length === 1);
         console.log(JSON.stringify(r)); })();""")
     assert saida == [True] * 9
+
+
+def test_agenda_entende_a_virada_do_ano():
+    m = re.search(r"  function dataFalada\(.*?\n  \}\n", APP, re.S)
+    assert m, "função dataFalada sumiu do app.js"
+    saida = _node(m.group(0) + """
+      const f = (a, m, d, dia, mes) => { const r = dataFalada(new Date(a, m - 1, d), dia, mes); return r && [r.getFullYear(), r.getMonth() + 1, r.getDate()].join('-'); };
+      console.log(JSON.stringify([f(2026,12,31,5,1), f(2026,12,31,5,0), f(2026,12,31,31,0), f(2026,12,31,28,12), f(2027,1,31,30,0), f(2027,1,10,20,12), f(2027,3,10,15,3), f(2027,4,5,31,0), f(2026,12,31,30,2), f(2026,12,31,40,0)]));""")
+    assert saida == ["2027-1-5", "2027-1-5", "2026-12-31", "2026-12-28", "2027-3-30", "2027-12-20", "2027-3-15", "2027-5-31", None, None]
